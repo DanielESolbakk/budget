@@ -20,8 +20,9 @@ const harness = vi.hoisted(() => {
   const ready: Array<() => Promise<void>> = [];
   const appEvents = new Map<string, () => void>();
   const windows: Array<{ webContents: { mainFrame: { url: string }; send: ReturnType<typeof vi.fn> } }> = [];
+  const userDataPath: { value: string } = { value: "" };
   const readGate: { filePath: string; wait?: Promise<void>; onEnter?: () => void } = { filePath: "" };
-  return { handlers, ready, appEvents, windows, readGate, dialogs: vi.fn() };
+  return { handlers, ready, appEvents, windows, userDataPath, readGate, dialogs: vi.fn() };
 });
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -48,10 +49,19 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 vi.mock("electron", () => ({
   app: {
     whenReady: () => ({
-      then: (callback: () => Promise<void>) => harness.ready.push(callback),
+      then: (callback: () => Promise<void>) => {
+        harness.ready.push(callback);
+        return Promise.resolve();
+      },
     }),
+    getPath: () => harness.userDataPath.value,
     on: (name: string, callback: () => void) => harness.appEvents.set(name, callback),
     quit: vi.fn(),
+  },
+  safeStorage: {
+    isEncryptionAvailable: () => true,
+    encryptString: (value: string) => Buffer.from(value),
+    decryptString: (value: Buffer) => value.toString(),
   },
   BrowserWindow: class {
     webContents = { mainFrame: { url: "" }, send: vi.fn() };
@@ -122,6 +132,7 @@ describe("Electron channel registration and live ledger wiring", () => {
     delete harness.readGate.wait;
     delete harness.readGate.onEnter;
     directory = mkdtempSync(join(tmpdir(), "budget-channel-boundary-"));
+    harness.userDataPath.value = directory;
     dbPath = join(directory, "ledger.sqlite");
     vi.stubEnv("NODE_ENV", "test");
     vi.stubEnv("BUDGET_TEST_LEDGER_SEED", "empty");
@@ -204,7 +215,10 @@ describe("Electron channel registration and live ledger wiring", () => {
       ) {
         throw new Error("Expected mortgage preview to have an id.");
       }
-      const confirmedPreview = await invoke("mortgageImport:confirmAttachment", preview.previewId);
+      const confirmedPreview = await invoke("mortgageImport:confirmAttachment", {
+        previewId: preview.previewId,
+        acknowledgeUnavailableIdentity: false,
+      });
       expect(confirmedPreview).toMatchObject({
         previewId: preview.previewId,
         attachment: { status: "confirmed", verification: "explicit-user-attachment" },
@@ -212,6 +226,51 @@ describe("Electron channel registration and live ledger wiring", () => {
       });
       await invoke("mortgageImport:cancelPreview", preview.previewId);
       expect(() => invoke("dialog:chooseMortgageHtmlPaths")).toThrow("Missing channel/window");
+    } finally {
+      if (dialogSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
+      else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = dialogSetting;
+      if (pathsSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
+      else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = pathsSetting;
+    }
+  });
+
+  it("returns the same monthly identities on acceptance and later evidence listing", async () => {
+    createHousehold();
+    const dialogSetting = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
+    const pathsSetting = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
+    const selectedPath = join(
+      process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-11-mortgage-schedule.html"
+    );
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+    try {
+      const preview = await invoke("mortgageImport:previewFiles", {
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        requestId: "mortgage-identity-request",
+      });
+      if (typeof preview !== "object" || preview === null ||
+          !("previewId" in preview) || typeof preview.previewId !== "string") {
+        throw new Error("Expected mortgage preview to have an id.");
+      }
+      await invoke("mortgageImport:confirmAttachment", {
+        previewId: preview.previewId,
+        acknowledgeUnavailableIdentity: false,
+      });
+      const accepted = await invoke("mortgageImport:acceptPreview", {
+        previewId: preview.previewId,
+        acceptPartial: true,
+      });
+      if (typeof accepted !== "object" || accepted === null ||
+          !("loanId" in accepted) || typeof accepted.loanId !== "string") {
+        throw new Error("Expected accepted mortgage evidence to have a loan id.");
+      }
+      expect(accepted).toMatchObject({
+        monthlyObligationIdentities: [
+          { loanId: accepted.loanId, year: 2026, month: 11 },
+          { loanId: accepted.loanId, year: 2026, month: 12 },
+        ],
+      });
+      expect(invoke("mortgageImport:listEvidenceSummaries")).toEqual([accepted]);
     } finally {
       if (dialogSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
       else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = dialogSetting;

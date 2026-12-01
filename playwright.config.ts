@@ -1,5 +1,8 @@
 import { defineConfig } from "@playwright/test";
 
+// Test workers also seed local ledgers directly, outside the Electron fixture.
+process.env["NODE_ENV"] = "test";
+
 const outputDir = process.env["PLAYWRIGHT_OUTPUT_DIR"] ?? "test-results";
 const reportDir = process.env["PLAYWRIGHT_REPORT_DIR"] ?? "playwright-report";
 

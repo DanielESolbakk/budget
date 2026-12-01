@@ -88,6 +88,26 @@ function isMortgageHtmlParseLimits(value: unknown): value is MortgageHtmlParseLi
     value.maxDepth <= PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS.maxDepth;
 }
 
+function isMortgageEvidenceIdentityFingerprint(
+  value: unknown,
+  maxReferences: number
+): boolean {
+  if (value === undefined) return true;
+  if (
+    !isRecord(value) ||
+    typeof value.keyId !== "string" ||
+    !/^[0-9a-f]{16}$/.test(value.keyId) ||
+    !Array.isArray(value.references) ||
+    value.references.length === 0 ||
+    value.references.length > maxReferences
+  ) {
+    return false;
+  }
+  return value.references.every((reference) =>
+    typeof reference === "string" && /^[0-9a-f]{64}$/.test(reference)
+  ) && new Set(value.references).size === value.references.length;
+}
+
 function isMortgagePeriod(value: unknown): value is MortgageSchedulePeriod {
   if (!isRecord(value)) return false;
   if (value.granularity === "monthly") {
@@ -213,19 +233,31 @@ function isMortgageHtmlParseResult(
     if (field.field === "unsupportedProductType") return true;
     return false;
   });
-  const validScheduleRows = value.scheduleRows.every((row) =>
-    isRecord(row) &&
-    typeof row.periodLabel === "string" &&
-    row.periodLabel.length <= limits.maxSourceCharacters &&
-    isMortgagePeriod(row.period) &&
-    isNullableSafeInteger(row.principalMinor) &&
-    isNullableSafeInteger(row.interestMinor) &&
-    isNullableSafeInteger(row.feeMinor) &&
-    isNullableSafeInteger(row.paymentMinor) &&
-    isNullableSafeInteger(row.projectedClosingBalanceMinor) &&
-    isBoundedStringArray(row.sourceHeaders, limits.maxElements) &&
-    isBoundedStringArray(row.sourceValues, limits.maxElements)
-  );
+  const monthlyPeriods = new Set<string>();
+  const validScheduleRows = value.scheduleRows.every((row) => {
+    if (!(
+      isRecord(row) &&
+      typeof row.periodLabel === "string" &&
+      row.periodLabel.length <= limits.maxSourceCharacters &&
+      isMortgagePeriod(row.period) &&
+      isNullableSafeInteger(row.principalMinor) &&
+      isNullableSafeInteger(row.interestMinor) &&
+      isNullableSafeInteger(row.feeMinor) &&
+      isNullableSafeInteger(row.paymentMinor) &&
+      isNullableSafeInteger(row.projectedClosingBalanceMinor) &&
+      isBoundedStringArray(row.sourceHeaders, limits.maxElements) &&
+      isBoundedStringArray(row.sourceValues, limits.maxElements) &&
+      (row.sourceYearGroupLabel === undefined ||
+        row.sourceYearGroupLabel === null ||
+        (typeof row.sourceYearGroupLabel === "string" &&
+          row.sourceYearGroupLabel.length <= limits.maxSourceCharacters))
+    )) return false;
+    if (row.period.granularity !== "monthly") return true;
+    const periodKey = `${row.period.year}:${row.period.month}`;
+    if (monthlyPeriods.has(periodKey)) return false;
+    monthlyPeriods.add(periodKey);
+    return true;
+  });
   const openingBalance = value.openingBalanceEvidence;
   const validOpeningBalance = openingBalance === null || (
     isRecord(openingBalance) &&
@@ -916,9 +948,18 @@ export function validateMortgageEvidenceVersions(
         typeof document.sourceHashSha256 !== "string" ||
         !/^[0-9a-f]{64}$/.test(document.sourceHashSha256) ||
         !isNonEmptyString(document.parserVersion) ||
-        document.parserVersion.length > 64 ||
-        !isMortgageHtmlParseLimits(document.parserLimits) ||
-        !isMortgageHtmlParseResult(document.parsedDocument, document.role, document.parserLimits)
+        document.parserVersion.length > 64
+      ) {
+        invalidSnapshot(snapshotPath, "mortgage evidence documents");
+      }
+      const parserLimits = document.parserLimits;
+      if (
+        !isMortgageHtmlParseLimits(parserLimits) ||
+        !isMortgageEvidenceIdentityFingerprint(
+          document.identityFingerprint,
+          parserLimits.maxElements + 1
+        ) ||
+        !isMortgageHtmlParseResult(document.parsedDocument, document.role, parserLimits)
       ) {
         invalidSnapshot(snapshotPath, "mortgage evidence documents");
       }
