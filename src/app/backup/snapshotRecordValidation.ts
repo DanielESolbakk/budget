@@ -34,6 +34,7 @@ import { validateTransactionCategoryAllocations } from "../../domain/ledger/tran
 import { validateExchangeRate } from "../../domain/money/exchangeRates.js";
 import { isPropertyValuationCorrectionMetadata } from "../../domain/propertyRecordValidation.js";
 import { isIsoCalendarDate } from "../../domain/date/calendarDate.js";
+import { parseRogalandMortgageSourceDate } from "../../domain/import/rogalandMortgageHtml.js";
 import { validateCategoryRecord } from "../../domain/categorization/categoryCatalog.js";
 import {
   PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
@@ -229,6 +230,9 @@ function isMortgageHtmlParseResult(
       field.field === "effectiveAnnualRateBasisPoints"
     ) {
       return isNullableSafeInteger(field.valueBasisPoints);
+    }
+    if (field.field === "payoffDate") {
+      return field.dateIso === parseRogalandMortgageSourceDate(field.sourceValue);
     }
     if (field.field === "unsupportedProductType") return true;
     return false;

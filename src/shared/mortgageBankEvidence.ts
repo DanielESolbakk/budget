@@ -66,6 +66,10 @@ export type MortgageDetailFieldEvidence =
       readonly valueBasisPoints: number | null;
     })
   | (MortgageDetailFieldEvidenceBase & {
+      readonly field: "payoffDate";
+      readonly dateIso: string | null;
+    })
+  | (MortgageDetailFieldEvidenceBase & {
       readonly field: "unsupportedProductType";
     });
 
@@ -98,6 +102,7 @@ export type MortgageScheduleValidationIssueCode =
   | "incomplete-row"
   | "payment-total-mismatch"
   | "closing-balance-mismatch"
+  | "payoff-date-closing-balance-mismatch"
   | "unreconciled-balance-increase"
   | "opening-balance-unknown"
   | "opening-balance-period-mismatch"
@@ -117,6 +122,10 @@ export interface MortgageScheduleValidationResult {
   readonly status: "valid" | "partial" | "invalid";
   readonly issues: readonly MortgageScheduleValidationIssue[];
 }
+
+export type MortgagePayoffConsistency =
+  | { readonly status: "unverified" | "consistent" }
+  | { readonly status: "mismatch"; readonly rowIndex: number };
 
 export interface MortgageDocumentIdentityEvidence {
   readonly loanReference: string | null;
@@ -231,6 +240,7 @@ export interface MortgageBankImportPreview {
   readonly importedAtIso: string;
   readonly documents: readonly MortgageBankImportPreviewDocument[];
   readonly validation: MortgageScheduleValidationResult | null;
+  readonly payoffConsistency: MortgagePayoffConsistency;
   readonly pairing: MortgageDocumentPairingResult | null;
   readonly attachment: MortgageDocumentPairingResult | null;
   readonly identityReferenceDisclosure?: MortgageIdentityReferenceDisclosure;

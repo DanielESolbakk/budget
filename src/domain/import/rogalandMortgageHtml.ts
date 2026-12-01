@@ -7,6 +7,7 @@ import {
 import type {
   MortgageHtmlParseLimits,
   MortgageHtmlParseResult,
+  MortgagePayoffConsistency,
   MortgageDetailFieldEvidence,
   MortgageDocumentIdentityEvidence,
   MortgageDocumentPairingResult,
@@ -25,7 +26,7 @@ import type { MortgageIdentityFingerprinter } from "./mortgageIdentityFingerprin
 
 export { createMortgageIdentityFingerprinter } from "./mortgageIdentityFingerprint.js";
 
-export const ROGALAND_MORTGAGE_PARSER_VERSION = "2" as const;
+export const ROGALAND_MORTGAGE_PARSER_VERSION = "3" as const;
 
 const NORWEGIAN_AMOUNT_PATTERN = /^(-?)(\d{1,3}([ .])\d{3}(?:\3\d{3})*|\d+)(?:,(\d{1,2}))?$/;
 const IGNORED_TAGS = new Set(["aside", "footer", "header", "iframe", "nav", "noscript", "script", "style", "template"]);
@@ -54,6 +55,7 @@ const REMAINING_PRINCIPAL_LABELS = new Set([
 ]);
 const NOMINAL_RATE_LABELS = new Set(["nominell rente", "nominell arlig rente"]);
 const EFFECTIVE_RATE_LABELS = new Set(["effektiv rente", "effektiv arlig rente"]);
+const PAYOFF_DATE_LABELS = new Set(["nedbetalt dato"]);
 const UNSUPPORTED_PRODUCT_TYPE_LABELS = new Set([
   "lanetype",
   "kredittype",
@@ -503,6 +505,7 @@ function detailFieldForLabel(label: string): MortgageDetailFieldEvidence["field"
   }
   if (NOMINAL_RATE_LABELS.has(normalized)) return "nominalAnnualRateBasisPoints";
   if (EFFECTIVE_RATE_LABELS.has(normalized)) return "effectiveAnnualRateBasisPoints";
+  if (PAYOFF_DATE_LABELS.has(normalized)) return "payoffDate";
   if (UNSUPPORTED_PRODUCT_TYPE_LABELS.has(normalized)) return "unsupportedProductType";
   return null;
 }
@@ -552,7 +555,7 @@ function collectDetailsPairs(document: HtmlNode): { sourceLabel: string; sourceV
   return pairs;
 }
 
-function parseExplicitSourceDate(value: string): string | null {
+export function parseRogalandMortgageSourceDate(value: string): string | null {
   const normalized = value.replace(/[\u00a0\u202f]/g, " ").trim();
   const iso = /^(\d{4})-(\d{2})-(\d{2})$/.exec(normalized);
   const norwegian = /^(\d{1,2})[./](\d{1,2})[./](\d{4})$/.exec(normalized);
@@ -567,7 +570,7 @@ function parseExplicitSourceDate(value: string): string | null {
 function parseSourceDateEvidence(document: HtmlNode): MortgageHtmlParseResult["sourceDateEvidence"] {
   const candidates = collectDetailsPairs(document)
     .filter(({ sourceLabel }) => SOURCE_AS_OF_DATE_LABELS.has(normalizeLabel(sourceLabel)));
-  const dates = candidates.map(({ sourceValue }) => parseExplicitSourceDate(sourceValue));
+  const dates = candidates.map(({ sourceValue }) => parseRogalandMortgageSourceDate(sourceValue));
   const distinctDates = new Set(dates.filter((date): date is string => date !== null));
   const conflict = dates.some((date) => date === null) || distinctDates.size > 1;
   return {
@@ -618,6 +621,17 @@ function parseDetails(
   for (const { sourceLabel, sourceValue } of collectDetailsPairs(document)) {
     const field = detailFieldForLabel(sourceLabel);
     if (field === null) continue;
+    if (field === "payoffDate") {
+      if (sourceValue.trim() !== "") {
+        detailsFields.push({
+          field,
+          dateIso: parseRogalandMortgageSourceDate(sourceValue),
+          sourceLabel,
+          sourceValue,
+        });
+      }
+      continue;
+    }
     if (field === "unsupportedProductType") {
       detailsFields.push({ field, sourceLabel, sourceValue });
       continue;
@@ -659,6 +673,7 @@ function parseDetails(
   });
   const hasUnknownValue = detailsFields.some((field) => {
     if (field.field === "unsupportedProductType") return true;
+    if (field.field === "payoffDate") return field.dateIso === null;
     return "amountMinor" in field ? field.amountMinor === null : field.valueBasisPoints === null;
   });
   const parseStatus = hasDuplicateField || hasUnknownValue || identityEvidence.conflicts.length > 0 ||
@@ -840,6 +855,40 @@ function periodIndex(period: Exclude<MortgageSchedulePeriod, { granularity: "unk
   return period.granularity === "monthly"
     ? period.year * 12 + period.month
     : period.year;
+}
+
+export function assessMortgagePayoffConsistency(
+  details: MortgageHtmlParseResult,
+  schedule: MortgageHtmlParseResult
+): MortgagePayoffConsistency {
+  const dates = details.detailsFields.filter((field) => field.field === "payoffDate");
+  if (details.role !== "details" || schedule.role !== "schedule" ||
+      dates.length === 0 || dates.some((field) => field.dateIso === null)) {
+    return { status: "unverified" };
+  }
+  const values = new Set(dates.map((field) => field.dateIso));
+  const payoffDate = dates[0]?.dateIso;
+  if (values.size !== 1 || payoffDate === null || payoffDate === undefined) {
+    return { status: "unverified" };
+  }
+  const year = Number(payoffDate.slice(0, 4));
+  const month = Number(payoffDate.slice(5, 7));
+  const rows = schedule.scheduleRows.flatMap((row, rowIndex) =>
+    row.period.granularity === "monthly" && row.period.year === year && row.period.month === month
+      ? [{ row, rowIndex }]
+      : []
+  );
+  const match = rows[0];
+  if (rows.length !== 1 || match === undefined ||
+      match.row.projectedClosingBalanceMinor === null ||
+      schedule.scheduleRows.some((row) =>
+        row.period.granularity === "annual" && row.period.year === year
+      )) {
+    return { status: "unverified" };
+  }
+  return match.row.projectedClosingBalanceMinor === 0
+    ? { status: "consistent" }
+    : { status: "mismatch", rowIndex: match.rowIndex };
 }
 
 export function validateRogalandMortgageSchedule(
