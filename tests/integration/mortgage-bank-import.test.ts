@@ -10,6 +10,7 @@ import { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import { exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
 import { SNAPSHOT_VERSION } from "../../src/domain/backup/snapshotContract.js";
 import {
+  createMortgageEvidenceAcceptanceSummary,
   createMortgageBankImportService,
   previewMortgageDocumentPair,
   previewMortgageScheduleFile,
@@ -370,6 +371,54 @@ describe("bounded mortgage HTML file reads", () => {
         createdAtIso: "2026-11-21T12:31:00.000Z",
       });
       expect(restoreBackupSnapshot({ snapshotPath }).mortgageEvidenceVersions).toEqual([evidence]);
+
+      for (const invalidYearGroupLabel of [42, "x".repeat(10_001)]) {
+        const malformedSnapshot = getRecord(
+          JSON.parse(readFileSync(snapshotPath, "utf8")) as unknown,
+          "snapshot"
+        );
+        const versions = malformedSnapshot["mortgageEvidenceVersions"];
+        if (!Array.isArray(versions)) throw new Error("Expected mortgage evidence versions.");
+        const documents = getRecord(versions[0], "mortgage evidence version")["documents"];
+        if (!Array.isArray(documents)) throw new Error("Expected mortgage evidence documents.");
+        const schedule = getRecord(documents[1], "schedule evidence document");
+        const parsedSchedule = getRecord(schedule["parsedDocument"], "parsed schedule");
+        const rows = parsedSchedule["scheduleRows"];
+        if (!Array.isArray(rows)) throw new Error("Expected mortgage schedule rows.");
+        getRecord(rows[0], "mortgage schedule row")["sourceYearGroupLabel"] = invalidYearGroupLabel;
+        const malformedSnapshotPath = join(directory, "invalid-year-group-backup.json");
+        writeFileSync(malformedSnapshotPath, JSON.stringify(malformedSnapshot), "utf8");
+        const liveState = database.loadLedgerSnapshotData();
+
+        expect(() => database.replaceLedgerSnapshotData(
+          restoreBackupSnapshot({ snapshotPath: malformedSnapshotPath })
+        )).toThrow(/Invalid snapshot mortgage evidence documents/);
+        expect(database.loadLedgerSnapshotData()).toEqual(liveState);
+      }
+
+      const ambiguousSnapshot = getRecord(
+        JSON.parse(readFileSync(snapshotPath, "utf8")) as unknown,
+        "snapshot"
+      );
+      const ambiguousVersions = ambiguousSnapshot["mortgageEvidenceVersions"];
+      if (!Array.isArray(ambiguousVersions)) throw new Error("Expected mortgage evidence versions.");
+      const ambiguousDocuments = getRecord(ambiguousVersions[0], "version")["documents"];
+      if (!Array.isArray(ambiguousDocuments)) throw new Error("Expected mortgage evidence documents.");
+      const ambiguousSchedule = getRecord(
+        getRecord(ambiguousDocuments[1], "schedule document")["parsedDocument"],
+        "parsed schedule"
+      );
+      const ambiguousRows = ambiguousSchedule["scheduleRows"];
+      if (!Array.isArray(ambiguousRows)) throw new Error("Expected mortgage schedule rows.");
+      getRecord(ambiguousRows[1], "second schedule row")["period"] =
+        getRecord(ambiguousRows[0], "first schedule row")["period"];
+      const ambiguousSnapshotPath = join(directory, "ambiguous-period-backup.json");
+      writeFileSync(ambiguousSnapshotPath, JSON.stringify(ambiguousSnapshot), "utf8");
+      const liveStateBeforeAmbiguousRestore = database.loadLedgerSnapshotData();
+      expect(() => database.replaceLedgerSnapshotData(
+        restoreBackupSnapshot({ snapshotPath: ambiguousSnapshotPath })
+      )).toThrow(/Invalid snapshot mortgage evidence documents/);
+      expect(database.loadLedgerSnapshotData()).toEqual(liveStateBeforeAmbiguousRestore);
 
       const liveStateBeforeRejectedRestore = database.loadLedgerSnapshotData();
       const rawHtmlSnapshot = getRecord(
@@ -1205,6 +1254,7 @@ describe("bounded mortgage HTML file reads", () => {
   it("creates an incomplete loan only in the same acceptance that stores its evidence", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-new-source-only-"));
     const databasePath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
     const detailsFilePath = join(directory, "details.html");
     const scheduleFilePath = join(directory, "schedule.html");
     writeFileSync(detailsFilePath, VALID_DETAILS_HTML, "utf8");
@@ -1274,6 +1324,60 @@ describe("bounded mortgage HTML file reads", () => {
         "household-mortgage-new",
         evidence.loanId
       )).toEqual([evidence, nextEvidence]);
+
+      const expectedIdentities = [
+        { loanId: evidence.loanId, year: 2026, month: 1 },
+        { loanId: evidence.loanId, year: 2026, month: 2 },
+      ];
+      expect(service.listEvidenceSummaries()).toMatchObject([
+        { id: evidence.id, monthlyObligationIdentities: expectedIdentities },
+        { id: nextEvidence.id, monthlyObligationIdentities: expectedIdentities },
+      ]);
+
+      const scheduleDocument = evidence.documents.find((document) => document.role === "schedule");
+      const january = scheduleDocument?.parsedDocument.scheduleRows[0];
+      if (scheduleDocument === undefined || january === undefined) {
+        throw new Error("Expected January schedule evidence.");
+      }
+      const mixedPeriods = {
+        ...evidence,
+        documents: [{
+          ...scheduleDocument,
+          parsedDocument: {
+            ...scheduleDocument.parsedDocument,
+            scheduleRows: [
+              january,
+              { ...january, period: { granularity: "annual" as const, year: 2026 } },
+              { ...january, period: { granularity: "unknown" as const } },
+            ],
+          },
+        }],
+      };
+      expect(createMortgageEvidenceAcceptanceSummary(mixedPeriods).monthlyObligationIdentities)
+        .toEqual([{ loanId: evidence.loanId, year: 2026, month: 1 }]);
+      expect(createMortgageEvidenceAcceptanceSummary({
+        ...mixedPeriods,
+        loanId: "another-loan",
+      }).monthlyObligationIdentities).toEqual([
+        { loanId: "another-loan", year: 2026, month: 1 },
+      ]);
+      expect(() => createMortgageEvidenceAcceptanceSummary({
+        ...mixedPeriods,
+        documents: [{
+          ...scheduleDocument,
+          parsedDocument: {
+            ...scheduleDocument.parsedDocument,
+            scheduleRows: [january, january],
+          },
+        }],
+      })).toThrow("Mortgage evidence contains ambiguous monthly obligations.");
+
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      database.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect(service.listEvidenceSummaries()).toMatchObject([
+        { id: evidence.id, monthlyObligationIdentities: expectedIdentities },
+        { id: nextEvidence.id, monthlyObligationIdentities: expectedIdentities },
+      ]);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

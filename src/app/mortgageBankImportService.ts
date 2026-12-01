@@ -116,6 +116,40 @@ export interface MortgageBankImportServiceOptions {
   readonly getDatabaseGeneration?: () => number;
 }
 
+export function createMortgageEvidenceAcceptanceSummary(
+  version: MortgageEvidenceVersion
+): MortgageEvidenceAcceptanceSummary {
+  const monthlyObligationIdentities: MortgageEvidenceAcceptanceSummary["monthlyObligationIdentities"][number][] = [];
+  const seenPeriods = new Set<string>();
+  for (const document of version.documents) {
+    for (const row of document.parsedDocument.scheduleRows) {
+      if (row.period.granularity !== "monthly") continue;
+      const { year, month } = row.period;
+      const periodKey = `${year}:${month}`;
+      if (seenPeriods.has(periodKey)) {
+        throw new Error("Mortgage evidence contains ambiguous monthly obligations.");
+      }
+      seenPeriods.add(periodKey);
+      monthlyObligationIdentities.push({ loanId: version.loanId, year, month });
+    }
+  }
+  return {
+    id: version.id,
+    loanId: version.loanId,
+    versionNumber: version.versionNumber,
+    monthlyObligationIdentities,
+    sourceAsOfDateIso: version.sourceAsOfDateIso,
+    importedAtIso: version.importedAtIso,
+    documentRoles: version.documents.map((document) => document.role),
+    attachment: version.attachment,
+    termDifferenceCount: version.termComparisons.filter((comparison) =>
+      comparison.status === "differs"
+    ).length,
+    termDifferencesAcknowledged: version.termDifferencesAcknowledged,
+    scheduleValidationStatus: version.scheduleValidation?.status ?? null,
+  };
+}
+
 function toMortgageSchedulePreviewDocument(
   document: MortgageHtmlParseResult
 ): MortgageSchedulePreviewDocument {
@@ -1182,20 +1216,8 @@ export function createMortgageBankImportService(
   function listEvidenceSummaries(): MortgageEvidenceAcceptanceSummary[] {
     const metadata = database.loadRuntimeMetadata();
     if (metadata === null) throw new Error("Local household is not available for mortgage import.");
-    return database.listMortgageEvidenceVersions(metadata.household.id).map((version) => ({
-      id: version.id,
-      loanId: version.loanId,
-      versionNumber: version.versionNumber,
-      sourceAsOfDateIso: version.sourceAsOfDateIso,
-      importedAtIso: version.importedAtIso,
-      documentRoles: version.documents.map((document) => document.role),
-      attachment: version.attachment,
-      termDifferenceCount: version.termComparisons.filter((comparison) =>
-        comparison.status === "differs"
-      ).length,
-      termDifferencesAcknowledged: version.termDifferencesAcknowledged,
-      scheduleValidationStatus: version.scheduleValidation?.status ?? null,
-    }));
+    return database.listMortgageEvidenceVersions(metadata.household.id)
+      .map(createMortgageEvidenceAcceptanceSummary);
   }
 
   return {

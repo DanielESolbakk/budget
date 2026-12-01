@@ -233,19 +233,31 @@ function isMortgageHtmlParseResult(
     if (field.field === "unsupportedProductType") return true;
     return false;
   });
-  const validScheduleRows = value.scheduleRows.every((row) =>
-    isRecord(row) &&
-    typeof row.periodLabel === "string" &&
-    row.periodLabel.length <= limits.maxSourceCharacters &&
-    isMortgagePeriod(row.period) &&
-    isNullableSafeInteger(row.principalMinor) &&
-    isNullableSafeInteger(row.interestMinor) &&
-    isNullableSafeInteger(row.feeMinor) &&
-    isNullableSafeInteger(row.paymentMinor) &&
-    isNullableSafeInteger(row.projectedClosingBalanceMinor) &&
-    isBoundedStringArray(row.sourceHeaders, limits.maxElements) &&
-    isBoundedStringArray(row.sourceValues, limits.maxElements)
-  );
+  const monthlyPeriods = new Set<string>();
+  const validScheduleRows = value.scheduleRows.every((row) => {
+    if (!(
+      isRecord(row) &&
+      typeof row.periodLabel === "string" &&
+      row.periodLabel.length <= limits.maxSourceCharacters &&
+      isMortgagePeriod(row.period) &&
+      isNullableSafeInteger(row.principalMinor) &&
+      isNullableSafeInteger(row.interestMinor) &&
+      isNullableSafeInteger(row.feeMinor) &&
+      isNullableSafeInteger(row.paymentMinor) &&
+      isNullableSafeInteger(row.projectedClosingBalanceMinor) &&
+      isBoundedStringArray(row.sourceHeaders, limits.maxElements) &&
+      isBoundedStringArray(row.sourceValues, limits.maxElements) &&
+      (row.sourceYearGroupLabel === undefined ||
+        row.sourceYearGroupLabel === null ||
+        (typeof row.sourceYearGroupLabel === "string" &&
+          row.sourceYearGroupLabel.length <= limits.maxSourceCharacters))
+    )) return false;
+    if (row.period.granularity !== "monthly") return true;
+    const periodKey = `${row.period.year}:${row.period.month}`;
+    if (monthlyPeriods.has(periodKey)) return false;
+    monthlyPeriods.add(periodKey);
+    return true;
+  });
   const openingBalance = value.openingBalanceEvidence;
   const validOpeningBalance = openingBalance === null || (
     isRecord(openingBalance) &&

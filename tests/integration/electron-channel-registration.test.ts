@@ -234,6 +234,51 @@ describe("Electron channel registration and live ledger wiring", () => {
     }
   });
 
+  it("returns the same monthly identities on acceptance and later evidence listing", async () => {
+    createHousehold();
+    const dialogSetting = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
+    const pathsSetting = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
+    const selectedPath = join(
+      process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-11-mortgage-schedule.html"
+    );
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+    try {
+      const preview = await invoke("mortgageImport:previewFiles", {
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        requestId: "mortgage-identity-request",
+      });
+      if (typeof preview !== "object" || preview === null ||
+          !("previewId" in preview) || typeof preview.previewId !== "string") {
+        throw new Error("Expected mortgage preview to have an id.");
+      }
+      await invoke("mortgageImport:confirmAttachment", {
+        previewId: preview.previewId,
+        acknowledgeUnavailableIdentity: false,
+      });
+      const accepted = await invoke("mortgageImport:acceptPreview", {
+        previewId: preview.previewId,
+        acceptPartial: true,
+      });
+      if (typeof accepted !== "object" || accepted === null ||
+          !("loanId" in accepted) || typeof accepted.loanId !== "string") {
+        throw new Error("Expected accepted mortgage evidence to have a loan id.");
+      }
+      expect(accepted).toMatchObject({
+        monthlyObligationIdentities: [
+          { loanId: accepted.loanId, year: 2026, month: 11 },
+          { loanId: accepted.loanId, year: 2026, month: 12 },
+        ],
+      });
+      expect(invoke("mortgageImport:listEvidenceSummaries")).toEqual([accepted]);
+    } finally {
+      if (dialogSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
+      else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = dialogSetting;
+      if (pathsSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
+      else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = pathsSetting;
+    }
+  });
+
   it("rejects an invalid selected currency for source-only mortgage imports at IPC", async () => {
     createHousehold();
     const dialogSetting = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];

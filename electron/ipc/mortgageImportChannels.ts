@@ -1,4 +1,5 @@
-import type { MortgageEvidenceAcceptanceSummary, MortgageImportTarget } from "../../src/shared/mortgageBankEvidence.js";
+import type { MortgageImportTarget } from "../../src/shared/mortgageBankEvidence.js";
+import { createMortgageEvidenceAcceptanceSummary } from "../../src/app/mortgageBankImportService.js";
 import { isCurrencyCode } from "../../src/domain/types.js";
 import type { LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
@@ -85,25 +86,6 @@ function parseAttachmentConfirmationInput(value: unknown): {
   };
 }
 
-function acceptanceSummary(
-  evidence: ReturnType<LedgerChannelContext["mortgageBankImportService"]["acceptPreview"]>
-): MortgageEvidenceAcceptanceSummary {
-  return {
-    id: evidence.id,
-    loanId: evidence.loanId,
-    versionNumber: evidence.versionNumber,
-    sourceAsOfDateIso: evidence.sourceAsOfDateIso,
-    importedAtIso: evidence.importedAtIso,
-    documentRoles: evidence.documents.map((document) => document.role),
-    attachment: evidence.attachment,
-    termDifferenceCount: evidence.termComparisons.filter((comparison) =>
-      comparison.status === "differs"
-    ).length,
-    termDifferencesAcknowledged: evidence.termDifferencesAcknowledged,
-    scheduleValidationStatus: evidence.scheduleValidation?.status ?? null,
-  };
-}
-
 export function registerMortgageImportChannels({
   ipcMain,
   assertTrustedRenderer,
@@ -166,7 +148,7 @@ export function registerMortgageImportChannels({
         request.acknowledgeTermDifferences
       );
       runtimeState.ledgerGeneration += 1;
-      return acceptanceSummary(evidence);
+      return createMortgageEvidenceAcceptanceSummary(evidence);
     });
   });
 

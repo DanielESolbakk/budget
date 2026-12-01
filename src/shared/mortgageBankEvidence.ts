@@ -241,6 +241,12 @@ export interface MortgageEvidenceAcceptanceSummary {
   readonly id: string;
   readonly loanId: string;
   readonly versionNumber: number;
+  /** Source-period identities, not evidence that an obligation is payable or settled. */
+  readonly monthlyObligationIdentities: readonly {
+    readonly loanId: string;
+    readonly year: number;
+    readonly month: number;
+  }[];
   readonly sourceAsOfDateIso: string | null;
   readonly importedAtIso: string;
   readonly documentRoles: readonly Exclude<MortgageSourceRole, "unknown">[];
