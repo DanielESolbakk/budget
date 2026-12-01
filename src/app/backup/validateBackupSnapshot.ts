@@ -72,6 +72,9 @@ const snapshotCapabilities = {
   "17": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, "categories"], requiresHouseholdShares: true },
+  "18": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, "categories"], requiresHouseholdShares: true },
   [SNAPSHOT_VERSION]: { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, "categories"], requiresHouseholdShares: true },
@@ -98,7 +101,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     throw new Error(`Invalid snapshot categories: ${snapshotPath}`);
   }
   if (
-    (metadata.version === "16" || metadata.version === "17" ||
+    (metadata.version === "16" || metadata.version === "17" || metadata.version === "18" ||
       metadata.version === SNAPSHOT_VERSION) &&
     (!isRecord(value.recoveryHistory) || !Array.isArray(value.recoveryHistory.transactionCategoryEdits))
   ) {
@@ -107,6 +110,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   if ((metadata.version === "11" || metadata.version === "12" || metadata.version === "14" ||
       metadata.version === "16" ||
       metadata.version === "17" ||
+      metadata.version === "18" ||
       metadata.version === SNAPSHOT_VERSION) &&
     value.reportingPeriodRule === undefined) {
     throw new Error(`Invalid snapshot reportingPeriodRule: ${snapshotPath}`);

@@ -152,6 +152,8 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
   await expect(finalCheckpoint).toContainText("Desember 2026");
   await expect(finalCheckpoint).toContainText("1 099,00");
   await expect(finalCheckpoint).toContainText("98 000,00");
+  await expect(finalCheckpoint).toContainText("Nedbetalt dato");
+  await expect(finalCheckpoint).toContainText("15.12.2050");
   await expect(preview).toContainText("****-123");
   await expect(preview).not.toContainText("loan-123");
   await expect(preview).toContainText(

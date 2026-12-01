@@ -1025,6 +1025,68 @@ describe("Rogaland mortgage HTML parsing", () => {
     }]);
   });
 
+  it("retains the bank-stated payoff date with its original label and value", () => {
+    const result = parseRogalandMortgageHtml(`
+      <h1>Lånedetaljer</h1>
+      <dl>
+        <dt>Opprinnelig lånebeløp</dt><dd>100 000,00</dd>
+        <dt>Nedbetalt dato</dt><dd>15.12.2050</dd>
+      </dl>
+    `, { maxSourceCharacters: 1_000, maxElements: 100, maxDepth: 20 });
+
+    expect(result.detailsFields).toContainEqual({
+      field: "payoffDate",
+      dateIso: "2050-12-15",
+      sourceLabel: "Nedbetalt dato",
+      sourceValue: "15.12.2050",
+    });
+  });
+
+  it("marks an invalid supplied payoff date as partial rather than inventing a date", () => {
+    const result = parseRogalandMortgageHtml(`
+      <h1>Lånedetaljer</h1>
+      <dl>
+        <dt>Opprinnelig lånebeløp</dt><dd>100 000,00</dd>
+        <dt>Nedbetalt dato</dt><dd>31.02.2050</dd>
+      </dl>
+    `, { maxSourceCharacters: 1_000, maxElements: 100, maxDepth: 20 });
+
+    expect(result.parseStatus).toBe("partial");
+    expect(result.detailsFields).toContainEqual({
+      field: "payoffDate",
+      dateIso: null,
+      sourceLabel: "Nedbetalt dato",
+      sourceValue: "31.02.2050",
+    });
+  });
+
+  it("does not turn a blank payoff date into a date or make otherwise complete details partial", () => {
+    const result = parseRogalandMortgageHtml(`
+      <h1>Lånedetaljer</h1>
+      <dl>
+        <dt>Opprinnelig lånebeløp</dt><dd>100 000,00</dd>
+        <dt>Nedbetalt dato</dt><dd></dd>
+      </dl>
+    `, { maxSourceCharacters: 1_000, maxElements: 100, maxDepth: 20 });
+
+    expect(result.parseStatus).toBe("parsed");
+    expect(result.detailsFields).not.toContainEqual(expect.objectContaining({ field: "payoffDate" }));
+  });
+
+  it("marks conflicting payoff-date fields as partial", () => {
+    const result = parseRogalandMortgageHtml(`
+      <h1>Lånedetaljer</h1>
+      <dl>
+        <dt>Opprinnelig lånebeløp</dt><dd>100 000,00</dd>
+        <dt>Nedbetalt dato</dt><dd>2050-12-15</dd>
+        <dt>Nedbetalt dato</dt><dd>2051-12-15</dd>
+      </dl>
+    `, { maxSourceCharacters: 1_000, maxElements: 100, maxDepth: 20 });
+
+    expect(result.parseStatus).toBe("partial");
+    expect(result.detailsFields.filter((field) => field.field === "payoffDate")).toHaveLength(2);
+  });
+
   it("preserves nominal and effective rates as separate source fields", () => {
     const result = parseRogalandMortgageHtml(`
       <h1>Lånedetaljer</h1>

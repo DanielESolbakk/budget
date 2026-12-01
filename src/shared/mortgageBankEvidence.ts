@@ -66,6 +66,10 @@ export type MortgageDetailFieldEvidence =
       readonly valueBasisPoints: number | null;
     })
   | (MortgageDetailFieldEvidenceBase & {
+      readonly field: "payoffDate";
+      readonly dateIso: string | null;
+    })
+  | (MortgageDetailFieldEvidenceBase & {
       readonly field: "unsupportedProductType";
     });
 

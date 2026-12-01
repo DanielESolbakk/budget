@@ -5,6 +5,7 @@ import type {
   MortgageBankImportPreview,
   MortgageEvidenceAcceptanceSummary,
   MortgageDocumentPairingResult,
+  MortgageDetailFieldEvidence,
   MortgageImportTarget,
   MortgageSchedulePreviewDocument,
   MortgageTermComparison,
@@ -224,6 +225,7 @@ function MortgageScheduleCheckpoint({
   currencyCode,
   missingMessage,
   firstYearSummary,
+  payoffDates,
 }: {
   readonly name: string;
   readonly row: MortgageSchedulePreviewDocument["scheduleRows"][number] | undefined;
@@ -231,6 +233,7 @@ function MortgageScheduleCheckpoint({
   readonly currencyCode: string | null;
   readonly missingMessage: string;
   readonly firstYearSummary?: MortgageScheduleYearSummary | null;
+  readonly payoffDates?: readonly Extract<MortgageDetailFieldEvidence, { readonly field: "payoffDate" }>[];
 }): React.JSX.Element {
   const sourceRows = sourceRowsAroundCheckpoint(scheduleRows, row);
   return (
@@ -269,6 +272,21 @@ function MortgageScheduleCheckpoint({
             <span className="loan-mortgage-checkpoint-coverage">
               {firstYearMonthlyComparisonMessage(firstYearSummary)}
             </span>
+          )}
+          {payoffDates !== undefined && (
+            payoffDates.length === 0 ? (
+              <span>Loan-details payoff date: Not supplied.</span>
+            ) : (
+              <>
+                {payoffDates.map((date, index) => (
+                  <span key={`${date.sourceLabel}-${index}`}>
+                    Loan-details source: {date.sourceLabel}: {date.sourceValue}
+                    {date.dateIso === null ? " (unrecognized date)" : ""}
+                  </span>
+                ))}
+                <span>Source dates do not confirm payment.</span>
+              </>
+            )
           )}
         </span>
       </summary>
@@ -371,9 +389,11 @@ function MortgageScheduleCheckpoint({
 function MortgageDocumentPreview({
   document,
   currency,
+  payoffDates,
 }: {
   readonly document: MortgageSchedulePreviewDocument;
   readonly currency: { readonly currencyCode: string | null; readonly label: string };
+  readonly payoffDates: readonly Extract<MortgageDetailFieldEvidence, { readonly field: "payoffDate" }>[];
 }): React.JSX.Element {
   const isDetails = document.role === "details";
   const sourceRows = document.scheduleRows;
@@ -457,6 +477,7 @@ function MortgageDocumentPreview({
             scheduleRows={sourceRows}
             currencyCode={currency.currencyCode}
             missingMessage="Not supplied by this source."
+            payoffDates={payoffDates}
           />
         </div>
       )}
@@ -977,6 +998,14 @@ export function LoanMortgageImportPanel({
                     loanCurrencyCode
                   )}
                   document={document.parsedDocument}
+                  payoffDates={preview.documents.flatMap(({ parsedDocument }) =>
+                    parsedDocument.role === "details"
+                      ? parsedDocument.detailsFields.filter(
+                        (field): field is Extract<MortgageDetailFieldEvidence, { readonly field: "payoffDate" }> =>
+                          field.field === "payoffDate"
+                      )
+                      : []
+                  )}
                   key={`${document.role}-${index}`}
                 />
               ))}
