@@ -1016,6 +1016,13 @@ export function LoanMortgageImportPanel({
                     ` ${preview.validation.issues.length} source rows need review.`}
                 </p>
               )}
+              <p className="loan-mortgage-import-note">
+                {preview.payoffConsistency.status === "mismatch"
+                  ? "The projected closing balance in the bank-stated payoff month is nonzero. Review the source evidence before accepting."
+                  : preview.payoffConsistency.status === "consistent"
+                    ? "The projected closing balance in the bank-stated payoff month is zero. This does not confirm payment."
+                    : "Payoff-date comparison is unverified: the available evidence does not establish a comparable monthly closing balance."}
+              </p>
               {preview.termComparisons.length > 0 && (
                 <section
                   className="loan-mortgage-import-comparisons"

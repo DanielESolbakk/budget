@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  assessMortgagePayoffConsistency,
   assessMortgageDocumentPairing,
   parseRogalandMortgageHtml,
   parseRogalandMortgageMinorUnits,
@@ -56,6 +57,58 @@ const DETAILS_ONLY_HTML = `
     <tr><th>Restgjeld</th><td>99 000,00</td></tr>
   </table>
 `;
+
+describe("payoff-date and schedule consistency", () => {
+  const limits = { maxSourceCharacters: 10_000, maxElements: 1_000, maxDepth: 100 };
+  const details = (dates: string[]) => parseRogalandMortgageHtml(`
+    <h1>Lånedetaljer</h1><dl>
+      <dt>Restgjeld</dt><dd>99 000,00</dd>
+      ${dates.map((date) => `<dt>Nedbetalt dato</dt><dd>${date}</dd>`).join("")}
+    </dl>
+  `, limits);
+  const schedule = parseSchedule(TWO_MONTH_SCHEDULE_HTML);
+
+  it("compares the closing balance only in the supplied monthly payoff period", () => {
+    expect(assessMortgagePayoffConsistency(details(["15.02.2026"]), schedule)).toEqual({
+      status: "mismatch",
+      rowIndex: 1,
+    });
+    const firstRow = schedule.scheduleRows[0];
+    const lastRow = schedule.scheduleRows[1];
+    if (firstRow === undefined || lastRow === undefined) throw new Error("Expected monthly rows.");
+    expect(assessMortgagePayoffConsistency(details(["15.02.2026"]), {
+      ...schedule,
+      scheduleRows: [firstRow, { ...lastRow, projectedClosingBalanceMinor: 0 }],
+    })).toEqual({ status: "consistent" });
+  });
+
+  it("leaves incomplete, ambiguous or non-monthly comparisons unverified", () => {
+    const lastRow = schedule.scheduleRows[1];
+    if (lastRow === undefined) throw new Error("Expected February row.");
+    for (const [sourceDetails, sourceSchedule] of [
+      [details([]), schedule],
+      [details(["15.02.2026", "15.03.2026"]), schedule],
+      [details(["31.02.2026"]), schedule],
+      [details(["15.12.2050"]), schedule],
+      [details(["15.02.2026"]), {
+        ...schedule,
+        scheduleRows: [{ ...lastRow, period: { granularity: "annual", year: 2026 } as const }],
+      }],
+      [details(["15.02.2026"]), {
+        ...schedule,
+        scheduleRows: [{ ...lastRow, projectedClosingBalanceMinor: null }],
+      }],
+      [details(["15.02.2026"]), {
+        ...schedule,
+        scheduleRows: [lastRow, lastRow],
+      }],
+    ] as const) {
+      expect(assessMortgagePayoffConsistency(sourceDetails, sourceSchedule)).toEqual({
+        status: "unverified",
+      });
+    }
+  });
+});
 
 function parseSchedule(source: string) {
   const parsed = parseRogalandMortgageHtml(source, {

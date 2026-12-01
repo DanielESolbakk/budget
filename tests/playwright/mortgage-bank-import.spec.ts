@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, expect } from "./fixtures/electron.js";
@@ -154,6 +154,9 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
   await expect(finalCheckpoint).toContainText("98 000,00");
   await expect(finalCheckpoint).toContainText("Nedbetalt dato");
   await expect(finalCheckpoint).toContainText("15.12.2050");
+  await expect(preview).toContainText(
+    "Payoff-date comparison is unverified: the available evidence does not establish a comparable monthly closing balance."
+  );
   await expect(preview).toContainText("****-123");
   await expect(preview).not.toContainText("loan-123");
   await expect(preview).toContainText(
@@ -301,6 +304,62 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
   expect(await window.evaluate(() => (
     document.documentElement.scrollWidth > document.documentElement.clientWidth
   ))).toBe(false);
+});
+
+test("requires review when the payoff month has a nonzero projected balance", async ({
+  appShell,
+  electronApp,
+  window,
+}, testInfo) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Payoff review",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const fixtureDirectory = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const detailsPath = testInfo.outputPath("payoff-review-details.html");
+  writeFileSync(detailsPath, readFileSync(
+    join(fixtureDirectory, "rogaland-2026-11-mortgage-details-dated.html"),
+    "utf8"
+  ).replace("15.12.2050", "15.12.2026"), "utf8");
+  await electronApp.evaluate((_, paths: string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(paths);
+  }, [detailsPath, join(fixtureDirectory, "rogaland-2026-11-mortgage-schedule.html")]);
+
+  const loan = loans.loan("Payoff review");
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const panel = window.getByRole("region", {
+    name: "Mortgage evidence import for Payoff review",
+    exact: true,
+  });
+  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Payoff review",
+    exact: true,
+  });
+  await preview.getByRole("button", {
+    name: "Confirm attachment to Payoff review",
+    exact: true,
+  }).click();
+  await expect(preview).toContainText(
+    "The projected closing balance in the bank-stated payoff month is nonzero. Review the source evidence before accepting."
+  );
+  const accept = preview.getByRole("button", { name: "Accept mortgage evidence", exact: true });
+  await expect(accept).toBeDisabled();
+  await preview.getByRole("checkbox", {
+    name: "Accept this partial evidence version; unsupported values remain unknown.",
+    exact: true,
+  }).check();
+  await expect(accept).toBeEnabled();
+  await accept.click();
+  await expect(panel).toContainText("Evidence version 1 saved. No actual balance was inferred.");
 });
 
 test("requires disclosure before confirming an identity check from another installation", async ({

@@ -6,6 +6,7 @@ import { DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS } from "../domain/householdShareVa
 import { validateSourceOnlyLoanRecordInput } from "../domain/loanRecordValidation.js";
 import {
   assessMortgageDocumentPairing,
+  assessMortgagePayoffConsistency,
   buildMortgageScheduleSourceExcerpt,
   maskMortgageIdentifier,
   parseRogalandMortgageHtml,
@@ -26,6 +27,7 @@ import type {
   MortgageHtmlParseLimits,
   MortgageHtmlParseResult,
   MortgageImportTarget,
+  MortgagePayoffConsistency,
   MortgageIdentityReferenceDisclosure,
   MortgageSourceRole,
   MortgageSchedulePreviewDocument,
@@ -82,6 +84,7 @@ export interface MortgageDocumentPairPreview {
   readonly detailsDocument: MortgageSchedulePreviewDocument;
   readonly scheduleDocument: MortgageSchedulePreviewDocument;
   readonly validation: MortgageScheduleValidationResult | null;
+  readonly payoffConsistency: MortgagePayoffConsistency;
   readonly pairing: MortgageDocumentPairingResult | null;
 }
 
@@ -389,6 +392,7 @@ function createMortgageDocumentPairPreview(
       detailsDocument: detailsPreview,
       scheduleDocument: schedulePreview,
       validation: null,
+      payoffConsistency: { status: "unverified" },
       pairing: null,
     };
   }
@@ -404,6 +408,7 @@ function createMortgageDocumentPairPreview(
       detailsDocument: detailsPreview,
       scheduleDocument: schedulePreview,
       validation: null,
+      payoffConsistency: { status: "unverified" },
       pairing,
     };
   }
@@ -413,17 +418,29 @@ function createMortgageDocumentPairPreview(
       detailsDocument: detailsPreview,
       scheduleDocument: schedulePreview,
       validation: null,
+      payoffConsistency: { status: "unverified" },
       pairing,
     };
   }
 
-  const validation = validateRogalandMortgageSchedule(scheduleDocument);
+  const payoffConsistency = assessMortgagePayoffConsistency(detailsDocument, scheduleDocument);
+  const scheduleValidation = validateRogalandMortgageSchedule(scheduleDocument);
+  const validation: MortgageScheduleValidationResult = payoffConsistency.status === "mismatch"
+    ? {
+        status: scheduleValidation.status === "invalid" ? "invalid" : "partial",
+        issues: [
+          ...scheduleValidation.issues,
+          { code: "payoff-date-closing-balance-mismatch", rowIndex: payoffConsistency.rowIndex },
+        ],
+      }
+    : scheduleValidation;
   if (validation.status === "invalid") {
     return {
       reviewState: "invalid",
       detailsDocument: detailsPreview,
       scheduleDocument: schedulePreview,
       validation,
+      payoffConsistency,
       pairing,
     };
   }
@@ -435,6 +452,7 @@ function createMortgageDocumentPairPreview(
       detailsDocument: detailsPreview,
       scheduleDocument: schedulePreview,
       validation,
+      payoffConsistency,
       pairing,
     };
   }
@@ -443,6 +461,7 @@ function createMortgageDocumentPairPreview(
     detailsDocument: detailsPreview,
     scheduleDocument: schedulePreview,
     validation,
+    payoffConsistency,
     pairing,
   };
 }
@@ -753,6 +772,7 @@ export function createMortgageBankImportService(
     let pairing: MortgageDocumentPairingResult | null;
     let attachment: MortgageDocumentPairingResult | null;
     let validation: MortgageScheduleValidationResult | null;
+    let payoffConsistency: MortgagePayoffConsistency = { status: "unverified" };
     let sourceDocuments: StoredMortgageImportPreview["sourceDocuments"];
 
     if (parsedDocuments.length === 1) {
@@ -844,6 +864,7 @@ export function createMortgageBankImportService(
           : { status: "confirmation-required" }
       );
       validation = pairPreview.validation;
+      payoffConsistency = pairPreview.payoffConsistency;
       sourceDocuments = [
         { role: "details", sourceHtml: detailsSource, parsedDocument: detailsDocument },
         { role: "schedule", sourceHtml: scheduleSource, parsedDocument: scheduleDocument },
@@ -880,6 +901,7 @@ export function createMortgageBankImportService(
       importedAtIso,
       documents,
       validation,
+      payoffConsistency,
       pairing,
       attachment,
       termComparisons,
@@ -1031,6 +1053,7 @@ export function createMortgageBankImportService(
     let pairing: MortgageDocumentPairingResult | null;
     let attachment: MortgageDocumentPairingResult | null;
     let validation: MortgageScheduleValidationResult | null;
+    let payoffConsistency: MortgagePayoffConsistency = { status: "unverified" };
 
     if (stored.sourceDocuments.length === 1) {
       const source = stored.sourceDocuments[0];
@@ -1100,6 +1123,7 @@ export function createMortgageBankImportService(
         verification: "explicit-user-attachment",
       };
       validation = pairPreview.validation;
+      payoffConsistency = pairPreview.payoffConsistency;
     }
 
     const termComparisons = compareMortgageTerms(
@@ -1117,6 +1141,7 @@ export function createMortgageBankImportService(
       pairing,
       attachment,
       validation,
+      payoffConsistency,
       termComparisons,
     };
     previews.set(previewId, { ...stored, preview });

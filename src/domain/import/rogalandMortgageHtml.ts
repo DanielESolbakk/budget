@@ -7,6 +7,7 @@ import {
 import type {
   MortgageHtmlParseLimits,
   MortgageHtmlParseResult,
+  MortgagePayoffConsistency,
   MortgageDetailFieldEvidence,
   MortgageDocumentIdentityEvidence,
   MortgageDocumentPairingResult,
@@ -854,6 +855,40 @@ function periodIndex(period: Exclude<MortgageSchedulePeriod, { granularity: "unk
   return period.granularity === "monthly"
     ? period.year * 12 + period.month
     : period.year;
+}
+
+export function assessMortgagePayoffConsistency(
+  details: MortgageHtmlParseResult,
+  schedule: MortgageHtmlParseResult
+): MortgagePayoffConsistency {
+  const dates = details.detailsFields.filter((field) => field.field === "payoffDate");
+  if (details.role !== "details" || schedule.role !== "schedule" ||
+      dates.length === 0 || dates.some((field) => field.dateIso === null)) {
+    return { status: "unverified" };
+  }
+  const values = new Set(dates.map((field) => field.dateIso));
+  const payoffDate = dates[0]?.dateIso;
+  if (values.size !== 1 || payoffDate === null || payoffDate === undefined) {
+    return { status: "unverified" };
+  }
+  const year = Number(payoffDate.slice(0, 4));
+  const month = Number(payoffDate.slice(5, 7));
+  const rows = schedule.scheduleRows.flatMap((row, rowIndex) =>
+    row.period.granularity === "monthly" && row.period.year === year && row.period.month === month
+      ? [{ row, rowIndex }]
+      : []
+  );
+  const match = rows[0];
+  if (rows.length !== 1 || match === undefined ||
+      match.row.projectedClosingBalanceMinor === null ||
+      schedule.scheduleRows.some((row) =>
+        row.period.granularity === "annual" && row.period.year === year
+      )) {
+    return { status: "unverified" };
+  }
+  return match.row.projectedClosingBalanceMinor === 0
+    ? { status: "consistent" }
+    : { status: "mismatch", rowIndex: match.rowIndex };
 }
 
 export function validateRogalandMortgageSchedule(

@@ -318,6 +318,7 @@ describe("bounded mortgage HTML file reads", () => {
         attachmentConfirmed: true,
       });
       expect(preview.reviewState).toBe("paired-schedule-checks-passed");
+      expect(preview.payoffConsistency).toEqual({ status: "unverified" });
       expect(preview.documents[0]?.parsedDocument.detailsFields).toContainEqual({
         field: "payoffDate",
         dateIso: "2050-12-15",
@@ -1883,6 +1884,62 @@ describe("bounded mortgage HTML file reads", () => {
 
       expect(preview.reviewState).toBe("attachment-confirmation-required");
     } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("requires explicit review of a nonzero payoff-month balance and preserves it in backup", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-payoff-review-"));
+    const detailsFilePath = join(directory, "details.html");
+    const scheduleFilePath = join(directory, "schedule.html");
+    const snapshotPath = join(directory, "backup.json");
+    writeFileSync(detailsFilePath, VALID_DETAILS_HTML.replace(
+      "</dl>",
+      "<dt>Nedbetalt dato</dt><dd>15.02.2026</dd></dl>"
+    ), "utf8");
+    writeFileSync(scheduleFilePath, VALID_SCHEDULE_HTML, "utf8");
+    const database = createLocalLedgerDatabase({
+      dbPath: join(directory, "ledger.sqlite"),
+      seedData: {
+        household: {
+          id: "household-payoff-review",
+          name: "Synthetic household",
+          createdAtIso: "2026-01-01T00:00:00.000Z",
+        },
+        accounts: [],
+        transactions: [],
+        importJobs: [],
+        monthlyCategoryTargets: [],
+      },
+    });
+
+    try {
+      const service = createMortgageBankImportService(database, {
+        createId: () => "payoff-review-evidence",
+        now: () => new Date("2026-11-21T12:30:00.000Z"),
+      });
+      const preview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "new-source-only", label: "Mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      expect(preview.payoffConsistency).toEqual({ status: "mismatch", rowIndex: 1 });
+      expect(preview.reviewState).toBe("review-required");
+      expect(preview.validation).toEqual({
+        status: "partial",
+        issues: [{ code: "payoff-date-closing-balance-mismatch", rowIndex: 1 }],
+      });
+      expect(() => service.acceptPreview(preview.previewId)).toThrow("not ready for acceptance");
+      const evidence = service.acceptPreview(preview.previewId, true);
+      expect(evidence.scheduleValidation).toEqual(preview.validation);
+      createBackupSnapshot({
+        ...database.loadLedgerSnapshotData(),
+        outputPath: snapshotPath,
+        createdAtIso: "2026-11-21T12:31:00.000Z",
+      });
+      expect(restoreBackupSnapshot({ snapshotPath }).mortgageEvidenceVersions).toEqual([evidence]);
+    } finally {
+      database.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
