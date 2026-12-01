@@ -317,8 +317,9 @@ export function buildMortgageScheduleSourceExcerpt(
   >
 ): MortgageScheduleSourceExcerpt {
   const columns = mapScheduleColumns(row.sourceHeaders);
+  const yearGroupLabel = row.sourceYearGroupLabel ?? null;
   if (columns === null) {
-    return { yearGroupLabel: row.sourceYearGroupLabel, cells: [] };
+    return { yearGroupLabel, cells: [] };
   }
 
   const indexes = [
@@ -333,7 +334,7 @@ export function buildMortgageScheduleSourceExcerpt(
     .sort((left, right) => left - right);
 
   return {
-    yearGroupLabel: row.sourceYearGroupLabel,
+    yearGroupLabel,
     cells: indexes.map((index) => ({
       sourceLabel: row.sourceHeaders[index] ?? "",
       sourceValue: row.sourceValues[index] ?? "",

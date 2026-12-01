@@ -509,7 +509,9 @@ describe("bounded mortgage HTML file reads", () => {
           legacyVersion.versionNumber,
           legacyVersion.sourceAsOfDateIso,
           legacyVersion.importedAtIso,
-          JSON.stringify(legacyVersion.documents),
+          JSON.stringify(legacyVersion.documents, (key, value: unknown) =>
+            key === "sourceYearGroupLabel" ? undefined : value
+          ),
           null,
           JSON.stringify(legacyVersion.attachment),
           JSON.stringify(legacyVersion.termComparisons),
@@ -533,6 +535,8 @@ describe("bounded mortgage HTML file reads", () => {
           .toBeNull();
         expect(migratedVersion?.documents[0]?.parsedDocument.scheduleRows[0]?.sourceHeaders)
           .toEqual(["Termin", "Avdrag", "Renter", "Gebyr", "Terminbeløp", "Restgjeld"]);
+        expect(migratedVersion?.documents[0]?.parsedDocument.scheduleRows[0]?.sourceYearGroupLabel)
+          .toBeNull();
         const storedRow = new DatabaseSync(databasePath);
         try {
           const storedDocuments = storedRow.prepare(
@@ -575,7 +579,15 @@ describe("bounded mortgage HTML file reads", () => {
             throw new Error("Expected legacy mortgage evidence documents.");
           }
           for (const document of documents) {
-            delete getRecord(document, "legacy mortgage evidence document")["identityFingerprint"];
+            const legacyDocument = getRecord(document, "legacy mortgage evidence document");
+            delete legacyDocument["identityFingerprint"];
+            const parsedDocument = getRecord(legacyDocument["parsedDocument"], "legacy parsed document");
+            if (!Array.isArray(parsedDocument["scheduleRows"])) {
+              throw new Error("Expected legacy mortgage schedule rows.");
+            }
+            for (const row of parsedDocument["scheduleRows"]) {
+              delete getRecord(row, "legacy mortgage schedule row")["sourceYearGroupLabel"];
+            }
           }
         }
         writeFileSync(legacySnapshotPath, JSON.stringify(legacySnapshot), "utf8");
@@ -590,6 +602,8 @@ describe("bounded mortgage HTML file reads", () => {
         expect(JSON.stringify(restoredVersion)).not.toContain("Source account");
         const localKeyId = migratedDatabase.mortgageIdentityFingerprinter.keyId;
         expect(restoredVersion?.documents[0]?.identityFingerprint?.keyId).toBe(localKeyId);
+        expect(restoredVersion?.documents[0]?.parsedDocument.scheduleRows[0]?.sourceYearGroupLabel)
+          .toBeNull();
 
         const foreignKeyId = localKeyId === "0000000000000000"
           ? "1111111111111111"
