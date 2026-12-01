@@ -1,0 +1,524 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
+import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
+import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
+import { createLoanRegistry } from "../../src/app/loanRegistry.js";
+import { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
+import { getEffectiveLoanChangeRecords } from "../../src/domain/loanChangeEvents.js";
+import type {
+  LoanChangeHistoryEntry,
+  LoanChangeRecord,
+} from "../../src/domain/types.js";
+import type { MortgageBankLayoutMapping } from "../../src/shared/mortgageBankEvidence.js";
+
+describe("mortgage bank refresh recovery", () => {
+  it("maps a readable schedule locally and reuses the saved mapping after columns are reordered", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-assisted-mapping-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const firstSchedulePath = join(directory, "schedule-original.html");
+    const reorderedSchedulePath = join(directory, "schedule-reordered.html");
+    const source = (headers: readonly string[], rows: readonly (readonly string[])[]) => `
+      <h1>Repayment forecast</h1>
+      <dl><dt>Inngående saldo</dt><dd>100 000,00</dd></dl>
+      <table>
+        <tr>${headers.map((header) => `<th>${header}</th>`).join("")}</tr>
+        ${rows.map((row) => `<tr>${row.map((value) => `<td>${value}</td>`).join("")}</tr>`).join("")}
+      </table>
+    `;
+    const headers = [
+      "Payment month",
+      "Principal component",
+      "Interest charge",
+      "Service charge",
+      "Total due",
+      "Remaining amount",
+    ];
+    const original = source(headers, [
+      ["Januar 2026", "1 000,00", "90,00", "10,00", "1 100,00", "99 000,00"],
+      ["Februar 2026", "1 000,00", "89,00", "10,00", "1 099,00", "98 000,00"],
+    ]);
+    const reordered = source([
+      "Remaining amount",
+      "Total due",
+      "Payment month",
+      "Service charge",
+      "Interest charge",
+      "Principal component",
+    ], [
+      ["99 000,00", "1 100,00", "Januar 2026", "10,00", "90,00", "1 000,00"],
+      ["98 000,00", "1 099,00", "Februar 2026", "10,00", "89,00", "1 000,00"],
+    ]);
+    writeFileSync(firstSchedulePath, original, "utf8");
+    writeFileSync(reorderedSchedulePath, reordered, "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      const service = createMortgageBankImportService(database, {
+        maxBytesPerFile: 10_000,
+        parserLimits: { maxSourceCharacters: 10_000, maxElements: 100, maxDepth: 20 },
+        createId: (() => {
+          let id = 0;
+          return () => `assisted-mapping-${++id}`;
+        })(),
+        now: () => new Date("2026-11-21T12:00:00.000Z"),
+      });
+      const initialRequest = service.previewFiles({
+        filePaths: [firstSchedulePath],
+        target: { kind: "new-source-only", label: "Mapped mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      await expect(initialRequest).resolves.toMatchObject({
+        reviewState: "unsupported",
+        mappingCandidates: [{
+          sourceIndex: 0,
+          candidate: {
+            sourceHeaders: headers,
+            recordCount: 2,
+            periodGrouping: "year-in-each-period",
+          },
+        }],
+      });
+      const initial = await initialRequest;
+      expect(typeof service.applyScheduleMapping).toBe("function");
+      const mapped = await service.applyScheduleMapping({
+        previewId: initial.previewId,
+        sourceIndex: 0,
+        variantName: "Synthetic redesigned schedule",
+        mapping: {
+          role: "schedule",
+          periodGrouping: "year-in-each-period",
+          sourceHeaders: headers,
+          fieldHeaders: {
+            period: "Payment month",
+            principal: "Principal component",
+            interest: "Interest charge",
+            fee: "Service charge",
+            payment: "Total due",
+            closingBalance: "Remaining amount",
+          },
+        },
+      });
+
+      expect(mapped).toMatchObject({
+        reviewState: "schedule-checks-passed",
+        acceptedSchedulePeriodKeys: ["2026-01", "2026-02"],
+        appliedMapping: { variantName: "Synthetic redesigned schedule" },
+      });
+      expect(database.listMortgageBankLayoutMappings(household.id)).toHaveLength(1);
+      writeFileSync(firstSchedulePath, `${original}\n<!-- changed after preview -->`, "utf8");
+      await expect(service.revalidatePreview(mapped.previewId))
+        .rejects.toThrow("Mortgage source file changed after preview.");
+      writeFileSync(firstSchedulePath, original, "utf8");
+
+      const reorderedPreview = await service.previewFiles({
+        filePaths: [reorderedSchedulePath],
+        target: { kind: "new-source-only", label: "Mapped mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      expect(reorderedPreview).toMatchObject({
+        reviewState: "schedule-checks-passed",
+        appliedMapping: { variantName: "Synthetic redesigned schedule" },
+        documents: [{
+          role: "schedule",
+          parsedDocument: {
+            scheduleRows: [
+              { period: { granularity: "monthly", year: 2026, month: 1 }, paymentMinor: 110_000 },
+              { period: { granularity: "monthly", year: 2026, month: 2 }, paymentMinor: 109_900 },
+            ],
+          },
+        }],
+      });
+      const savedMapping = database.listMortgageBankLayoutMappings(household.id)[0];
+      if (savedMapping === undefined) throw new Error("Expected the saved mortgage layout.");
+      database.saveMortgageBankLayoutMapping({
+        ...savedMapping,
+        variantName: "Changed after preview",
+        updatedAtIso: "2026-11-22T12:00:00.000Z",
+      });
+      await expect(service.revalidatePreview(reorderedPreview.previewId))
+        .rejects.toThrow("Mortgage schedule mapping changed after preview.");
+      service.cancelPreview(reorderedPreview.previewId);
+      service.cancelPreview(mapped.previewId);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("persists local layout mappings across database reopen", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-layout-mapping-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    let databaseClosed = false;
+    const mapping: MortgageBankLayoutMapping = {
+      id: "mapping-layout-1",
+      householdId: "household-placeholder",
+      variantName: "Synthetic redesigned schedule",
+      role: "schedule",
+      periodGrouping: "year-in-each-period",
+      sourceHeaders: [
+        "Payment month",
+        "Principal component",
+        "Interest charge",
+        "Service charge",
+        "Total due",
+        "Remaining amount",
+      ],
+      fieldHeaders: {
+        period: "Payment month",
+        principal: "Principal component",
+        interest: "Interest charge",
+        fee: "Service charge",
+        payment: "Total due",
+        closingBalance: "Remaining amount",
+      },
+      createdAtIso: "2026-11-21T12:00:00.000Z",
+      updatedAtIso: "2026-11-21T12:00:00.000Z",
+    };
+
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      const storedMapping = { ...mapping, householdId: household.id };
+      expect(typeof database.saveMortgageBankLayoutMapping).toBe("function");
+      expect(typeof database.listMortgageBankLayoutMappings).toBe("function");
+      database.saveMortgageBankLayoutMapping(storedMapping);
+      expect(database.listMortgageBankLayoutMappings(household.id)).toEqual([storedMapping]);
+      const snapshotPath = join(directory, "mapping-backup.json");
+      createBackupSnapshot({
+        ...database.loadLedgerSnapshotData(),
+        outputPath: snapshotPath,
+      });
+      expect(restoreBackupSnapshot({ snapshotPath }).mortgageBankLayoutMappings)
+        .toEqual([storedMapping]);
+      database.close();
+      databaseClosed = true;
+
+      const reopenedDatabase = createLocalLedgerDatabase({ dbPath: databasePath });
+      try {
+        expect(reopenedDatabase.listMortgageBankLayoutMappings(household.id))
+          .toEqual([storedMapping]);
+      } finally {
+        reopenedDatabase.close();
+      }
+    } finally {
+      if (!databaseClosed) database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("accepts only individually validated schedule periods from partial evidence", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-partial-scope-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const scheduleFilePath = join(directory, "schedule.html");
+    const schedule = `
+      <h1>Nedbetalingsplan</h1>
+      <table>
+        <tr>
+          <th>Termin</th><th>Avdrag</th><th>Renter</th><th>Gebyr</th>
+          <th>Terminbeløp</th><th>Restgjeld</th>
+        </tr>
+        <tr>
+          <td>Januar 2026</td><td>1 000,00</td><td>90,00</td><td>10,00</td>
+          <td>1 100,00</td><td>99 000,00</td>
+        </tr>
+        <tr>
+          <td>Februar 2026</td><td>1 000,00</td><td>90,00</td><td>10,00</td>
+          <td>1 100,00</td><td>98 000,00</td>
+        </tr>
+        <tr>
+          <td>Mars 2026</td><td>1 000,00</td><td>90,00</td><td>10,00</td>
+          <td>1 100,01</td><td>97 000,00</td>
+        </tr>
+      </table>
+    `;
+    writeFileSync(scheduleFilePath, schedule, "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      const service = createMortgageBankImportService(database, {
+        maxBytesPerFile: 10_000,
+        parserLimits: { maxSourceCharacters: 10_000, maxElements: 100, maxDepth: 20 },
+        createId: (() => {
+          let id = 0;
+          return () => `partial-scope-${++id}`;
+        })(),
+        now: () => new Date("2026-11-21T12:00:00.000Z"),
+      });
+      const preview = await service.previewFiles({
+        filePaths: [scheduleFilePath],
+        target: { kind: "new-source-only", label: "Partial mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+
+      expect(preview).toMatchObject({
+        reviewState: "review-required",
+        acceptedSchedulePeriodKeys: ["2026-02"],
+        excludedSchedulePeriodKeys: ["2026-01", "2026-03"],
+        validation: {
+          status: "invalid",
+          issues: [
+            { code: "opening-balance-unknown", rowIndex: 0 },
+            { code: "payment-total-mismatch", rowIndex: 2 },
+          ],
+        },
+      });
+      const accepted = service.acceptPreview(preview.previewId, true);
+      expect(database.listMortgageEvidenceLifecycleEvents(
+        accepted.householdId,
+        accepted.loanId
+      )[0]).toMatchObject({
+        kind: "accept",
+        acceptanceScope: {
+          documentRoles: ["schedule"],
+          schedulePeriodKeys: ["2026-02"],
+        },
+      });
+      expect(service.listEvidenceSummaries()[0]?.monthlyObligationIdentities)
+        .toMatchObject([{ year: 2026, month: 2 }]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("invalidates only affected schedule periods after an effective-dated change and correction", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-period-validity-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    const loanId = "loan-period-validity";
+    let id = 0;
+    let timestamp = Date.parse("2026-11-21T12:00:00.000Z");
+
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      database.createLoanRecord({
+        id: loanId,
+        householdId: household.id,
+        label: "Synthetic mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 500,
+        termMonths: 300,
+        paymentAmountMinor: 110_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+      });
+      const loans = createLoanRegistry(database, {
+        createId: () => `period-change-${++id}`,
+        now: () => new Date(timestamp += 1_000),
+      });
+      const service = createMortgageBankImportService(database, {
+        maxBytesPerFile: 10_000,
+        parserLimits: { maxSourceCharacters: 10_000, maxElements: 100, maxDepth: 20 },
+        createId: () => `period-evidence-${++id}`,
+        now: () => new Date(timestamp += 1_000),
+      });
+      const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const preview = await service.previewFiles({
+        filePaths: [
+          join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+          join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+        ],
+        target: { kind: "existing", loanId },
+        attachmentConfirmed: true,
+      });
+      service.acceptPreview(preview.previewId);
+
+      loans.recordChange({
+        loanId,
+        effectiveDateIso: "2026-12-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      expect(service.listEvidenceSummaries()[0]?.invalidatedSchedulePeriodKeys)
+        .toEqual(["2026-12"]);
+
+      const originalChange = loans.listChanges(loanId)[0];
+      if (originalChange === undefined) throw new Error("Expected a recorded loan change.");
+      loans.correctChange({
+        action: "supersede",
+        loanId,
+        targetEventId: originalChange.id,
+        effectiveDateIso: "2026-11-15",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
+      });
+
+      expect(service.listEvidenceSummaries()[0]?.invalidatedSchedulePeriodKeys)
+        .toEqual(["2026-11", "2026-12"]);
+      expect(loans.listChanges(loanId)).toHaveLength(2);
+      expect(getEffectiveLoanChangeRecords(loans.listChanges(loanId))).toMatchObject([
+        { effectiveDateIso: "2026-11-15", change: { annualInterestRateBasisPoints: 500 } },
+      ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("records and corrects real loan changes through the loan registry", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-loan-change-registry-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    const loanId = "loan-change-registry";
+    let id = 0;
+    let timestamp = 0;
+
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      database.createLoanRecord({
+        id: loanId,
+        householdId: household.id,
+        label: "Synthetic mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 450,
+        termMonths: 240,
+        paymentAmountMinor: 60_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+      });
+      const registry = createLoanRegistry(database, {
+        createId: () => `loan-change-${++id}`,
+        now: () => new Date(Date.UTC(2028, 2, 20 + timestamp++)),
+      });
+
+      const original = registry.recordChange({
+        loanId,
+        effectiveDateIso: "2028-04-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      const correction = registry.correctChange({
+        action: "supersede",
+        loanId,
+        targetEventId: original.id,
+        effectiveDateIso: "2028-05-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
+      });
+      registry.correctChange({
+        action: "void",
+        loanId,
+        targetEventId: correction.id,
+      });
+
+      expect(registry.listChanges(loanId)).toHaveLength(3);
+      expect(getEffectiveLoanChangeRecords(registry.listChanges(loanId))).toEqual([original]);
+      expect(database.listLoanChangeEvents(household.id)).toHaveLength(3);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves loan-change corrections and reversals across restart and backup restore", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-refresh-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
+    const loanId = "loan-mortgage-refresh";
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    let reopened: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    let databaseIsOpen = true;
+
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      const householdId = household.id;
+      database.createLoanRecord({
+        id: loanId,
+        householdId,
+        label: "Synthetic mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 450,
+        termMonths: 240,
+        paymentAmountMinor: 60_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+      });
+
+      const original: LoanChangeRecord = {
+        id: "rate-change-original",
+        loanId,
+        householdId,
+        effectiveDateIso: "2028-04-01",
+        recordedAtIso: "2028-03-20T09:00:00.000Z",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      };
+      const correction: LoanChangeRecord = {
+        id: "rate-change-correction",
+        loanId,
+        householdId,
+        effectiveDateIso: "2028-05-01",
+        recordedAtIso: "2028-04-02T09:00:00.000Z",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
+        correction: { action: "supersede", targetEventId: original.id },
+      };
+      const reversal: LoanChangeHistoryEntry = {
+        id: "rate-change-reversal",
+        loanId,
+        householdId,
+        recordedAtIso: "2028-04-03T09:00:00.000Z",
+        correction: { action: "void", targetEventId: correction.id },
+      };
+      for (const event of [original, correction, reversal]) {
+        database.appendLoanChangeEvent(event);
+      }
+
+      database.close();
+      databaseIsOpen = false;
+      reopened = createLocalLedgerDatabase({ dbPath: databasePath });
+      expect(reopened.listLoanChangeEvents(householdId)).toEqual([
+        original,
+        correction,
+        reversal,
+      ]);
+      expect(getEffectiveLoanChangeRecords(
+        reopened.listLoanChangeEvents(householdId)
+      )).toEqual([original]);
+
+      createBackupSnapshot({
+        ...reopened.loadLedgerSnapshotData(),
+        outputPath: snapshotPath,
+        createdAtIso: "2028-04-04T09:00:00.000Z",
+      });
+      expect(restoreBackupSnapshot({ snapshotPath }).loanChangeEvents).toEqual([
+        original,
+        correction,
+        reversal,
+      ]);
+    } finally {
+      if (databaseIsOpen) database.close();
+      reopened?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});

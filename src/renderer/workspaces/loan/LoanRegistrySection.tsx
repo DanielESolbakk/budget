@@ -21,6 +21,7 @@ import { HouseholdShareForm, useHouseholdShareFormStates } from "../HouseholdSha
 import { parseCurrencyAmountMinor } from "../parseCurrencyAmountMinor.js";
 import { errorMessage } from "../registryErrorMessage.js";
 import { LoanCreateForm } from "./LoanCreateForm.js";
+import { LoanChangeHistoryPanel } from "./LoanChangeHistoryPanel.js";
 import { LoanMortgageImportPanel } from "./LoanMortgageImportPanel.js";
 import { type BalanceDraft, type BalanceFieldErrors, type FocusableFieldRefs, type LoanDraft, type LoanFieldErrors, type LoanRegistrySectionProps, BALANCE_FIELD_ORDER, EMPTY_BALANCE_DRAFT, EMPTY_LOAN_DRAFT, LOAN_DRAFT_VALIDATION_FIELDS, LOAN_FIELD_ORDER, PAYMENT_FREQUENCY_LABELS, amountFormatter, describedBy, formatAmount, formatTerm, parseTermMonths, validationError } from "./loanFormState.js";
 import { LoanHistory } from "./LoanHistory.js";
@@ -35,6 +36,13 @@ function mortgageTermDifferenceSummary(
   return `${version.termDifferenceCount} ${differenceName} ${
     version.termDifferencesAcknowledged ? "acknowledged" : "not acknowledged"
   }`;
+}
+
+function mortgageInvalidatedPeriodSummary(
+  version: MortgageEvidenceAcceptanceSummary
+): string | null {
+  if (version.invalidatedSchedulePeriodKeys.length === 0) return null;
+  return `Review needed for periods: ${version.invalidatedSchedulePeriodKeys.join(", ")}`;
 }
 
 export function LoanRegistrySection({
@@ -202,7 +210,12 @@ export function LoanRegistrySection({
     summary: MortgageEvidenceAcceptanceSummary,
     createdSourceOnly: boolean
   ): void {
-    setMortgageEvidenceSummaries((current) => [...current, summary]);
+    setMortgageEvidenceSummaries((current) => [
+      ...current
+        .filter((version) => version.loanId !== summary.loanId)
+        .map((version) => ({ ...version, isActive: false })),
+      summary,
+    ]);
     if (!createdSourceOnly) return;
     setLoanStatus(`Mortgage evidence version ${summary.versionNumber} saved.`);
     void window.budgetApi.loanRegistry.listSourceOnly()
@@ -210,6 +223,11 @@ export function LoanRegistrySection({
       .catch((refreshFailure: unknown) => {
         setLoadError(errorMessage(refreshFailure, "Unable to refresh source-only loan records."));
       });
+  }
+
+  async function refreshMortgageEvidenceSummaries(): Promise<void> {
+      const summaries = await window.budgetApi.mortgageImport.listEvidenceSummaries();
+      setMortgageEvidenceSummaries(summaries);
   }
 
   function cancelLoanForm(): void {
@@ -323,6 +341,12 @@ export function LoanRegistrySection({
     } finally {
       setIsSaving(false);
     }
+  }
+
+  function onMortgageEvidenceSummariesChanged(
+    summaries: readonly MortgageEvidenceAcceptanceSummary[]
+  ): void {
+    setMortgageEvidenceSummaries([...summaries]);
   }
 
   async function addBalance(
@@ -467,8 +491,12 @@ export function LoanRegistrySection({
       )}
       {!isLoanFormOpen && !isLoading && loadError === null && (
         <LoanMortgageImportPanel
+          relatedLoans={loans}
           properties={properties}
+          evidenceSummaries={[]}
+          actualBalanceCount={0}
           onAccepted={onMortgageEvidenceAccepted}
+          onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
         />
       )}
       {isLoanFormOpen && (
@@ -497,13 +525,20 @@ export function LoanRegistrySection({
         <p className="property-registry-message" role="status">{loanStatus}</p>
       )}
       {loadError !== null && <p className="property-registry-message" role="alert">{loadError}</p>}
-      {isLoading ? (
+      {isLoading && loans.length === 0 && sourceOnlyLoans.length === 0 ? (
         <p className="property-registry-empty" role="status">Loading loan records...</p>
       ) : loans.length === 0 ? null : (
-        <div className={`loan-workspace-grid${isCompactLoanDetailOpen
-          ? " is-compact-detail-open"
-          : ""}`}>
-          <nav className="loan-record-navigation" aria-label="Loan records">
+        <>
+          {isLoading && (
+            <p className="property-registry-empty" role="status">Refreshing loan records...</p>
+          )}
+          <div
+            className={`loan-workspace-grid${isCompactLoanDetailOpen
+              ? " is-compact-detail-open"
+              : ""}`}
+            aria-busy={isLoading}
+          >
+            <nav className="loan-record-navigation" aria-label="Loan records">
             {loans.map((loan) => {
               const latestBalance = loan.balances.reduce<
                 LoanWithBalances["balances"][number] | undefined
@@ -586,6 +621,7 @@ export function LoanRegistrySection({
                           .filter((version) => version.loanId === loan.id)
                           .map((version) => {
                             const differenceSummary = mortgageTermDifferenceSummary(version);
+                            const invalidatedSummary = mortgageInvalidatedPeriodSummary(version);
                             return (
                               <li key={version.id}>
                                 Version {version.versionNumber} · {version.documentRoles.join(" + ")}
@@ -601,18 +637,32 @@ export function LoanRegistrySection({
                                   ? ""
                                   : ` · schedule checks ${version.scheduleValidationStatus}`}
                                 {differenceSummary === null ? "" : ` · ${differenceSummary}`}
+                                {invalidatedSummary === null ? "" : ` · ${invalidatedSummary}`}
                               </li>
                             );
                           })}
                       </ul>
                     </details>
                   )}
+                  <LoanChangeHistoryPanel
+                    loanId={loan.id}
+                    loanLabel={loan.label}
+                    currencyCode={loan.currencyCode}
+                    relatedLoans={loans}
+                    onChangeSaved={refreshMortgageEvidenceSummaries}
+                  />
                   <LoanMortgageImportPanel
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
+                    relatedLoans={loans}
                     properties={properties}
+                    evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
+                      summary.loanId === loan.id
+                    )}
+                    actualBalanceCount={loan.balances.length}
                     onAccepted={onMortgageEvidenceAccepted}
+                    onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
                   />
                   <HouseholdShareForm
                     recordId={loan.id}
@@ -795,7 +845,8 @@ export function LoanRegistrySection({
               );
             })}
           </div>
-        </div>
+          </div>
+        </>
       )}
       {sourceOnlyLoans.length > 0 && (
         <div
@@ -832,6 +883,7 @@ export function LoanRegistrySection({
                         .filter((version) => version.loanId === loan.id)
                         .map((version) => {
                           const differenceSummary = mortgageTermDifferenceSummary(version);
+                          const invalidatedSummary = mortgageInvalidatedPeriodSummary(version);
                           return (
                             <li key={version.id}>
                               Evidence version {version.versionNumber} ·{" "}
@@ -841,6 +893,7 @@ export function LoanRegistrySection({
                                 ? "Attachment confirmed by user"
                                 : "Attachment verified by identifiers"}
                               {differenceSummary === null ? "" : ` · ${differenceSummary}`}
+                              {invalidatedSummary === null ? "" : ` · ${invalidatedSummary}`}
                             </li>
                           );
                         })}
@@ -850,8 +903,14 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
+                    relatedLoans={loans}
                     properties={properties}
+                    evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
+                      summary.loanId === loan.id
+                    )}
+                    actualBalanceCount={0}
                     onAccepted={onMortgageEvidenceAccepted}
+                    onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
                   />
                 </li>
               );

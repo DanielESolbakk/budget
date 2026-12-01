@@ -1,13 +1,18 @@
 import React from "react";
-import type { PropertyRecord } from "../../../domain/types.js";
+import type { LoanRecord, PropertyRecord } from "../../../domain/types.js";
 import { isCurrencyCode } from "../../../domain/types.js";
 import type {
   MortgageBankImportPreview,
+  MortgageBankRefreshComparison,
   MortgageEvidenceAcceptanceSummary,
+  MortgageEvidenceContinuityDecision,
+  MortgageEvidenceUndoPreview,
   MortgageDocumentPairingResult,
   MortgageDetailFieldEvidence,
   MortgageImportTarget,
   MortgageSchedulePreviewDocument,
+  MortgageScheduleHeaderMapping,
+  MortgageImportMappingCandidate,
   MortgageTermComparison,
 } from "../../../shared/mortgageBankEvidence.js";
 import {
@@ -22,11 +27,115 @@ interface LoanMortgageImportPanelProps {
   readonly loanId?: string;
   readonly loanLabel?: string;
   readonly loanCurrencyCode?: string;
+  readonly relatedLoans: readonly Pick<LoanRecord, "id" | "label">[];
   readonly properties: readonly PropertyRecord[];
+  readonly evidenceSummaries: readonly MortgageEvidenceAcceptanceSummary[];
+  readonly actualBalanceCount: number;
   readonly onAccepted: (
     summary: MortgageEvidenceAcceptanceSummary,
     createdSourceOnly: boolean
   ) => void;
+  readonly onEvidenceSummariesChanged: (
+    summaries: readonly MortgageEvidenceAcceptanceSummary[]
+  ) => void;
+}
+
+type ScheduleMappingField = keyof MortgageScheduleHeaderMapping["fieldHeaders"];
+
+const scheduleMappingFieldDefinitions: readonly {
+  readonly field: ScheduleMappingField;
+  readonly label: string;
+  readonly required: boolean;
+}[] = [
+  { field: "period", label: "Period column", required: true },
+  { field: "principal", label: "Principal column", required: true },
+  { field: "interest", label: "Interest column", required: true },
+  { field: "fee", label: "Fee column (optional)", required: false },
+  { field: "payment", label: "Payment column", required: true },
+  { field: "closingBalance", label: "Closing balance column", required: true },
+];
+
+function scheduleMappingCandidateKey(candidate: MortgageImportMappingCandidate): string {
+  return `${candidate.sourceIndex}:${candidate.candidate.tableIndex}`;
+}
+
+function scheduleMappingFieldKey(
+  candidate: MortgageImportMappingCandidate,
+  field: ScheduleMappingField
+): string {
+  return `${scheduleMappingCandidateKey(candidate)}:${field}`;
+}
+
+function mortgageRefreshMessage(
+  comparison: MortgageBankRefreshComparison
+): string {
+  switch (comparison.status) {
+    case "comparable":
+      return "Confirmed identity and source dates allow period comparison.";
+    case "no-comparable-overlap":
+      return "No equivalent periods overlap. Review the separate coverage changes below.";
+    case "identity-unavailable":
+      return "Comparison is unavailable because identity, currency, or a source date is missing.";
+    case "identity-conflict":
+      return "Comparison is blocked because source identity or currency conflicts.";
+  }
+}
+
+function mortgageRefreshFieldName(field: string): string {
+  switch (field) {
+    case "principalMinor":
+      return "Principal";
+    case "interestMinor":
+      return "Interest";
+    case "feeMinor":
+      return "Fee";
+    case "paymentMinor":
+      return "Payment";
+    case "projectedClosingBalanceMinor":
+      return "Projected closing balance";
+    default:
+      return field;
+  }
+}
+
+function mortgageRefreshRows(
+  comparison: MortgageBankRefreshComparison
+): { readonly period: string; readonly change: string; readonly details: string }[] {
+  const rows = [
+    ...comparison.unchangedPeriods.map((period) => ({
+      period,
+      change: "Unchanged",
+      details: "All comparable schedule values match.",
+    })),
+    ...comparison.changedPeriods.map(({ period, fields }) => ({
+      period,
+      change: "Changed",
+      details: fields.map(mortgageRefreshFieldName).join(", "),
+    })),
+    ...comparison.addedFutureCoverage.map((period) => ({
+      period,
+      change: "Added future coverage",
+      details: "The new schedule extends beyond the previous evidence.",
+    })),
+    ...comparison.expiredPriorCoverage.map((period) => ({
+      period,
+      change: "Expired past window",
+      details: "A previously covered period is now in the past.",
+    })),
+    ...comparison.missingFutureCoverage.map((period) => ({
+      period,
+      change: "Missing future coverage",
+      details: "A future period in the previous schedule is absent.",
+    })),
+    ...comparison.granularityChanges.map(({ year, previous, current }) => ({
+      period: String(year),
+      change: "Schedule precision changed",
+      details: `${previous} detail replaced by ${current} detail.`,
+    })),
+  ];
+  return rows.sort((left, right) =>
+    left.period.localeCompare(right.period) || left.change.localeCompare(right.change)
+  );
 }
 
 function reviewStateMessage(reviewState: MortgageBankImportPreview["reviewState"]): string {
@@ -494,8 +603,12 @@ export function LoanMortgageImportPanel({
   loanId,
   loanLabel,
   loanCurrencyCode,
+  relatedLoans,
   properties,
+  evidenceSummaries,
+  actualBalanceCount,
   onAccepted,
+  onEvidenceSummariesChanged,
 }: LoanMortgageImportPanelProps): React.JSX.Element {
   const isNewSourceOnlyTarget = loanId === undefined;
   const [isOpen, setIsOpen] = React.useState(false);
@@ -503,13 +616,28 @@ export function LoanMortgageImportPanel({
   const [sourceOnlyCurrencyCode, setSourceOnlyCurrencyCode] = React.useState("");
   const [propertyId, setPropertyId] = React.useState("");
   const [preview, setPreview] = React.useState<MortgageBankImportPreview | null>(null);
+  const [scheduleMappingFields, setScheduleMappingFields] =
+    React.useState<Record<string, string>>({});
+  const [scheduleMappingName, setScheduleMappingName] = React.useState("");
+  const [selectedMappingCandidateKey, setSelectedMappingCandidateKey] =
+    React.useState<string | null>(null);
   const [acceptPartial, setAcceptPartial] = React.useState(false);
   const [acknowledgeTermDifferences, setAcknowledgeTermDifferences] = React.useState(false);
   const [acknowledgeUnavailableIdentity, setAcknowledgeUnavailableIdentity] =
     React.useState(false);
+  const [continuityKind, setContinuityKind] =
+    React.useState<MortgageEvidenceContinuityDecision["kind"] | null>(null);
+  const [replacedLoanId, setReplacedLoanId] = React.useState("");
+  const [replacementEffectiveDateIso, setReplacementEffectiveDateIso] = React.useState("");
+  const [relatedLoanId, setRelatedLoanId] = React.useState("");
   const [isWorking, setIsWorking] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState<string | null>(null);
+  const [undoPreview, setUndoPreview] = React.useState<MortgageEvidenceUndoPreview | null>(null);
+  const [undoError, setUndoError] = React.useState<string | null>(null);
+  const [undoStatus, setUndoStatus] = React.useState<string | null>(null);
+  const [isUndoWorking, setIsUndoWorking] = React.useState(false);
+  const [locallyUndoneVersionId, setLocallyUndoneVersionId] = React.useState<string | null>(null);
   const contextKey = JSON.stringify([
     loanId ?? null,
     loanLabel ?? null,
@@ -529,6 +657,72 @@ export function LoanMortgageImportPanel({
   const previousIdentityDisclosureRef = React.useRef(false);
   const previousAttachmentStatusRef =
     React.useRef<MortgageDocumentPairingResult["status"] | null>(null);
+  const activeEvidence = evidenceSummaries.find((summary) =>
+    summary.isActive && summary.id !== locallyUndoneVersionId
+  );
+  const restoredEvidence = undoPreview?.restoredVersionId === null || undoPreview === null
+    ? undefined
+    : evidenceSummaries.find((summary) => summary.id === undoPreview.restoredVersionId);
+  const hasEvidenceHistory = evidenceSummaries.length > 0;
+
+  async function reviewEvidenceUndo(): Promise<void> {
+    if (loanId === undefined || isUndoWorking) return;
+    setIsUndoWorking(true);
+    setUndoError(null);
+    setUndoStatus(null);
+    try {
+      const nextPreview = await window.budgetApi.mortgageImport.previewUndo(loanId);
+      setUndoPreview(nextPreview);
+    } catch (failure: unknown) {
+      setUndoError(errorMessage(failure, "Unable to review mortgage evidence undo."));
+    } finally {
+      setIsUndoWorking(false);
+    }
+  }
+
+  async function cancelEvidenceUndo(): Promise<void> {
+    if (undoPreview === null || isUndoWorking) return;
+    setIsUndoWorking(true);
+    setUndoError(null);
+    try {
+      await window.budgetApi.mortgageImport.cancelUndoPreview(undoPreview.previewId);
+      setUndoPreview(null);
+      setUndoStatus(null);
+    } catch (failure: unknown) {
+      setUndoError(errorMessage(failure, "Unable to cancel mortgage evidence undo review."));
+    } finally {
+      setIsUndoWorking(false);
+    }
+  }
+
+  async function confirmEvidenceUndo(): Promise<void> {
+    if (undoPreview === null || isUndoWorking) return;
+    setIsUndoWorking(true);
+    setUndoError(null);
+    try {
+      const result = await window.budgetApi.mortgageImport.confirmUndo(undoPreview.previewId);
+      setUndoPreview(null);
+      setLocallyUndoneVersionId(undoPreview.selectedVersionId);
+      setUndoStatus(
+        result.restoredVersionId === null
+          ? "No active bank plan is selected."
+          : "The previous mortgage evidence version is active again."
+      );
+      try {
+        const summaries = await window.budgetApi.mortgageImport.listEvidenceSummaries();
+        onEvidenceSummariesChanged(summaries);
+      } catch (failure: unknown) {
+        setUndoError(errorMessage(
+          failure,
+          "Undo completed, but mortgage evidence history could not be refreshed."
+        ));
+      }
+    } catch (failure: unknown) {
+      setUndoError(errorMessage(failure, "Unable to undo mortgage evidence."));
+    } finally {
+      setIsUndoWorking(false);
+    }
+  }
 
   React.useEffect(() => {
     if (preflight.requestId === undefined && preview === null && isWorking) {
@@ -592,9 +786,18 @@ export function LoanMortgageImportPanel({
         return;
       }
       setPreview(result);
+      setScheduleMappingFields({});
+      setScheduleMappingName("");
+      setSelectedMappingCandidateKey(result.mappingCandidates?.[0] === undefined
+        ? null
+        : scheduleMappingCandidateKey(result.mappingCandidates[0]));
       setAcceptPartial(false);
       setAcknowledgeTermDifferences(false);
       setAcknowledgeUnavailableIdentity(false);
+      setContinuityKind(null);
+      setReplacedLoanId("");
+      setReplacementEffectiveDateIso("");
+      setRelatedLoanId("");
       keepPreviewOpen = true;
     } catch (failure: unknown) {
       if (!preflight.isCurrent(requestId)) return;
@@ -612,6 +815,63 @@ export function LoanMortgageImportPanel({
       if (cancelledRequestIdRef.current === requestId) {
         cancelledRequestIdRef.current = null;
       }
+    }
+  }
+
+  async function applyScheduleMapping(candidate: MortgageImportMappingCandidate): Promise<void> {
+    if (preview === null || isWorking) return;
+    const fieldHeader = (field: ScheduleMappingField): string =>
+      scheduleMappingFields[scheduleMappingFieldKey(candidate, field)] ?? "";
+    const period = fieldHeader("period");
+    const principal = fieldHeader("principal");
+    const interest = fieldHeader("interest");
+    const payment = fieldHeader("payment");
+    const closingBalance = fieldHeader("closingBalance");
+    const fee = fieldHeader("fee");
+    const variantName = scheduleMappingName.trim();
+    if (
+      variantName === "" ||
+      period === "" ||
+      principal === "" ||
+      interest === "" ||
+      payment === "" ||
+      closingBalance === ""
+    ) {
+      setError("Choose a layout name and a source column for each required schedule field.");
+      return;
+    }
+
+    const mapping: MortgageScheduleHeaderMapping = {
+      role: "schedule",
+      periodGrouping: candidate.candidate.periodGrouping,
+      sourceHeaders: candidate.candidate.sourceHeaders,
+      fieldHeaders: {
+        period,
+        principal,
+        interest,
+        payment,
+        closingBalance,
+        ...(fee === "" ? {} : { fee }),
+      },
+    };
+    setIsWorking(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const mappedPreview = await window.budgetApi.mortgageImport.applyScheduleMapping({
+        previewId: preview.previewId,
+        sourceIndex: candidate.sourceIndex,
+        variantName,
+        mapping,
+      });
+      setPreview(mappedPreview);
+      setAcceptPartial(false);
+      setAcknowledgeTermDifferences(false);
+      setStatus("The layout was saved locally and the repayment schedule was previewed again.");
+    } catch (failure: unknown) {
+      setError(errorMessage(failure, "Unable to apply the repayment schedule layout."));
+    } finally {
+      setIsWorking(false);
     }
   }
 
@@ -669,9 +929,13 @@ export function LoanMortgageImportPanel({
       const accepted = await window.budgetApi.mortgageImport.acceptPreview(
         preview.previewId,
         acceptPartial,
-        acknowledgeTermDifferences
+        acknowledgeTermDifferences,
+        continuityDecision ?? undefined
       );
       onAccepted(accepted, isNewSourceOnlyTarget);
+      setUndoStatus(null);
+      setUndoError(null);
+      setLocallyUndoneVersionId(null);
       if (preflight.isCurrent(preview.previewId)) {
         preflight.finish(preview.previewId, false);
       }
@@ -688,6 +952,10 @@ export function LoanMortgageImportPanel({
       setAcceptPartial(false);
       setAcknowledgeTermDifferences(false);
       setAcknowledgeUnavailableIdentity(false);
+      setContinuityKind(null);
+      setReplacedLoanId("");
+      setReplacementEffectiveDateIso("");
+      setRelatedLoanId("");
     } catch (failure: unknown) {
       setError(errorMessage(failure, "Unable to accept mortgage evidence."));
     } finally {
@@ -745,6 +1013,22 @@ export function LoanMortgageImportPanel({
   const hasTermDifferences = preview?.termComparisons.some((comparison) =>
     comparison.status === "differs"
   ) ?? false;
+  const continuityDecision: MortgageEvidenceContinuityDecision | null =
+    continuityKind === "new-baseline"
+      ? { kind: "new-baseline" }
+      : continuityKind === "same-loan"
+        ? { kind: "same-loan" }
+        : continuityKind === "replacement" &&
+            replacedLoanId !== "" &&
+            replacementEffectiveDateIso !== ""
+          ? {
+              kind: "replacement",
+              replacedLoanId,
+              effectiveDateIso: replacementEffectiveDateIso,
+            }
+          : continuityKind === "additional-borrowing" && relatedLoanId !== ""
+            ? { kind: "additional-borrowing", relatedLoanId }
+            : null;
   const canAccept = preview !== null && (
     [
       "schedule-checks-passed",
@@ -752,7 +1036,45 @@ export function LoanMortgageImportPanel({
       "paired-schedule-checks-passed",
     ].includes(preview.reviewState) ||
     (preview.reviewState === "review-required" && acceptPartial)
-  ) && (!hasTermDifferences || acknowledgeTermDifferences);
+  ) && (!hasTermDifferences || acknowledgeTermDifferences) &&
+    (!preview.continuityDecisionRequired || continuityDecision !== null);
+  const mappingCandidates = preview?.mappingCandidates ?? [];
+  const selectedMappingCandidate = mappingCandidates.find((candidate) =>
+    scheduleMappingCandidateKey(candidate) === selectedMappingCandidateKey
+  ) ?? mappingCandidates[0];
+  const selectedMappingFields = selectedMappingCandidate === undefined
+    ? undefined
+    : {
+        period: scheduleMappingFields[
+          scheduleMappingFieldKey(selectedMappingCandidate, "period")
+        ] ?? "",
+        principal: scheduleMappingFields[
+          scheduleMappingFieldKey(selectedMappingCandidate, "principal")
+        ] ?? "",
+        interest: scheduleMappingFields[
+          scheduleMappingFieldKey(selectedMappingCandidate, "interest")
+        ] ?? "",
+        fee: scheduleMappingFields[
+          scheduleMappingFieldKey(selectedMappingCandidate, "fee")
+        ] ?? "",
+        payment: scheduleMappingFields[
+          scheduleMappingFieldKey(selectedMappingCandidate, "payment")
+        ] ?? "",
+        closingBalance: scheduleMappingFields[
+          scheduleMappingFieldKey(selectedMappingCandidate, "closingBalance")
+        ] ?? "",
+      };
+  const isScheduleMappingReady = selectedMappingFields !== undefined &&
+    scheduleMappingName.trim() !== "" &&
+    selectedMappingFields.period !== "" &&
+    selectedMappingFields.principal !== "" &&
+    selectedMappingFields.interest !== "" &&
+    selectedMappingFields.payment !== "" &&
+    selectedMappingFields.closingBalance !== "";
+  const refreshRows = preview?.refreshComparison === null ||
+    preview?.refreshComparison === undefined
+    ? []
+    : mortgageRefreshRows(preview.refreshComparison);
   const targetName = isNewSourceOnlyTarget ? "an incomplete loan" : loanLabel ?? "this loan";
   const hasUnidentifiedSourceCurrency = preview?.documents.some((document) =>
     document.parsedDocument.identityDisplay.currencyCode === null
@@ -784,6 +1106,86 @@ export function LoanMortgageImportPanel({
 
   return (
     <div className="loan-mortgage-import">
+      {hasEvidenceHistory && (
+        <section
+          className="loan-mortgage-evidence-undo"
+          aria-label={`Mortgage evidence for ${loanLabel ?? sourceOnlyLabel}`}
+        >
+          {activeEvidence === undefined ? (
+            <p role="status">{undoStatus ?? "No active bank plan is selected."}</p>
+          ) : (
+            <>
+              {undoStatus !== null && <p role="status">{undoStatus}</p>}
+              {undoPreview === null ? (
+                <button
+                    type="button"
+                    disabled={isUndoWorking}
+                    onClick={() => void reviewEvidenceUndo()}
+                >
+                    Review mortgage evidence undo
+                </button>
+              ) : (
+                <section
+                    className="loan-mortgage-evidence-undo-review"
+                    role="region"
+                    aria-label="Mortgage evidence undo review"
+                    aria-busy={isUndoWorking}
+                >
+                    <h5>Review mortgage evidence undo</h5>
+                    <p>
+                      Evidence version {activeEvidence.versionNumber} will no longer be selected.
+                    </p>
+                    {undoPreview.restoredVersionId === null ? (
+                      <p>No prior accepted evidence version will be selected.</p>
+                    ) : restoredEvidence === undefined ? (
+                      <p>A prior accepted evidence version will be selected again.</p>
+                    ) : (
+                      <p>
+                        Evidence version {restoredEvidence.versionNumber} will be selected again.
+                      </p>
+                    )}
+                    <p>
+                      Evidence roles in scope: {undoPreview.documentRoles.length === 0
+                        ? "none"
+                        : undoPreview.documentRoles.join(", ")}.
+                    </p>
+                    <p>
+                      Schedule periods in scope: {undoPreview.schedulePeriodKeys.length === 0
+                        ? "none"
+                        : undoPreview.schedulePeriodKeys.join(", ")}.
+                    </p>
+                    <p>
+                      {actualBalanceCount === 0
+                        ? "No actual balance entries will be changed; repayment plans remain projections."
+                        : `${actualBalanceCount} actual balance ${
+                          actualBalanceCount === 1 ? "entry" : "entries"
+                        } will remain unchanged.`}
+                    </p>
+                    {undoError !== null && <p role="alert">{undoError}</p>}
+                    <div className="loan-mortgage-evidence-undo-actions">
+                      <button
+                        type="button"
+                        disabled={isUndoWorking}
+                        onClick={() => void confirmEvidenceUndo()}
+                      >
+                        Confirm mortgage evidence undo
+                      </button>
+                      <button
+                        type="button"
+                        className="action-secondary"
+                        disabled={isUndoWorking}
+                        onClick={() => void cancelEvidenceUndo()}
+                      >
+                        Cancel undo review
+                      </button>
+                    </div>
+                </section>
+              )}
+            </>
+          )}
+          {undoPreview === null && undoError !== null && <p role="alert">{undoError}</p>}
+        </section>
+      )}
       {!isOpen ? (
         <button
           type="button"
@@ -885,7 +1287,9 @@ export function LoanMortgageImportPanel({
                   ? "alert"
                   : "status"}
               >
-                {reviewStateMessage(preview.reviewState)}
+                {preview.reviewState === "unsupported" && mappingCandidates.length > 0
+                  ? "This repayment schedule uses an unfamiliar layout. Map its columns before reviewing the evidence."
+                  : reviewStateMessage(preview.reviewState)}
               </p>
               <p className="loan-mortgage-import-note">
                 {sourceDateMessage(preview)}
@@ -897,6 +1301,92 @@ export function LoanMortgageImportPanel({
                 Imported figures remain evidence; they do not replace manually recorded terms or
                 actual balances.
               </p>
+              {selectedMappingCandidate !== undefined && (
+                <section
+                  className="loan-mortgage-layout-mapping"
+                  aria-label="Mortgage schedule layout mapping"
+                >
+                  <h6>Map repayment schedule columns</h6>
+                  <p className="loan-mortgage-import-note">
+                    Choose the matching source columns. The file is re-read and checked again;
+                    nothing is accepted until you review the mapped preview.
+                  </p>
+                  {mappingCandidates.length > 1 && (
+                    <label>
+                      Schedule table
+                      <select
+                        aria-label="Schedule table"
+                        value={scheduleMappingCandidateKey(selectedMappingCandidate)}
+                        onChange={(event) => setSelectedMappingCandidateKey(
+                          event.currentTarget.value
+                        )}
+                      >
+                        {mappingCandidates.map((candidate) => (
+                          <option
+                            key={scheduleMappingCandidateKey(candidate)}
+                            value={scheduleMappingCandidateKey(candidate)}
+                          >
+                            Table {candidate.candidate.tableIndex + 1} (
+                            {candidate.candidate.recordCount} rows)
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  <p className="loan-mortgage-import-note">
+                    {selectedMappingCandidate.candidate.recordCount} schedule rows found in table{" "}
+                    {selectedMappingCandidate.candidate.tableIndex + 1}.
+                  </p>
+                  <label>
+                    Layout name
+                    <input
+                      aria-label="Layout name"
+                      maxLength={100}
+                      value={scheduleMappingName}
+                      onChange={(event) => setScheduleMappingName(event.currentTarget.value)}
+                    />
+                  </label>
+                  <fieldset className="loan-mortgage-layout-mapping-fields">
+                    <legend>Assign source columns</legend>
+                    {scheduleMappingFieldDefinitions.map(({ field, label, required }) => {
+                      const key = scheduleMappingFieldKey(selectedMappingCandidate, field);
+                      return (
+                        <label key={field}>
+                          {label}
+                          <select
+                            aria-label={label}
+                            aria-required={required}
+                            value={scheduleMappingFields[key] ?? ""}
+                            onChange={(event) => {
+                              const value = event.currentTarget.value;
+                              setScheduleMappingFields((current) => ({
+                                ...current,
+                                [key]: value,
+                              }));
+                            }}
+                          >
+                            <option value="">Choose a column</option>
+                            {selectedMappingCandidate.candidate.sourceHeaders.map(
+                              (header, index) => (
+                                <option key={`${index}:${header}`} value={header}>
+                                  {header}
+                                </option>
+                              )
+                            )}
+                          </select>
+                        </label>
+                      );
+                    })}
+                  </fieldset>
+                  <button
+                    disabled={isWorking || !isScheduleMappingReady}
+                    onClick={() => void applyScheduleMapping(selectedMappingCandidate)}
+                    type="button"
+                  >
+                    {isWorking ? "Checking mapped schedule..." : "Preview mapped schedule"}
+                  </button>
+                </section>
+              )}
               {currencyBasisMessage !== null && (
                 <p className="loan-mortgage-import-note" role="status">
                   {currencyBasisMessage}
@@ -1016,6 +1506,177 @@ export function LoanMortgageImportPanel({
                     ` ${preview.validation.issues.length} source rows need review.`}
                 </p>
               )}
+              {preview.validation !== null &&
+                preview.documents.some((document) => document.role === "schedule") && (
+                  <section
+                    className="loan-mortgage-accepted-scope"
+                    aria-label="Accepted schedule scope"
+                  >
+                    <h6>Accepted schedule scope</h6>
+                    <p>
+                      Periods eligible for acceptance: {
+                        preview.acceptedSchedulePeriodKeys.length === 0
+                          ? "none"
+                          : preview.acceptedSchedulePeriodKeys.join(", ")
+                      }.
+                    </p>
+                    <p>
+                      Excluded source periods: {
+                        preview.excludedSchedulePeriodKeys.length === 0
+                          ? "none"
+                          : preview.excludedSchedulePeriodKeys.join(", ")
+                      }.
+                    </p>
+                    {preview.missingSchedulePeriodKeys.length > 0 && (
+                      <p>
+                        Missing periods: {preview.missingSchedulePeriodKeys.join(", ")}.
+                        Missing periods are not treated as zero payments.
+                      </p>
+                    )}
+                    {preview.unidentifiedScheduleRowCount > 0 && (
+                      <p>
+                        {preview.unidentifiedScheduleRowCount} source rows have no reliable period
+                        and are excluded from accepted scope.
+                      </p>
+                    )}
+                  </section>
+                )}
+              {preview.refreshComparison !== null && (
+                <section
+                  className="loan-mortgage-refresh-comparison"
+                  aria-label="Mortgage refresh comparison"
+                >
+                  <h6>Mortgage refresh comparison</h6>
+                  <p role="status">{mortgageRefreshMessage(preview.refreshComparison)}</p>
+                  {refreshRows.length > 0 ? (
+                    <div
+                      className="loan-mortgage-refresh-table-wrap"
+                      role="region"
+                      aria-label="Mortgage refresh periods"
+                      tabIndex={0}
+                    >
+                      <table>
+                        <thead>
+                          <tr>
+                            <th scope="col">Period</th>
+                            <th scope="col">Change</th>
+                            <th scope="col">Details</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {refreshRows.map((row) => (
+                            <tr key={`${row.period}-${row.change}`}>
+                              <th scope="row">{row.period}</th>
+                              <td>{row.change}</td>
+                              <td>{row.details}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : (
+                    <p className="loan-mortgage-import-note">
+                      No comparable schedule periods were found.
+                    </p>
+                  )}
+                </section>
+              )}
+              {preview.continuityDecisionRequired && (
+                <fieldset className="loan-mortgage-continuity-decision">
+                  <legend>Evidence continuity decision</legend>
+                  <label>
+                    <input
+                      checked={continuityKind === "same-loan"}
+                      disabled={isWorking}
+                      name={`mortgage-continuity-${preview.previewId}`}
+                      onChange={() => setContinuityKind("same-loan")}
+                      type="radio"
+                    />
+                    Same loan refresh
+                  </label>
+                  <label>
+                    <input
+                      checked={continuityKind === "new-baseline"}
+                      disabled={isWorking}
+                      name={`mortgage-continuity-${preview.previewId}`}
+                      onChange={() => setContinuityKind("new-baseline")}
+                      type="radio"
+                    />
+                    Start a new evidence baseline
+                  </label>
+                  <label>
+                    <input
+                      checked={continuityKind === "replacement"}
+                      disabled={isWorking || relatedLoans.length === 0}
+                      name={`mortgage-continuity-${preview.previewId}`}
+                      onChange={() => setContinuityKind("replacement")}
+                      type="radio"
+                    />
+                    Replacement loan
+                  </label>
+                  {continuityKind === "replacement" && (
+                    <div className="loan-mortgage-continuity-fields">
+                      <label htmlFor={`mortgage-replaced-loan-${preview.previewId}`}>
+                        Loan being replaced
+                      </label>
+                      <select
+                        id={`mortgage-replaced-loan-${preview.previewId}`}
+                        disabled={isWorking}
+                        onChange={(event) => setReplacedLoanId(event.currentTarget.value)}
+                        value={replacedLoanId}
+                      >
+                        <option value="">Choose a loan</option>
+                        {relatedLoans.filter((loan) => loan.id !== loanId).map((loan) => (
+                          <option key={loan.id} value={loan.id}>{loan.label}</option>
+                        ))}
+                      </select>
+                      <label htmlFor={`mortgage-replacement-date-${preview.previewId}`}>
+                        Replacement effective date
+                      </label>
+                      <input
+                        id={`mortgage-replacement-date-${preview.previewId}`}
+                        type="date"
+                        disabled={isWorking}
+                        onChange={(event) =>
+                          setReplacementEffectiveDateIso(event.currentTarget.value)}
+                        value={replacementEffectiveDateIso}
+                      />
+                    </div>
+                  )}
+                  <label>
+                    <input
+                      checked={continuityKind === "additional-borrowing"}
+                      disabled={isWorking || relatedLoans.length === 0}
+                      name={`mortgage-continuity-${preview.previewId}`}
+                      onChange={() => setContinuityKind("additional-borrowing")}
+                      type="radio"
+                    />
+                    Additional borrowing
+                  </label>
+                  {continuityKind === "additional-borrowing" && (
+                    <div className="loan-mortgage-continuity-fields">
+                      <label htmlFor={`mortgage-related-loan-${preview.previewId}`}>
+                        Related existing loan
+                      </label>
+                      <select
+                        id={`mortgage-related-loan-${preview.previewId}`}
+                        disabled={isWorking}
+                        onChange={(event) => setRelatedLoanId(event.currentTarget.value)}
+                        value={relatedLoanId}
+                      >
+                        <option value="">Choose a loan</option>
+                        {relatedLoans.filter((loan) => loan.id !== loanId).map((loan) => (
+                          <option key={loan.id} value={loan.id}>{loan.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <p className="loan-mortgage-import-note">
+                    This decision is recorded with the evidence; it does not rewrite loan terms
+                    or delete prior versions.
+                  </p>
+                </fieldset>
+              )}
               <p className="loan-mortgage-import-note">
                 {preview.payoffConsistency.status === "mismatch"
                   ? "The projected closing balance in the bank-stated payoff month is nonzero. Review the source evidence before accepting."
@@ -1054,7 +1715,8 @@ export function LoanMortgageImportPanel({
                     onChange={(event) => setAcceptPartial(event.currentTarget.checked)}
                     type="checkbox"
                   />
-                  Accept this partial evidence version; unsupported values remain unknown.
+                  Accept only the listed validated periods and details; excluded or missing periods
+                  remain unknown.
                 </label>
               )}
               {hasTermDifferences && (

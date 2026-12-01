@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, expect } from "./fixtures/electron.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
@@ -264,6 +264,10 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
     name: "I reviewed the source differences. Saved loan terms and actual balances remain unchanged.",
     exact: true,
   }).check();
+  await replayPreview.getByRole("radio", {
+    name: "Same loan refresh",
+    exact: true,
+  }).check();
   await replayAcceptButton.click();
   await expect(reloadedLoan.getByRole("status"))
     .toContainText("Evidence version 2 saved.");
@@ -354,7 +358,7 @@ test("requires review when the payoff month has a nonzero projected balance", as
   const accept = preview.getByRole("button", { name: "Accept mortgage evidence", exact: true });
   await expect(accept).toBeDisabled();
   await preview.getByRole("checkbox", {
-    name: "Accept this partial evidence version; unsupported values remain unknown.",
+    name: "Accept only the listed validated periods and details; excluded or missing periods remain unknown.",
     exact: true,
   }).check();
   await expect(accept).toBeEnabled();
@@ -521,6 +525,10 @@ test("requires disclosure before confirming an identity check from another insta
     name: "I reviewed the source differences. Saved loan terms and actual balances remain unchanged.",
     exact: true,
   }).check();
+  await preview.getByRole("radio", {
+    name: "Same loan refresh",
+    exact: true,
+  }).check();
   await preview.getByRole("button", {
     name: "Accept mortgage evidence",
     exact: true,
@@ -670,7 +678,7 @@ test("uses saved currency only after confirming the sanitized Rogaland bank layo
   await expect(preview).toContainText("Source date not identified.");
 
   const partialAcceptance = preview.getByRole("checkbox", {
-    name: "Accept this partial evidence version; unsupported values remain unknown.",
+    name: "Accept only the listed validated periods and details; excluded or missing periods remain unknown.",
     exact: true,
   });
   await partialAcceptance.check();
@@ -730,7 +738,7 @@ test("shows and requires review of an unsupported source loan type", async ({
     "Some evidence is partial. Review the available source details before accepting."
   );
   const acceptPartial = preview.getByRole("checkbox", {
-    name: "Accept this partial evidence version; unsupported values remain unknown.",
+    name: "Accept only the listed validated periods and details; excluded or missing periods remain unknown.",
     exact: true,
   });
   const acceptButton = preview.getByRole("button", {
@@ -1073,4 +1081,140 @@ test("unsupported HTML cannot create an incomplete loan", async ({
   ).budgetApi.loanRegistry.listSourceOnly());
   expect(sourceOnlyLoans).toEqual([]);
   await expect(loans.sourceOnlyLoans).toHaveCount(0);
+});
+
+test("maps an unfamiliar repayment schedule and reuses the layout after columns are reordered", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Mapped mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+
+  const directory = dirname(databasePath);
+  const originalPath = join(directory, "unfamiliar-mortgage-schedule.html");
+  const reorderedPath = join(directory, "unfamiliar-mortgage-schedule-reordered.html");
+  const renderSchedule = (
+    headers: readonly string[],
+    rows: readonly (readonly string[])[]
+  ) => `
+    <h1>Repayment forecast</h1>
+    <dl><dt>Inngående saldo</dt><dd>100 000,00</dd></dl>
+    <table>
+      <tr>${headers.map((header) => `<th>${header}</th>`).join("")}</tr>
+      ${rows.map((row) => `<tr>${row.map((value) => `<td>${value}</td>`).join("")}</tr>`).join("")}
+    </table>
+  `;
+  const headers = [
+    "Payment month",
+    "Principal component",
+    "Interest charge",
+    "Service charge",
+    "Total due",
+    "Remaining amount",
+  ];
+  writeFileSync(originalPath, renderSchedule(headers, [
+    ["Januar 2026", "1 000,00", "90,00", "10,00", "1 100,00", "99 000,00"],
+    ["Februar 2026", "1 000,00", "89,00", "10,00", "1 099,00", "98 000,00"],
+  ]), "utf8");
+  writeFileSync(reorderedPath, renderSchedule([
+    "Remaining amount",
+    "Total due",
+    "Payment month",
+    "Service charge",
+    "Interest charge",
+    "Principal component",
+  ], [
+    ["99 000,00", "1 100,00", "Januar 2026", "10,00", "90,00", "1 000,00"],
+    ["98 000,00", "1 099,00", "Februar 2026", "10,00", "89,00", "1 000,00"],
+  ]), "utf8");
+
+  const setMortgageFile = async (path: string) => electronApp.evaluate(
+    (_, selectedPath: string) => {
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+    },
+    path
+  );
+  const importPanel = window.getByRole("region", {
+    name: "Mortgage evidence import for Mapped mortgage",
+    exact: true,
+  });
+  const loan = loans.loan("Mapped mortgage");
+  await loan.getByRole("button", {
+    name: "Import mortgage evidence",
+    exact: true,
+  }).click();
+  await setMortgageFile(originalPath);
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+
+  let preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Mapped mortgage",
+    exact: true,
+  });
+  const mapping = preview.getByRole("region", {
+    name: "Mortgage schedule layout mapping",
+    exact: true,
+  });
+  await expect(mapping).toBeVisible();
+  await expect(mapping).toContainText("2 schedule rows found");
+  await mapping.getByLabel("Layout name", { exact: true }).fill("Synthetic redesigned schedule");
+  await mapping.getByLabel("Period column", { exact: true }).selectOption({ label: "Payment month" });
+  await mapping.getByLabel("Principal column", { exact: true })
+    .selectOption({ label: "Principal component" });
+  await mapping.getByLabel("Interest column", { exact: true })
+    .selectOption({ label: "Interest charge" });
+  await mapping.getByLabel("Fee column (optional)", { exact: true })
+    .selectOption({ label: "Service charge" });
+  await mapping.getByLabel("Payment column", { exact: true }).selectOption({ label: "Total due" });
+  await mapping.getByLabel("Closing balance column", { exact: true })
+    .selectOption({ label: "Remaining amount" });
+  await mapping.getByRole("button", {
+    name: "Preview mapped schedule",
+    exact: true,
+  }).click();
+
+  await expect(mapping).toHaveCount(0);
+  await expect(preview).toContainText("Januar 2026");
+  await expect(preview).toContainText("1 100,00");
+  await preview.getByRole("button", {
+    name: "Confirm attachment to Mapped mortgage using NOK",
+    exact: true,
+  }).click();
+  await preview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  }).click();
+  await expect(preview).toBeHidden();
+
+  await setMortgageFile(reorderedPath);
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Mapped mortgage",
+    exact: true,
+  });
+  await expect(preview.getByRole("region", {
+    name: "Mortgage schedule layout mapping",
+    exact: true,
+  })).toHaveCount(0);
+  await expect(preview).toContainText("Januar 2026");
+  await expect(preview).toContainText("1 100,00");
+  await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
+  await expect(preview).toBeHidden();
 });

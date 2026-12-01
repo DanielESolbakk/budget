@@ -19,6 +19,7 @@ import type {
   ImportJob,
   ImportReviewItem,
   LoanBalanceSnapshot,
+  LoanChangeHistoryEntry,
   LoanRecord,
   SourceOnlyLoanRecord,
   MerchantCorrectionProvenance,
@@ -45,7 +46,11 @@ import type {
 import type { ReportingPeriodRule } from "../../shared/applicationPreferences.js";
 import type {
   MortgageEvidenceVersion,
+  MortgageEvidenceAcceptanceEvent,
+  MortgageEvidenceLifecycleEvent,
+  MortgageEvidenceUndoEvent,
   MortgageEvidenceVersionInput,
+  MortgageBankLayoutMapping,
 } from "../../shared/mortgageBankEvidence.js";
 import type { MortgageIdentityFingerprinter } from "../../domain/import/mortgageIdentityFingerprint.js";
 import type {
@@ -122,14 +127,27 @@ export interface LocalLedgerDatabase {
   listLoanRecords: (householdId: string) => LoanRecord[];
   appendLoanBalanceSnapshot: (balance: LoanBalanceSnapshot) => void;
   listLoanBalanceSnapshots: (loanId: string) => LoanBalanceSnapshot[];
+  appendLoanChangeEvent: (event: LoanChangeHistoryEntry) => void;
+  listLoanChangeEvents: (householdId: string, loanId?: string) => LoanChangeHistoryEntry[];
   getMortgageEvidenceRevision: (loanId: string, householdId: string) => string | null;
   appendMortgageEvidenceVersion: (
     input: MortgageEvidenceVersionInput,
     expectedLoanRevision: string | null,
     expectedVersionNumber: number,
-    sourceOnlyLoan?: SourceOnlyLoanRecord
+    sourceOnlyLoan?: SourceOnlyLoanRecord,
+    acceptanceEvent?: MortgageEvidenceAcceptanceEvent
   ) => MortgageEvidenceVersion;
   listMortgageEvidenceVersions: (householdId: string, loanId?: string) => MortgageEvidenceVersion[];
+  listMortgageEvidenceLifecycleEvents: (
+    householdId: string,
+    loanId?: string
+  ) => MortgageEvidenceLifecycleEvent[];
+  undoMortgageEvidenceVersion: (
+    event: MortgageEvidenceUndoEvent,
+    expectedLoanRevision: string
+  ) => MortgageEvidenceUndoEvent;
+  saveMortgageBankLayoutMapping: (mapping: MortgageBankLayoutMapping) => void;
+  listMortgageBankLayoutMappings: (householdId: string) => MortgageBankLayoutMapping[];
   createRecurringCommitment: (commitment: RecurringCommitment) => void;
   updateRecurringCommitment: (commitment: RecurringCommitment) => void;
   updateRecurringCommitmentAndDecision: (

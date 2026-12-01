@@ -25,18 +25,31 @@ import type {
   HoldingRecordRevision,
   HoldingValuationSnapshot,
   LoanBalanceSnapshot,
+  LoanChangeHistoryEntry,
   LoanRecord,
   SourceOnlyLoanRecord,
   PropertyRecord,
   PropertyValuationSnapshot,
 } from "../../domain/types.js";
 import { isCurrencyCode } from "../../domain/types.js";
-import { sanitizeMortgageEvidenceDocuments } from "../../domain/import/rogalandMortgageHtml.js";
+import {
+  validateLoanChangeCorrectionInput,
+  validateLoanChangeInput,
+} from "../../domain/loanChangeEvents.js";
+import {
+  sanitizeMortgageEvidenceDocuments,
+  validateMortgageScheduleHeaderMapping,
+} from "../../domain/import/rogalandMortgageHtml.js";
 import type { MortgageIdentityFingerprinter } from "../../domain/import/mortgageIdentityFingerprint.js";
 import type {
   MortgageEvidenceVersion,
+  MortgageEvidenceAcceptanceEvent,
+  MortgageEvidenceLifecycleEvent,
+  MortgageEvidenceUndoEvent,
   MortgageEvidenceVersionInput,
+  MortgageBankLayoutMapping,
 } from "../../shared/mortgageBankEvidence.js";
+import { getMortgageEvidenceLifecycleState } from "../../domain/import/mortgageEvidenceLifecycle.js";
 import type { LocalLedgerDatabase } from "./localLedgerContracts.js";
 
 type RegistryRepository = Pick<LocalLedgerDatabase,
@@ -58,9 +71,15 @@ type RegistryRepository = Pick<LocalLedgerDatabase,
   | "listLoanRecords"
   | "appendLoanBalanceSnapshot"
   | "listLoanBalanceSnapshots"
+  | "appendLoanChangeEvent"
+  | "listLoanChangeEvents"
   | "getMortgageEvidenceRevision"
   | "appendMortgageEvidenceVersion"
+  | "listMortgageEvidenceLifecycleEvents"
+  | "undoMortgageEvidenceVersion"
   | "listMortgageEvidenceVersions"
+  | "saveMortgageBankLayoutMapping"
+  | "listMortgageBankLayoutMappings"
 >;
 
 export function createRegistryRepository(
@@ -74,6 +93,8 @@ export function createRegistryRepository(
         kind: "complete",
         loan,
         balances: listLoanBalanceSnapshots(loanId),
+        changes: listLoanChangeEvents(householdId, loanId),
+        lifecycle: listMortgageEvidenceLifecycleEvents(householdId, loanId),
       })).digest("hex");
     }
 
@@ -83,6 +104,7 @@ export function createRegistryRepository(
     return createHash("sha256").update(JSON.stringify({
       kind: "source-only",
       loan: sourceOnlyLoan,
+      lifecycle: listMortgageEvidenceLifecycleEvents(householdId, loanId),
     })).digest("hex");
   }
 
@@ -141,11 +163,126 @@ export function createRegistryRepository(
     }));
   }
 
+  function listMortgageEvidenceLifecycleEvents(
+    householdId: string,
+    loanId?: string
+  ): MortgageEvidenceLifecycleEvent[] {
+    const query = loanId === undefined
+      ? `SELECT event_json FROM mortgage_evidence_lifecycle_events
+         WHERE household_id = ?
+         ORDER BY recorded_at_iso, id`
+      : `SELECT event_json FROM mortgage_evidence_lifecycle_events
+         WHERE household_id = ? AND loan_id = ?
+         ORDER BY recorded_at_iso, id`;
+    const rows = loanId === undefined
+      ? db.prepare(query).all(householdId)
+      : db.prepare(query).all(householdId, loanId);
+    return rows.map((row) =>
+      JSON.parse((row as { event_json: string }).event_json) as MortgageEvidenceLifecycleEvent
+    );
+  }
+
+  function saveMortgageBankLayoutMapping(mapping: MortgageBankLayoutMapping): void {
+    const validatedMapping = validateMortgageScheduleHeaderMapping(mapping);
+    if (
+      mapping.id.trim() === "" ||
+      mapping.variantName.trim() === "" ||
+      mapping.variantName.length > 100 ||
+      new Date(mapping.createdAtIso).toISOString() !== mapping.createdAtIso ||
+      new Date(mapping.updatedAtIso).toISOString() !== mapping.updatedAtIso ||
+      mapping.updatedAtIso < mapping.createdAtIso
+    ) {
+      throw new Error("Mortgage bank layout mapping metadata is invalid.");
+    }
+    if (db.prepare("SELECT 1 FROM households WHERE id = ?").get(mapping.householdId) === undefined) {
+      throw new Error("Mortgage bank layout mapping household does not exist.");
+    }
+    const existing = db.prepare(`
+      SELECT household_id FROM mortgage_bank_layout_mappings WHERE id = ?
+    `).get(mapping.id) as { household_id: string } | undefined;
+    if (existing !== undefined && existing.household_id !== mapping.householdId) {
+      throw new Error("Mortgage bank layout mapping belongs to another household.");
+    }
+    const storedMapping: MortgageBankLayoutMapping = {
+      ...validatedMapping,
+      id: mapping.id,
+      householdId: mapping.householdId,
+      variantName: mapping.variantName.trim(),
+      createdAtIso: mapping.createdAtIso,
+      updatedAtIso: mapping.updatedAtIso,
+    };
+    db.prepare(`
+      INSERT INTO mortgage_bank_layout_mappings
+        (id, household_id, variant_name, updated_at_iso, mapping_json)
+      VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(id) DO UPDATE SET
+        variant_name = excluded.variant_name,
+        updated_at_iso = excluded.updated_at_iso,
+        mapping_json = excluded.mapping_json
+    `).run(
+      storedMapping.id,
+      storedMapping.householdId,
+      storedMapping.variantName,
+      storedMapping.updatedAtIso,
+      JSON.stringify(storedMapping)
+    );
+  }
+
+  function listMortgageBankLayoutMappings(householdId: string): MortgageBankLayoutMapping[] {
+    if (householdId.trim() === "") throw new Error("Household id is required.");
+    const rows = db.prepare(`
+      SELECT mapping_json FROM mortgage_bank_layout_mappings
+      WHERE household_id = ?
+      ORDER BY variant_name COLLATE NOCASE, id
+    `).all(householdId) as Array<{ mapping_json: string }>;
+    return rows.map(({ mapping_json }) => {
+      const value = JSON.parse(mapping_json) as unknown;
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        throw new Error("Stored mortgage bank layout mapping is invalid.");
+      }
+      const record = value as Record<string, unknown>;
+      if (
+        record["id"] === undefined ||
+        typeof record["id"] !== "string" ||
+        record["householdId"] !== householdId ||
+        typeof record["variantName"] !== "string" ||
+        typeof record["createdAtIso"] !== "string" ||
+        typeof record["updatedAtIso"] !== "string"
+      ) {
+        throw new Error("Stored mortgage bank layout mapping metadata is invalid.");
+      }
+      const validated = validateMortgageScheduleHeaderMapping(value);
+      return {
+        ...validated,
+        id: record["id"],
+        householdId,
+        variantName: record["variantName"],
+        createdAtIso: record["createdAtIso"],
+        updatedAtIso: record["updatedAtIso"],
+      };
+    });
+  }
+
+  function insertMortgageEvidenceLifecycleEvent(event: MortgageEvidenceLifecycleEvent): void {
+    db.prepare(`
+      INSERT INTO mortgage_evidence_lifecycle_events
+        (id, loan_id, household_id, recorded_at_iso, event_json)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(
+      event.id,
+      event.loanId,
+      event.householdId,
+      event.recordedAtIso,
+      JSON.stringify(event)
+    );
+  }
+
   function appendMortgageEvidenceVersion(
     input: MortgageEvidenceVersionInput,
     expectedLoanRevision: string | null,
     expectedVersionNumber: number,
-    sourceOnlyLoan?: SourceOnlyLoanRecord
+    sourceOnlyLoan?: SourceOnlyLoanRecord,
+    acceptanceEvent?: MortgageEvidenceAcceptanceEvent
   ): MortgageEvidenceVersion {
     const persistedInput = {
       ...input,
@@ -222,6 +359,25 @@ export function createRegistryRepository(
         ...persistedInput,
         versionNumber: currentVersionNumber + 1,
       };
+      if (acceptanceEvent !== undefined) {
+        const lifecycle = getMortgageEvidenceLifecycleState(
+          listMortgageEvidenceLifecycleEvents(version.householdId, version.loanId),
+          version.loanId
+        );
+        if (
+          acceptanceEvent.kind !== "accept" ||
+          acceptanceEvent.loanId !== version.loanId ||
+          acceptanceEvent.householdId !== version.householdId ||
+          acceptanceEvent.versionId !== version.id ||
+          acceptanceEvent.previousVersionId !== lifecycle.selectedVersionId ||
+          acceptanceEvent.previousAcceptanceEventId !== lifecycle.activeAcceptanceEventId ||
+          acceptanceEvent.id.trim() === "" ||
+          !acceptanceEvent.recordedAtIso.includes("T") ||
+          Number.isNaN(Date.parse(acceptanceEvent.recordedAtIso))
+        ) {
+          throw new Error("Mortgage evidence acceptance event is stale or invalid.");
+        }
+      }
       db.prepare(`
         INSERT INTO mortgage_evidence_versions (
           id, loan_id, household_id, version_number, source_as_of_date_iso,
@@ -242,8 +398,61 @@ export function createRegistryRepository(
         version.termDifferencesAcknowledged ? 1 : 0,
         version.scheduleValidation === null ? null : JSON.stringify(version.scheduleValidation)
       );
+      if (acceptanceEvent !== undefined) {
+        insertMortgageEvidenceLifecycleEvent(acceptanceEvent);
+      }
       db.exec("COMMIT");
       return version;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  function undoMortgageEvidenceVersion(
+    event: MortgageEvidenceUndoEvent,
+    expectedLoanRevision: string
+  ): MortgageEvidenceUndoEvent {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const history = listMortgageEvidenceLifecycleEvents(event.householdId, event.loanId);
+      const existingUndo = history.find((candidate): candidate is MortgageEvidenceUndoEvent =>
+        candidate.kind === "undo" &&
+        candidate.targetAcceptanceEventId === event.targetAcceptanceEventId
+      );
+      if (existingUndo !== undefined) {
+        db.exec("COMMIT");
+        return existingUndo;
+      }
+
+      const currentLoanRevision = getMortgageEvidenceRevision(event.loanId, event.householdId);
+      if (currentLoanRevision === null || currentLoanRevision !== expectedLoanRevision) {
+        throw new Error("Mortgage evidence changed after undo preview.");
+      }
+
+      const state = getMortgageEvidenceLifecycleState(history, event.loanId);
+      const target = history.find((candidate): candidate is MortgageEvidenceAcceptanceEvent =>
+        candidate.kind === "accept" &&
+        candidate.id === event.targetAcceptanceEventId
+      );
+      if (
+        target === undefined ||
+        state.activeAcceptanceEventId !== target.id ||
+        event.kind !== "undo" ||
+        event.id.trim() === "" ||
+        event.householdId !== target.householdId ||
+        event.loanId !== target.loanId ||
+        event.restoredVersionId !== target.previousVersionId ||
+        event.restoredAcceptanceEventId !== target.previousAcceptanceEventId ||
+        !event.recordedAtIso.includes("T") ||
+        Number.isNaN(Date.parse(event.recordedAtIso))
+      ) {
+        throw new Error("Mortgage evidence changed after undo preview.");
+      }
+
+      insertMortgageEvidenceLifecycleEvent(event);
+      db.exec("COMMIT");
+      return event;
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
@@ -748,6 +957,85 @@ export function createRegistryRepository(
     `).all(loanId).map(mapLoanBalanceSnapshotRow);
   }
 
+  function listLoanChangeEvents(
+    householdId: string,
+    loanId?: string
+  ): LoanChangeHistoryEntry[] {
+    const query = loanId === undefined
+      ? `SELECT event_json FROM loan_change_events
+         WHERE household_id = ?
+         ORDER BY recorded_at_iso, id`
+      : `SELECT event_json FROM loan_change_events
+         WHERE household_id = ? AND loan_id = ?
+         ORDER BY recorded_at_iso, id`;
+    const rows = loanId === undefined
+      ? db.prepare(query).all(householdId)
+      : db.prepare(query).all(householdId, loanId);
+    return rows.map((row) =>
+      JSON.parse((row as { event_json: string }).event_json) as LoanChangeHistoryEntry
+    );
+  }
+
+  function appendLoanChangeEvent(event: LoanChangeHistoryEntry): void {
+    if (
+      event.id.trim() === "" ||
+      event.loanId.trim() === "" ||
+      event.householdId.trim() === "" ||
+      !event.recordedAtIso.includes("T") ||
+      Number.isNaN(Date.parse(event.recordedAtIso))
+    ) {
+      throw new Error("Loan change event identity or recorded timestamp is invalid.");
+    }
+
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const loan = db.prepare(`
+        SELECT 1 FROM loan_records WHERE id = ? AND household_id = ?
+      `).get(event.loanId, event.householdId);
+      if (loan === undefined) {
+        throw new Error(`Loan not found for loan change event: ${event.loanId}`);
+      }
+
+      const history = listLoanChangeEvents(event.householdId, event.loanId);
+      if ("effectiveDateIso" in event && event.correction === undefined) {
+        validateLoanChangeInput(event);
+      } else if ("effectiveDateIso" in event && event.correction?.action === "supersede") {
+        const correctionInput = {
+          action: "supersede",
+          loanId: event.loanId,
+          targetEventId: event.correction.targetEventId,
+          effectiveDateIso: event.effectiveDateIso,
+          change: event.change,
+        };
+        validateLoanChangeCorrectionInput(correctionInput, history);
+      } else if (!("effectiveDateIso" in event) && event.correction.action === "void") {
+        const correctionInput = {
+          action: "void",
+          loanId: event.loanId,
+          targetEventId: event.correction.targetEventId,
+        };
+        validateLoanChangeCorrectionInput(correctionInput, history);
+      } else {
+        throw new Error("Loan change event does not match its correction action.");
+      }
+
+      db.prepare(`
+        INSERT INTO loan_change_events (id, loan_id, household_id, recorded_at_iso, event_json)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(
+        event.id,
+        event.loanId,
+        event.householdId,
+        event.recordedAtIso,
+        JSON.stringify(event)
+      );
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   return {
     createPropertyRecord,
     updatePropertyRecordLabel,
@@ -767,8 +1055,14 @@ export function createRegistryRepository(
     listLoanRecords,
     appendLoanBalanceSnapshot,
     listLoanBalanceSnapshots,
+    appendLoanChangeEvent,
+    listLoanChangeEvents,
     getMortgageEvidenceRevision,
     appendMortgageEvidenceVersion,
+    listMortgageEvidenceLifecycleEvents,
+    undoMortgageEvidenceVersion,
     listMortgageEvidenceVersions,
+    saveMortgageBankLayoutMapping,
+    listMortgageBankLayoutMappings,
   };
 }

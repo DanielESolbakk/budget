@@ -38,6 +38,11 @@ const versions = [
     ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "categories", "recoveryHistory"] },
   { version: "19", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
     ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "categories", "recoveryHistory"] },
+  { version: "20", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
+    ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "loanChangeEvents", "categories", "recoveryHistory"] },
+  { version: "21", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
+    ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "loanChangeEvents",
+    "mortgageBankLayoutMappings", "categories", "recoveryHistory"] },
 ];
 
 function snapshot(version: string, required: string[]): Record<string, unknown> {
@@ -47,15 +52,18 @@ function snapshot(version: string, required: string[]): Record<string, unknown> 
     accounts: [{ id: "acc", householdId: "hh", name: "Current", currencyCode: "NOK" }],
     transactions: [], importJobs: [], monthlyCategoryTargets: [],
     ...(version === "11" || version === "12" || version === "13" || version === "14" ||
-      version === "16" || version === "17" || version === "18" || version === "19"
+      version === "16" || version === "17" || version === "18" || version === "19" ||
+      version === "20" || version === "21"
       ? { reportingPeriodRule: { type: "calendar-month" } }
       : {}),
     ...Object.fromEntries(required.map(name => [name, []])),
     ...(version === "13" || version === "14" || version === "15" || version === "16" ||
-      version === "17" || version === "18" || version === "19" ? { recoveryHistory: {
+      version === "17" || version === "18" || version === "19" || version === "20" ||
+      version === "21" ? { recoveryHistory: {
       merchantCorrections: [], sameMerchantPropagations: [], importOperations: [],
       ...(version === "14" || version === "15" || version === "16" ||
-        version === "17" || version === "18" || version === "19" ? { transactionCategoryEdits: [] } : {}),
+        version === "17" || version === "18" || version === "19" || version === "20" ||
+        version === "21" ? { transactionCategoryEdits: [] } : {}),
     } } : {}),
   };
 }
@@ -77,7 +85,8 @@ describe("backup historical version capabilities", () => {
       expect(restoreBackupSnapshot({ snapshotPath })).toEqual({
         household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
         ...(version === "13" || version === "14" || version === "15" || version === "16" ||
-          version === "17" || version === "18" || version === "19"
+          version === "17" || version === "18" || version === "19" || version === "20" ||
+          version === "21"
           ? { categories: [], recoveryHistory: {
           merchantCorrections: [], sameMerchantPropagations: [], importOperations: [],
           transactionCategoryEdits: [],
@@ -87,7 +96,8 @@ describe("backup historical version capabilities", () => {
         transactions: [], importJobs: [], monthlyCategoryTargets: [], merchantCategoryRules: [],
         accountStatementCoveragePeriods: [], accountBalanceCheckpoints: [], exchangeRates: [],
         properties: [], propertyValuations: [], loanRecords: [], sourceOnlyLoanRecords: [],
-        loanBalanceSnapshots: [], mortgageEvidenceVersions: [],
+        loanBalanceSnapshots: [], loanChangeEvents: [], mortgageEvidenceVersions: [],
+        mortgageBankLayoutMappings: [], mortgageEvidenceLifecycleEvents: [],
         holdings: [], holdingValuations: [], recurringCommitments: [],
         recurringCommitmentPaymentLinks: [], recurringCommitmentDecisions: [],
         reportingPeriodRule: { type: "calendar-month" }, transactionCount: 0,
@@ -162,7 +172,7 @@ describe("backup historical version capabilities", () => {
     });
   });
 
-  it.each(["0", "20", "01", 10, null])("rejects unsupported version %j", version => {
+  it.each(["0", "22", "01", 10, null])("rejects unsupported version %j", version => {
     const value = snapshot("10", versions[9]!.required);
     value.metadata = { version, createdAtIso: "2026-05-01T00:00:00Z", accountCount: 1, transactionCount: 0 };
     withSnapshot(value, snapshotPath => {
