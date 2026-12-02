@@ -92,6 +92,62 @@ test("refresh preview compares changed periods and requires an explicit continui
     exact: true,
   }).check();
   await expect(acceptButton).toBeEnabled();
+  await acceptButton.click();
+  await expect(refreshPreview).toBeHidden();
+  const history = loans.loan("Refresh mortgage");
+  await history.getByText("Imported mortgage evidence", { exact: true }).click();
+  await expect(history.getByRole("listitem").filter({ hasText: /^Version 1/ })).toBeVisible();
+  await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toBeVisible();
+});
+
+test("accepting evidence for another loan keeps the first loan's evidence active", async ({
+  appShell,
+  electronApp,
+  window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, [
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ]);
+  for (const label of ["First mortgage", "Second mortgage"]) {
+    await loans.addLoan({
+      label,
+      principal: "100000",
+      annualInterestRate: "5",
+      termYears: "25",
+      paymentAmount: "1100",
+      paymentFrequency: "monthly",
+      currencyCode: "NOK",
+    });
+    const loan = loans.loan(label);
+    await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+    const panel = loan.getByRole("region", {
+      name: `Mortgage evidence import for ${label}`,
+      exact: true,
+    });
+    await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+    const preview = window.getByRole("region", {
+      name: `Mortgage evidence preview for ${label}`,
+      exact: true,
+    });
+    await preview.getByRole("button", {
+      name: `Confirm attachment to ${label}`,
+      exact: true,
+    }).click();
+    await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+    await expect(preview).toBeHidden();
+  }
+  await loans.selectLoan("First mortgage");
+  await expect(loans.loan("First mortgage").getByRole("button", {
+    name: "Review mortgage evidence undo",
+    exact: true,
+  })).toBeVisible();
 });
 
 test("loan change corrections stay visible and invalidate only affected evidence periods after reload", async ({

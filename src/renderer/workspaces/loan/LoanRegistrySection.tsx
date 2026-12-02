@@ -212,8 +212,10 @@ export function LoanRegistrySection({
   ): void {
     setMortgageEvidenceSummaries((current) => [
       ...current
-        .filter((version) => version.loanId !== summary.loanId)
-        .map((version) => ({ ...version, isActive: false })),
+        .filter((version) => version.id !== summary.id)
+        .map((version) => version.loanId === summary.loanId
+          ? { ...version, isActive: false }
+          : version),
       summary,
     ]);
     if (!createdSourceOnly) return;
