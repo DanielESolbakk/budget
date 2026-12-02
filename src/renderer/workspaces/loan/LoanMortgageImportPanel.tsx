@@ -932,7 +932,9 @@ export function LoanMortgageImportPanel({
         acknowledgeTermDifferences,
         continuityDecision ?? undefined
       );
-      onAccepted(accepted, isNewSourceOnlyTarget);
+      if (accepted.id !== preview.previousAcceptedVersionId) {
+        onAccepted(accepted, isNewSourceOnlyTarget);
+      }
       setUndoStatus(null);
       setUndoError(null);
       setLocallyUndoneVersionId(null);
@@ -946,7 +948,9 @@ export function LoanMortgageImportPanel({
         setPropertyId("");
         setStatus(null);
       } else {
-        setStatus(`Evidence version ${accepted.versionNumber} saved. No actual balance was inferred.`);
+        setStatus(accepted.id === preview.previousAcceptedVersionId
+          ? "Evidence was already accepted. No new version was created."
+          : `Evidence version ${accepted.versionNumber} saved. No actual balance was inferred.`);
       }
       setPreview(null);
       setAcceptPartial(false);

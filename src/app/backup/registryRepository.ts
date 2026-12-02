@@ -360,10 +360,8 @@ export function createRegistryRepository(
         versionNumber: currentVersionNumber + 1,
       };
       if (acceptanceEvent !== undefined) {
-        const lifecycle = getMortgageEvidenceLifecycleState(
-          listMortgageEvidenceLifecycleEvents(version.householdId, version.loanId),
-          version.loanId
-        );
+        const history = listMortgageEvidenceLifecycleEvents(version.householdId, version.loanId);
+        const lifecycle = getMortgageEvidenceLifecycleState(history, version.loanId);
         if (
           acceptanceEvent.kind !== "accept" ||
           acceptanceEvent.loanId !== version.loanId ||
@@ -376,6 +374,27 @@ export function createRegistryRepository(
           Number.isNaN(Date.parse(acceptanceEvent.recordedAtIso))
         ) {
           throw new Error("Mortgage evidence acceptance event is stale or invalid.");
+        }
+        const activeAcceptance = history.find((event): event is MortgageEvidenceAcceptanceEvent =>
+          event.kind === "accept" && event.id === lifecycle.activeAcceptanceEventId
+        );
+        const selectedVersion = listMortgageEvidenceVersions(version.householdId, version.loanId)
+          .find((candidate) => candidate.id === lifecycle.selectedVersionId);
+        if (
+          acceptanceEvent.continuityDecision.kind === "same-loan" &&
+          activeAcceptance !== undefined &&
+          selectedVersion !== undefined &&
+          selectedVersion.documents.length === version.documents.length &&
+          version.documents.every((document) => selectedVersion.documents.some((existing) =>
+            JSON.stringify(existing) === JSON.stringify(document)
+          )) &&
+          JSON.stringify([...activeAcceptance.acceptanceScope.documentRoles].sort()) ===
+            JSON.stringify([...acceptanceEvent.acceptanceScope.documentRoles].sort()) &&
+          JSON.stringify([...activeAcceptance.acceptanceScope.schedulePeriodKeys].sort()) ===
+            JSON.stringify([...acceptanceEvent.acceptanceScope.schedulePeriodKeys].sort())
+        ) {
+          db.exec("COMMIT");
+          return selectedVersion;
         }
       }
       db.prepare(`

@@ -185,6 +185,21 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await expect(changePanel).toContainText("Rate change 5.25% effective 2026-12-01");
   await expect(changePanel).toContainText("Rate change 5% effective 2026-11-15");
   await expect(loan).toContainText("Review needed for periods: 2026-11, 2026-12");
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  const repeatPreview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Change history mortgage",
+    exact: true,
+  });
+  await repeatPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+  await repeatPreview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  }).click();
+  await expect(repeatPreview).toBeHidden();
+  await expect(loan).toContainText("Review needed for periods: 2026-11, 2026-12");
   await window.reload();
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Change history mortgage");

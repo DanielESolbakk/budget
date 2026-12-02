@@ -644,13 +644,6 @@ export function LoanRegistrySection({
                       </ul>
                     </details>
                   )}
-                  <LoanChangeHistoryPanel
-                    loanId={loan.id}
-                    loanLabel={loan.label}
-                    currencyCode={loan.currencyCode}
-                    relatedLoans={loans}
-                    onChangeSaved={refreshMortgageEvidenceSummaries}
-                  />
                   <LoanMortgageImportPanel
                     loanId={loan.id}
                     loanLabel={loan.label}
@@ -734,6 +727,13 @@ export function LoanRegistrySection({
                       loan={loan}
                     />
                   </details>
+                  <LoanChangeHistoryPanel
+                    loanId={loan.id}
+                    loanLabel={loan.label}
+                    currencyCode={loan.currencyCode}
+                    relatedLoans={loans}
+                    onChangeSaved={refreshMortgageEvidenceSummaries}
+                  />
                   <p id="loan-balance-history-guidance" className="loan-balance-history-guidance">
                     Each entry stays in history. Add another recorded balance to capture a new amount
                     and effective date. Recorded at shows when it was entered.

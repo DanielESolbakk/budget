@@ -269,25 +269,21 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
     exact: true,
   }).check();
   await replayAcceptButton.click();
-  await expect(reloadedLoan.getByRole("status"))
-    .toContainText("Evidence version 2 saved.");
+  await expect(replayPreview).toBeHidden();
+  await expect(reloadedLoan.getByRole("region", {
+    name: "Mortgage evidence import for Rogaland mortgage",
+    exact: true,
+  }).getByRole("status")).toContainText(
+    "Evidence was already accepted. No new version was created."
+  );
 
   const evidence = await window.evaluate(() => (
     globalThis as typeof globalThis & { budgetApi: BudgetApi }
   ).budgetApi.mortgageImport.listEvidenceSummaries());
-  expect(evidence.map((version) => version.versionNumber)).toEqual([1, 2]);
+  expect(evidence.map((version) => version.versionNumber)).toEqual([1]);
   expect(evidence).toMatchObject([
     {
       loanId: expect.any(String),
-      sourceAsOfDateIso: "2026-11-21",
-      documentRoles: ["details", "schedule"],
-      termDifferenceCount: 1,
-      termDifferencesAcknowledged: true,
-      scheduleValidationStatus: "valid",
-    },
-    {
-      loanId: expect.any(String),
-      versionNumber: 2,
       sourceAsOfDateIso: "2026-11-21",
       documentRoles: ["details", "schedule"],
       termDifferenceCount: 1,

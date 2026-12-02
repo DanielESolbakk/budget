@@ -1437,6 +1437,11 @@ describe("bounded mortgage HTML file reads", () => {
       )).toEqual([evidence]);
       expect(service.acceptPreview(preview.previewId)).toEqual(evidence);
 
+      writeFileSync(
+        detailsFilePath,
+        VALID_DETAILS_HTML.replace("99 000,00", "98 000,00"),
+        "utf8"
+      );
       const nextPreview = await service.previewFiles({
         filePaths: [detailsFilePath, scheduleFilePath],
         target: { kind: "existing", loanId: evidence.loanId },

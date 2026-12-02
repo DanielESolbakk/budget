@@ -15,6 +15,56 @@ import type {
 import type { MortgageBankLayoutMapping } from "../../src/shared/mortgageBankEvidence.js";
 
 describe("mortgage bank refresh recovery", () => {
+  it("does not create another version when the same bank evidence is reimported", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-reimport-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    let id = 0;
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      database.createLoanRecord({
+        id: "loan-reimport",
+        householdId: household.id,
+        label: "Synthetic mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 500,
+        termMonths: 300,
+        paymentAmountMinor: 110_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+      });
+      const service = createMortgageBankImportService(database, {
+        createId: () => `reimport-${++id}`,
+        now: () => new Date("2026-11-21T12:00:00.000Z"),
+      });
+      const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const input = {
+        filePaths: [
+          join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+          join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+        ],
+        target: { kind: "existing" as const, loanId: "loan-reimport" },
+        attachmentConfirmed: true,
+      };
+      const first = await service.previewFiles(input);
+      service.acceptPreview(first.previewId);
+      const repeated = await service.previewFiles(input);
+      service.acceptPreview(repeated.previewId, false, false, { kind: "same-loan" });
+
+      expect(database.listMortgageEvidenceVersions(household.id, "loan-reimport")).toHaveLength(1);
+      expect(database.listMortgageEvidenceLifecycleEvents(household.id, "loan-reimport"))
+        .toHaveLength(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("maps a readable schedule locally and reuses the saved mapping after columns are reordered", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-assisted-mapping-"));
     const databasePath = join(directory, "ledger.sqlite");
