@@ -1067,13 +1067,22 @@ export function validateMortgageEvidenceLifecycleEvents(
       }
       if (
         decision.kind === "replacement" &&
-        (!isNonEmptyString(decision.replacedLoanId) || !isIsoCalendarDate(decision.effectiveDateIso))
+        (
+          !isNonEmptyString(decision.replacedLoanId) ||
+          decision.replacedLoanId === event.loanId ||
+          !loanIds.has(decision.replacedLoanId) ||
+          !isIsoCalendarDate(decision.effectiveDateIso)
+        )
       ) {
         invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
       }
       if (
         decision.kind === "additional-borrowing" &&
-        (!isNonEmptyString(decision.relatedLoanId) || !loanIds.has(decision.relatedLoanId))
+        (
+          !isNonEmptyString(decision.relatedLoanId) ||
+          decision.relatedLoanId === event.loanId ||
+          !loanIds.has(decision.relatedLoanId)
+        )
       ) {
         invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
       }

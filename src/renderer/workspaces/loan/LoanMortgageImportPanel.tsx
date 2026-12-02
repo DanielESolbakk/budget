@@ -1171,8 +1171,12 @@ export function LoanMortgageImportPanel({
                         } will remain unchanged.`}
                     </p>
                     <p>
-                      Payment and other dependencies are not yet checked. Review related records
-                      before continuing.
+                      Only the active bank-evidence selection changes.
+                    </p>
+                    <p>
+                      Booked transactions, account checkpoints, actual balances and loan-change
+                      history remain unchanged. No payment-matching dependencies are registered
+                      in this version.
                     </p>
                     {undoPreview.conflicts.length > 0 && (
                       <>

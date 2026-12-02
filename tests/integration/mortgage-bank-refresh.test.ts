@@ -108,6 +108,189 @@ describe("mortgage bank refresh recovery", () => {
     }
   });
 
+  it("deduplicates undone replacement evidence without collapsing an additional borrowing decision", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-continuity-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    let id = 0;
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      for (const loanId of ["loan-original", "loan-replacement"]) {
+        database.createLoanRecord({
+          id: loanId,
+          householdId: household.id,
+          label: loanId,
+          principalMinor: 10_000_000,
+          annualInterestRateBasisPoints: 500,
+          termMonths: 300,
+          paymentAmountMinor: 110_000,
+          paymentFrequency: "monthly",
+          currencyCode: "NOK",
+          createdAtIso: "2026-01-01T00:00:00.000Z",
+          responsibilityShareBasisPoints: 10_000,
+        });
+      }
+      const service = createMortgageBankImportService(database, {
+        createId: () => `continuity-${++id}`,
+        now: () => new Date("2026-11-25T12:00:00.000Z"),
+      });
+      const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const detailsPath = join(fixtures, "rogaland-2026-11-mortgage-details-dated.html");
+      const schedulePath = join(fixtures, "rogaland-2026-11-mortgage-schedule.html");
+      const laterDetailsPath = join(directory, "later-details.html");
+      writeFileSync(
+        laterDetailsPath,
+        readFileSync(detailsPath, "utf8").replace("21.11.2026", "23.11.2026"),
+        "utf8"
+      );
+
+      for (const loanId of ["loan-original", "loan-replacement"]) {
+        const preview = await service.previewFiles({
+          filePaths: [detailsPath, schedulePath],
+          target: { kind: "existing", loanId },
+          attachmentConfirmed: true,
+        });
+        service.acceptPreview(
+          preview.previewId,
+          false,
+          false,
+          { kind: "new-baseline" }
+        );
+      }
+
+      const originalRefreshPreview = await service.previewFiles({
+        filePaths: [laterDetailsPath, schedulePath],
+        target: { kind: "existing", loanId: "loan-original" },
+        attachmentConfirmed: true,
+      });
+      service.acceptPreview(
+        originalRefreshPreview.previewId,
+        false,
+        false,
+        { kind: "same-loan" }
+      );
+      const replacementPreview = await service.previewFiles({
+        filePaths: [laterDetailsPath, schedulePath],
+        target: { kind: "existing", loanId: "loan-replacement" },
+        attachmentConfirmed: true,
+      });
+      expect(() => service.acceptPreview(
+        replacementPreview.previewId,
+        false,
+        false,
+        {
+          kind: "replacement",
+          replacedLoanId: "loan-replacement",
+          effectiveDateIso: "2026-12-01",
+        }
+      )).toThrow("Choose an existing loan to replace and a valid effective date.");
+      const replacement = service.acceptPreview(
+        replacementPreview.previewId,
+        false,
+        false,
+        {
+          kind: "replacement",
+          replacedLoanId: "loan-original",
+          effectiveDateIso: "2026-12-01",
+        }
+      );
+      expect(service.listEvidenceSummaries()
+        .find((summary) => summary.loanId === "loan-original" && summary.isActive)
+        ?.invalidatedSchedulePeriodKeys).toEqual(["2026-12"]);
+      expect(service.listEvidenceSummaries()
+        .find((summary) => summary.loanId === "loan-original" && summary.isActive)
+        ?.monthlyObligationIdentities).toEqual([
+          { loanId: "loan-original", year: 2026, month: 11 },
+        ]);
+      const replacementSnapshotPath = join(directory, "replacement-backup.json");
+      createBackupSnapshot({
+        ...database.loadLedgerSnapshotData(),
+        outputPath: replacementSnapshotPath,
+      });
+      expect(restoreBackupSnapshot({ snapshotPath: replacementSnapshotPath })
+        .mortgageEvidenceLifecycleEvents)
+        .toContainEqual(expect.objectContaining({
+          versionId: replacement.id,
+          continuityDecision: {
+            kind: "replacement",
+            replacedLoanId: "loan-original",
+            effectiveDateIso: "2026-12-01",
+          },
+        }));
+
+      const staleOriginalUndo = service.previewUndo("loan-original");
+      expect(staleOriginalUndo.conflicts).toEqual([{
+        kind: "predecessor-invalid",
+        periodKeys: ["2026-12"],
+      }]);
+      service.confirmUndo(service.previewUndo("loan-replacement").previewId);
+      expect(service.listEvidenceSummaries()
+        .find((summary) => summary.loanId === "loan-original" && summary.isActive)
+        ?.invalidatedSchedulePeriodKeys).toEqual([]);
+      expect(service.listEvidenceSummaries()
+        .find((summary) => summary.loanId === "loan-original" && summary.isActive)
+        ?.monthlyObligationIdentities).toEqual([
+          { loanId: "loan-original", year: 2026, month: 11 },
+          { loanId: "loan-original", year: 2026, month: 12 },
+        ]);
+      expect(() => service.confirmUndo(staleOriginalUndo.previewId))
+        .toThrow(/changed after undo preview/i);
+
+      const repeatedReplacementPreview = await service.previewFiles({
+        filePaths: [laterDetailsPath, schedulePath],
+        target: { kind: "existing", loanId: "loan-replacement" },
+        attachmentConfirmed: true,
+      });
+      const repeatedReplacement = service.acceptPreview(
+        repeatedReplacementPreview.previewId,
+        false,
+        false,
+        {
+          kind: "replacement",
+          replacedLoanId: "loan-original",
+          effectiveDateIso: "2026-12-01",
+        }
+      );
+      expect(repeatedReplacement.id).toBe(replacement.id);
+      expect(database.listMortgageEvidenceVersions(
+        household.id,
+        "loan-replacement"
+      )).toHaveLength(2);
+      expect(service.listEvidenceSummaries()
+        .find((summary) => summary.loanId === "loan-replacement" && summary.isActive)
+        ?.versionNumber).toBe(1);
+
+      const additionalBorrowingPreview = await service.previewFiles({
+        filePaths: [laterDetailsPath, schedulePath],
+        target: { kind: "existing", loanId: "loan-replacement" },
+        attachmentConfirmed: true,
+      });
+      const additionalBorrowing = service.acceptPreview(
+        additionalBorrowingPreview.previewId,
+        false,
+        false,
+        {
+          kind: "additional-borrowing",
+          relatedLoanId: "loan-original",
+        }
+      );
+      expect(additionalBorrowing.id).not.toBe(replacement.id);
+      expect(database.listMortgageEvidenceVersions(
+        household.id,
+        "loan-replacement"
+      )).toHaveLength(3);
+      expect(service.listEvidenceSummaries()
+        .find((summary) => summary.loanId === "loan-original" && summary.isActive)
+        ?.invalidatedSchedulePeriodKeys).toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("recalculates comparable overlap after confirming an unverified attachment", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-confirm-refresh-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });

@@ -50,8 +50,11 @@ import type {
   MortgageBankLayoutMapping,
 } from "../../shared/mortgageBankEvidence.js";
 import {
+  areMortgageEvidenceContinuityDecisionsEquivalent,
+  getActiveMortgageReplacementEffectiveDates,
   getMortgageEvidenceLifecycleState,
   getMortgageUndoConflicts,
+  validateMortgageEvidenceContinuityDecision,
 } from "../../domain/import/mortgageEvidenceLifecycle.js";
 import { areMortgageEvidenceDocumentsEquivalent } from "../../domain/import/mortgageBankRefresh.js";
 import type { LocalLedgerDatabase } from "./localLedgerContracts.js";
@@ -98,7 +101,7 @@ export function createRegistryRepository(
         loan,
         balances: listLoanBalanceSnapshots(loanId),
         changes: listLoanChangeEvents(householdId, loanId),
-        lifecycle: listMortgageEvidenceLifecycleEvents(householdId, loanId),
+        lifecycle: listMortgageEvidenceLifecycleEvents(householdId),
       })).digest("hex");
     }
 
@@ -108,7 +111,7 @@ export function createRegistryRepository(
     return createHash("sha256").update(JSON.stringify({
       kind: "source-only",
       loan: sourceOnlyLoan,
-      lifecycle: listMortgageEvidenceLifecycleEvents(householdId, loanId),
+      lifecycle: listMortgageEvidenceLifecycleEvents(householdId),
     })).digest("hex");
   }
 
@@ -379,27 +382,24 @@ export function createRegistryRepository(
         ) {
           throw new Error("Mortgage evidence acceptance event is stale or invalid.");
         }
-        const activeAcceptance = history.find((event): event is MortgageEvidenceAcceptanceEvent =>
-          event.kind === "accept" && event.id === lifecycle.activeAcceptanceEventId
+        validateMortgageEvidenceContinuityDecision(
+          acceptanceEvent.continuityDecision,
+          version.loanId,
+          new Set([
+            ...listLoanRecords(version.householdId).map((loan) => loan.id),
+            ...listSourceOnlyLoanRecords(version.householdId).map((loan) => loan.id),
+          ])
         );
         const versions = listMortgageEvidenceVersions(version.householdId, version.loanId);
-        const selectedVersion = versions.find((candidate) => candidate.id === lifecycle.selectedVersionId);
-        const selectedDate = selectedVersion?.sourceAsOfDateIso;
-        const retainedSeparately = selectedDate != null &&
-          (version.sourceAsOfDateIso === null || version.sourceAsOfDateIso < selectedDate);
-        const comparableAcceptances = [
-          ...(activeAcceptance === undefined ? [] : [activeAcceptance]),
-          ...history.filter((event): event is MortgageEvidenceAcceptanceEvent =>
-            event.kind === "accept" && retainedSeparately &&
-            (event.continuityDecision.kind === "same-loan" ||
-              event.continuityDecision.kind === "new-baseline")
-          ),
-        ];
-        const equivalent = (
-          acceptanceEvent.continuityDecision.kind === "same-loan" ||
-          acceptanceEvent.continuityDecision.kind === "new-baseline"
-        )
-          ? comparableAcceptances.flatMap((event) => {
+        const comparableAcceptances = history.filter(
+          (event): event is MortgageEvidenceAcceptanceEvent =>
+            event.kind === "accept" &&
+            areMortgageEvidenceContinuityDecisionsEquivalent(
+              event.continuityDecision,
+              acceptanceEvent.continuityDecision
+            )
+        );
+        const equivalent = comparableAcceptances.flatMap((event) => {
               const candidate = versions.find((existing) => existing.id === event.versionId);
               return candidate !== undefined &&
                 candidate.sourceAsOfDateIso === version.sourceAsOfDateIso &&
@@ -414,8 +414,7 @@ export function createRegistryRepository(
                   JSON.stringify([...acceptanceEvent.acceptanceScope.schedulePeriodKeys].sort())
                 ? [candidate]
                 : [];
-            })[0]
-          : undefined;
+            })[0];
         if (equivalent !== undefined) {
           db.exec("COMMIT");
           return equivalent;
@@ -507,7 +506,11 @@ export function createRegistryRepository(
         target,
         history,
         listMortgageEvidenceVersions(event.householdId, event.loanId),
-        listLoanChangeEvents(event.householdId, event.loanId)
+        listLoanChangeEvents(event.householdId, event.loanId),
+        getActiveMortgageReplacementEffectiveDates(
+          listMortgageEvidenceLifecycleEvents(event.householdId),
+          event.loanId
+        )
       );
       if (conflicts.some((conflict) => conflict.kind === "loan-change")) {
         throw new Error("Review and resolve later loan changes before undoing mortgage evidence.");

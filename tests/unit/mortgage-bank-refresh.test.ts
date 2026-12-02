@@ -220,6 +220,21 @@ describe("mortgage bank refresh comparison", () => {
     });
   });
 
+  it("reports missing future coverage without inventing payments when periods do not overlap", () => {
+    const previous = snapshot("2026-01-01", [monthlyRow(2026, 1)]);
+    const candidate = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "no-comparable-overlap",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: ["2028-01"],
+      expiredPriorCoverage: ["2026-01"],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+
   it("blocks comparison when confirmed loan identity or currency differs", () => {
     const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
     const candidate = {

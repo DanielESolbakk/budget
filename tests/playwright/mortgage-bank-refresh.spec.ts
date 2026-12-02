@@ -437,7 +437,13 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   });
   await expect(refreshedUndoReview).toContainText("1 actual balance entry will remain unchanged");
   await expect(refreshedUndoReview).toContainText(
-    "Payment and other dependencies are not yet checked."
+    "Only the active bank-evidence selection changes."
+  );
+  await expect(refreshedUndoReview).toContainText(
+    "Booked transactions, account checkpoints, actual balances and loan-change history remain unchanged."
+  );
+  await expect(refreshedUndoReview).toContainText(
+    "No payment-matching dependencies are registered in this version."
   );
   await refreshedUndoReview.getByRole("button", {
     name: "Confirm mortgage evidence undo",

@@ -49,10 +49,12 @@ import type {
   MortgageTermComparison,
 } from "../shared/mortgageBankEvidence.js";
 import {
+  getActiveMortgageReplacementEffectiveDates,
   getMortgageEvidenceLifecycleState,
   getInvalidatedMortgageSchedulePeriodKeys,
   getMortgageUndoConflicts,
   mortgageSchedulePeriodKey,
+  validateMortgageEvidenceContinuityDecision,
 } from "../domain/import/mortgageEvidenceLifecycle.js";
 import {
   PROVISIONAL_MORTGAGE_HTML_MAX_BYTES,
@@ -246,6 +248,7 @@ export function createMortgageEvidenceAcceptanceSummary(
   invalidatedSchedulePeriodKeys: readonly string[] = [],
   isActive = true
 ): MortgageEvidenceAcceptanceSummary {
+  const invalidatedPeriodKeys = new Set(invalidatedSchedulePeriodKeys);
   const acceptedSchedulePeriodKeys = new Set(
     getMortgageScheduleAcceptanceScope(version.documents, version.scheduleValidation)
       .acceptedSchedulePeriodKeys
@@ -257,7 +260,11 @@ export function createMortgageEvidenceAcceptanceSummary(
       if (row.period.granularity !== "monthly") continue;
       const { year, month } = row.period;
       const schedulePeriodKey = mortgageSchedulePeriodKey(row);
-      if (schedulePeriodKey === null || !acceptedSchedulePeriodKeys.has(schedulePeriodKey)) {
+      if (
+        schedulePeriodKey === null ||
+        !acceptedSchedulePeriodKeys.has(schedulePeriodKey) ||
+        invalidatedPeriodKeys.has(schedulePeriodKey)
+      ) {
         continue;
       }
       const periodKey = `${year}:${month}`;
@@ -1370,6 +1377,11 @@ export function createMortgageBankImportService(
           continuityDecisionRequired: false,
           comparison: null,
         };
+    const targetLoanId = input.target.kind === "existing" ? input.target.loanId : null;
+    const hasRelatedMortgageTargets = [
+      ...database.listLoanRecords(metadata.household.id).map((loan) => loan.id),
+      ...database.listSourceOnlyLoanRecords(metadata.household.id).map((loan) => loan.id),
+    ].some((loanId) => loanId !== targetLoanId);
     const preview: MortgageBankImportPreview = {
       previewId,
       loanId: input.target.kind === "existing" ? input.target.loanId : null,
@@ -1384,7 +1396,8 @@ export function createMortgageBankImportService(
       pairing,
       attachment,
       previousAcceptedVersionId: refresh.previousAcceptedVersionId,
-      continuityDecisionRequired: refresh.continuityDecisionRequired,
+      continuityDecisionRequired:
+        refresh.continuityDecisionRequired || hasRelatedMortgageTargets,
       refreshComparison: refresh.comparison,
       termComparisons,
       mappingCandidates,
@@ -1927,13 +1940,23 @@ export function createMortgageBankImportService(
       const lifecycleHistory = database.listMortgageEvidenceLifecycleEvents(stored.householdId, loanId);
       const lifecycleState = getMortgageEvidenceLifecycleState(lifecycleHistory, loanId);
       if (
-        lifecycleHistory.some((event) => event.kind === "accept") &&
+        stored.preview.continuityDecisionRequired &&
         requestedContinuityDecision === undefined
       ) {
         throw new Error("Choose how this mortgage evidence relates to the current accepted version.");
       }
       const continuityDecision: MortgageEvidenceContinuityDecision =
-        requestedContinuityDecision ?? { kind: "new-baseline" };
+        requestedContinuityDecision === undefined
+          ? { kind: "new-baseline" }
+          : validateMortgageEvidenceContinuityDecision(
+              requestedContinuityDecision,
+              loanId,
+              new Set([
+                ...database.listLoanRecords(stored.householdId).map((loan) => loan.id),
+                ...database.listSourceOnlyLoanRecords(stored.householdId)
+                  .map((loan) => loan.id),
+              ])
+            );
       if (
         continuityDecision.kind === "same-loan" &&
         stored.preview.refreshComparison?.status !== "comparable"
@@ -2052,7 +2075,11 @@ export function createMortgageBankImportService(
         acceptance,
         history,
         database.listMortgageEvidenceVersions(householdId, loanId),
-        database.listLoanChangeEvents(householdId, loanId)
+        database.listLoanChangeEvents(householdId, loanId),
+        getActiveMortgageReplacementEffectiveDates(
+          database.listMortgageEvidenceLifecycleEvents(householdId),
+          loanId
+        )
       ),
     };
     while (undoPreviews.size >= MAX_MORTGAGE_PREVIEWS) {
@@ -2137,6 +2164,8 @@ export function createMortgageBankImportService(
     if (metadata === null) throw new Error("Local household is not available for mortgage import.");
     const householdId = metadata.household.id;
     const versions = database.listMortgageEvidenceVersions(householdId);
+    const householdLifecycleEvents =
+      database.listMortgageEvidenceLifecycleEvents(householdId);
     const acceptanceEventsByLoan = new Map<string, MortgageEvidenceAcceptanceEvent[]>();
     const lifecycleStatesByLoan = new Map<
       string,
@@ -2184,7 +2213,15 @@ export function createMortgageBankImportService(
       const acceptance = acceptanceEvents.find((event) => event.versionId === version.id);
       const invalidatedSchedulePeriodKeys = acceptance === undefined
         ? []
-        : getInvalidatedMortgageSchedulePeriodKeys(version, acceptance, effectiveChanges);
+        : getInvalidatedMortgageSchedulePeriodKeys(
+            version,
+            acceptance,
+            effectiveChanges,
+            getActiveMortgageReplacementEffectiveDates(
+              householdLifecycleEvents,
+              version.loanId
+            )
+          );
       return createMortgageEvidenceAcceptanceSummary(
         version,
         invalidatedSchedulePeriodKeys,
