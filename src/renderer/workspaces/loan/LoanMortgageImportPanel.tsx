@@ -1045,7 +1045,8 @@ export function LoanMortgageImportPanel({
     ].includes(preview.reviewState) ||
     (preview.reviewState === "review-required" && acceptPartial)
   ) && (!hasTermDifferences || acknowledgeTermDifferences) &&
-    (!preview.continuityDecisionRequired || continuityDecision !== null);
+    (!preview.continuityDecisionRequired || continuityDecision !== null) &&
+    (continuityKind !== "same-loan" || preview.refreshComparison?.status === "comparable");
   const mappingCandidates = preview?.mappingCandidates ?? [];
   const selectedMappingCandidate = mappingCandidates.find((candidate) =>
     scheduleMappingCandidateKey(candidate) === selectedMappingCandidateKey
@@ -1168,6 +1169,10 @@ export function LoanMortgageImportPanel({
                         : `${actualBalanceCount} actual balance ${
                           actualBalanceCount === 1 ? "entry" : "entries"
                         } will remain unchanged.`}
+                    </p>
+                    <p>
+                      Payment and other dependencies are not yet checked. Review related records
+                      before continuing.
                     </p>
                     {undoPreview.conflicts.length > 0 && (
                       <>
@@ -1620,7 +1625,7 @@ export function LoanMortgageImportPanel({
                   <label>
                     <input
                       checked={continuityKind === "same-loan"}
-                      disabled={isWorking}
+                      disabled={isWorking || preview.refreshComparison?.status !== "comparable"}
                       name={`mortgage-continuity-${preview.previewId}`}
                       onChange={() => setContinuityKind("same-loan")}
                       type="radio"
@@ -1708,6 +1713,12 @@ export function LoanMortgageImportPanel({
                     This decision is recorded with the evidence; it does not rewrite loan terms
                     or delete prior versions.
                   </p>
+                  {preview.refreshComparison?.status !== "comparable" && (
+                    <p className="loan-mortgage-import-note">
+                      Comparable overlap is unavailable. Start a new evidence baseline instead
+                      of treating this as a same-loan refresh.
+                    </p>
+                  )}
                 </fieldset>
               )}
               <p className="loan-mortgage-import-note">

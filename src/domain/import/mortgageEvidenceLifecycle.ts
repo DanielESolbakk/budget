@@ -28,12 +28,6 @@ export function getInvalidatedMortgageSchedulePeriodKeys(
     .flatMap((document) => document.parsedDocument.scheduleRows);
 
   for (const change of changes) {
-    if (
-      change.recordedAtIso <= acceptance.recordedAtIso &&
-      version.sourceAsOfDateIso !== null &&
-      version.sourceAsOfDateIso >= change.effectiveDateIso &&
-      version.sourceAsOfDateIso > change.recordedAtIso.slice(0, 10)
-    ) continue;
     for (const row of scheduleRows) {
       const periodKey = mortgageSchedulePeriodKey(row);
       if (periodKey === null || !acceptedPeriodKeys.has(periodKey)) continue;

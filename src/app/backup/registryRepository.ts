@@ -390,11 +390,15 @@ export function createRegistryRepository(
         const comparableAcceptances = [
           ...(activeAcceptance === undefined ? [] : [activeAcceptance]),
           ...history.filter((event): event is MortgageEvidenceAcceptanceEvent =>
-            event.kind === "accept" && event.retainedSeparately === true &&
-            event.continuityDecision.kind === "same-loan" && retainedSeparately
+            event.kind === "accept" && retainedSeparately &&
+            (event.continuityDecision.kind === "same-loan" ||
+              event.continuityDecision.kind === "new-baseline")
           ),
         ];
-        const equivalent = acceptanceEvent.continuityDecision.kind === "same-loan"
+        const equivalent = (
+          acceptanceEvent.continuityDecision.kind === "same-loan" ||
+          acceptanceEvent.continuityDecision.kind === "new-baseline"
+        )
           ? comparableAcceptances.flatMap((event) => {
               const candidate = versions.find((existing) => existing.id === event.versionId);
               return candidate !== undefined &&

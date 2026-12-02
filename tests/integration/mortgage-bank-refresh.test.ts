@@ -52,7 +52,7 @@ describe("mortgage bank refresh recovery", () => {
         attachmentConfirmed: true,
       };
       const first = await service.previewFiles(input);
-      service.acceptPreview(first.previewId);
+      const original = service.acceptPreview(first.previewId);
       const repeated = await service.previewFiles(input);
       service.acceptPreview(repeated.previewId, false, false, { kind: "same-loan" });
 
@@ -91,8 +91,65 @@ describe("mortgage bank refresh recovery", () => {
         ...input,
         filePaths: [laterDetailsPath, input.filePaths[1]!],
       });
-      service.acceptPreview(later.previewId, false, false, { kind: "same-loan" });
+      const latest = service.acceptPreview(later.previewId, false, false, { kind: "same-loan" });
       expect(database.listMortgageEvidenceVersions(household.id, "loan-reimport")).toHaveLength(2);
+
+      const historicalRepeat = await service.previewFiles(input);
+      const repeatedOriginal = service.acceptPreview(
+        historicalRepeat.previewId, false, false, { kind: "same-loan" }
+      );
+      expect(repeatedOriginal.id).toBe(original.id);
+      expect(database.listMortgageEvidenceVersions(household.id, "loan-reimport")).toHaveLength(2);
+      expect(service.listEvidenceSummaries().filter((summary) => summary.isActive)
+        .map((summary) => summary.id)).toEqual([latest.id]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("recalculates comparable overlap after confirming an unverified attachment", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-confirm-refresh-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    let id = 0;
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      const fixtureDirectory = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const filePaths = [
+        "rogaland-2026-11-mortgage-details-dated.html",
+        "rogaland-2026-11-mortgage-schedule.html",
+      ].map((fileName) => {
+        const path = join(directory, fileName);
+        writeFileSync(path, readFileSync(join(fixtureDirectory, fileName), "utf8")
+          .replace("<dt>Lånenummer</dt><dd>loan-123</dd>", ""), "utf8");
+        return path;
+      });
+      const service = createMortgageBankImportService(database, {
+        createId: () => `confirm-refresh-${++id}`,
+        now: () => new Date("2026-11-21T12:00:00.000Z"),
+      });
+      const first = await service.previewFiles({
+        filePaths,
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const original = service.acceptPreview(first.previewId);
+      const refresh = await service.previewFiles({
+        filePaths,
+        target: { kind: "existing", loanId: original.loanId },
+        attachmentConfirmed: false,
+      });
+      expect(refresh.attachment?.status).toBe("confirmation-required");
+      expect(refresh.refreshComparison?.status).toBe("identity-unavailable");
+      const confirmed = service.confirmAttachmentPreview(refresh.previewId);
+      expect(confirmed.refreshComparison?.status).toBe("comparable");
+      expect(service.acceptPreview(
+        confirmed.previewId, false, false, { kind: "same-loan" }
+      ).id).toBe(original.id);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
@@ -147,12 +204,20 @@ describe("mortgage bank refresh recovery", () => {
       const older = await preview(olderPath, false);
       expect(older.attachment?.status).toBe("verified");
       expect(older.reviewState).toBe("details-checks-passed");
-      const historical = service.acceptPreview(older.previewId, false, false, { kind: "same-loan" });
+      expect(older.refreshComparison?.status).toBe("no-comparable-overlap");
+      expect(() => service.acceptPreview(older.previewId, false, false, { kind: "same-loan" }))
+        .toThrow(/new evidence baseline/i);
+      const historical = service.acceptPreview(
+        older.previewId, false, false, { kind: "new-baseline" }
+      );
       const repeatOlder = await preview(olderPath, false);
-      expect(service.acceptPreview(repeatOlder.previewId, false, false, { kind: "same-loan" }).id)
+      expect(service.acceptPreview(repeatOlder.previewId, false, false, { kind: "new-baseline" }).id)
         .toBe(historical.id);
       const undated = await preview(undatedPath);
-      service.acceptPreview(undated.previewId, false, false, { kind: "same-loan" });
+      expect(undated.refreshComparison?.status).toBe("identity-unavailable");
+      expect(() => service.acceptPreview(undated.previewId, false, false, { kind: "same-loan" }))
+        .toThrow(/new evidence baseline/i);
+      service.acceptPreview(undated.previewId, false, false, { kind: "new-baseline" });
 
       expect(database.listMortgageEvidenceVersions(household.id, "loan-older")).toHaveLength(3);
       expect(service.listEvidenceSummaries().filter((summary) => summary.isActive)
@@ -589,6 +654,24 @@ describe("mortgage bank refresh recovery", () => {
         preChangeSource.previewId, false, false, { kind: "same-loan" }
       );
       expect(service.listEvidenceSummaries().find((summary) => summary.id === preChangeVersion.id)
+        ?.invalidatedSchedulePeriodKeys).toEqual(["2026-11", "2026-12"]);
+
+      const unreconciledDetailsPath = join(directory, "unreconciled-details.html");
+      writeFileSync(unreconciledDetailsPath, readFileSync(laterDetailsPath, "utf8")
+        .replace("23.11.2026", "25.11.2026"), "utf8");
+      timestamp = Date.parse("2026-11-26T12:00:00.000Z");
+      const unreconciledPreview = await service.previewFiles({
+        filePaths: [
+          unreconciledDetailsPath,
+          join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+        ],
+        target: { kind: "existing", loanId },
+        attachmentConfirmed: true,
+      });
+      const unreconciledVersion = service.acceptPreview(
+        unreconciledPreview.previewId, false, false, { kind: "same-loan" }
+      );
+      expect(service.listEvidenceSummaries().find((summary) => summary.id === unreconciledVersion.id)
         ?.invalidatedSchedulePeriodKeys).toEqual(["2026-11", "2026-12"]);
     } finally {
       database.close();

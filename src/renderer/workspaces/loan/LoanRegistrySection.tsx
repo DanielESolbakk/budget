@@ -42,7 +42,8 @@ function mortgageInvalidatedPeriodSummary(
   version: MortgageEvidenceAcceptanceSummary
 ): string | null {
   if (version.invalidatedSchedulePeriodKeys.length === 0) return null;
-  return `Review needed for periods: ${version.invalidatedSchedulePeriodKeys.join(", ")}`;
+  return `Review needed for periods: ${version.invalidatedSchedulePeriodKeys.join(", ")}. ` +
+    "A newer download alone does not verify a recorded loan change.";
 }
 
 export function LoanRegistrySection({

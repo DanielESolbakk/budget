@@ -521,8 +521,12 @@ test("requires disclosure before confirming an identity check from another insta
     name: "I reviewed the source differences. Saved loan terms and actual balances remain unchanged.",
     exact: true,
   }).check();
-  await preview.getByRole("radio", {
+  await expect(preview.getByRole("radio", {
     name: "Same loan refresh",
+    exact: true,
+  })).toBeDisabled();
+  await preview.getByRole("radio", {
+    name: "Start a new evidence baseline",
     exact: true,
   }).check();
   await preview.getByRole("button", {

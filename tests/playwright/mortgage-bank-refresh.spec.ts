@@ -193,7 +193,14 @@ test("older evidence remains separate from the active dated plan", async ({
         exact: true,
       }).click();
     } else {
-      await preview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+      await expect(preview.getByRole("radio", {
+        name: "Same loan refresh",
+        exact: true,
+      })).toBeDisabled();
+      await preview.getByRole("radio", {
+        name: "Start a new evidence baseline",
+        exact: true,
+      }).check();
       await expect(preview).toContainText(
         "This evidence will be saved separately; the newer dated evidence will remain active."
       );
@@ -304,6 +311,9 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await expect(changePanel).toContainText("Rate change 5.25% effective 2026-12-01");
   await expect(changePanel).toContainText("Rate change 5% effective 2026-11-15");
   await expect(loan).toContainText("Review needed for periods: 2026-11, 2026-12");
+  await expect(loan).toContainText(
+    "A newer download alone does not verify a recorded loan change."
+  );
   await importPanel.getByRole("button", {
     name: "Choose mortgage HTML files",
     exact: true,
@@ -426,6 +436,9 @@ test("undo review refreshes after a later balance entry and preserves the loan",
     exact: true,
   });
   await expect(refreshedUndoReview).toContainText("1 actual balance entry will remain unchanged");
+  await expect(refreshedUndoReview).toContainText(
+    "Payment and other dependencies are not yet checked."
+  );
   await refreshedUndoReview.getByRole("button", {
     name: "Confirm mortgage evidence undo",
     exact: true,

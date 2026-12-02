@@ -1281,7 +1281,7 @@ describe("bounded mortgage HTML file reads", () => {
         unavailableIdentityPreview.previewId,
         false,
         false,
-        { kind: "same-loan" }
+        { kind: "new-baseline" }
       );
       expect(acceptedEvidence.attachment).toMatchObject({
         status: "confirmed",
@@ -1437,6 +1437,16 @@ describe("bounded mortgage HTML file reads", () => {
       )).toEqual([evidence]);
       expect(service.acceptPreview(preview.previewId)).toEqual(evidence);
 
+      const repeatedPreview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "existing", loanId: evidence.loanId },
+        attachmentConfirmed: true,
+      });
+      expect(repeatedPreview.refreshComparison?.status).toBe("identity-unavailable");
+      expect(service.acceptPreview(
+        repeatedPreview.previewId, false, false, { kind: "new-baseline" }
+      ).id).toBe(evidence.id);
+
       writeFileSync(
         detailsFilePath,
         VALID_DETAILS_HTML.replace("99 000,00", "98 000,00"),
@@ -1453,7 +1463,7 @@ describe("bounded mortgage HTML file reads", () => {
         nextPreview.previewId,
         false,
         false,
-        { kind: "same-loan" }
+        { kind: "new-baseline" }
       );
       expect(nextEvidence.loanId).toBe(evidence.loanId);
       expect(nextEvidence.versionNumber).toBe(2);
@@ -1476,7 +1486,7 @@ describe("bounded mortgage HTML file reads", () => {
           kind: "accept",
           versionId: nextEvidence.id,
           previousVersionId: evidence.id,
-          continuityDecision: { kind: "same-loan" },
+          continuityDecision: { kind: "new-baseline" },
         },
       ]);
 
@@ -1801,7 +1811,7 @@ describe("bounded mortgage HTML file reads", () => {
         refreshPreview.previewId,
         true,
         false,
-        { kind: "same-loan" }
+        { kind: "new-baseline" }
       );
       expect(refreshedEvidence.loanId).toBe(evidence.loanId);
       expect(refreshedEvidence.versionNumber).toBe(2);
@@ -1834,16 +1844,18 @@ describe("bounded mortgage HTML file reads", () => {
         "household-mortgage-zero-principal",
         evidence.loanId
       )).toEqual([evidence, refreshedEvidence]);
-      expect(database.loadLedgerSnapshotData()).toMatchObject({
+      expect(database.loadLedgerSnapshotData()).toEqual({
         ...snapshot,
         mortgageEvidenceVersions: [evidence, refreshedEvidence],
         mortgageEvidenceLifecycleEvents: [
-          { kind: "accept", versionId: evidence.id, previousVersionId: null },
-          {
+          expect.objectContaining({
+            kind: "accept", versionId: evidence.id, previousVersionId: null,
+          }),
+          expect.objectContaining({
             kind: "accept",
             versionId: refreshedEvidence.id,
             previousVersionId: evidence.id,
-          },
+          }),
         ],
       });
     } finally {

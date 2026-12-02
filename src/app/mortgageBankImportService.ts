@@ -1820,6 +1820,17 @@ export function createMortgageBankImportService(
       stored.preview.sourceAsOfDateIso,
       true
     );
+    const refresh = stored.preview.target.kind === "existing" && targetIdentity !== null
+      ? getMortgageRefreshComparison(
+          database,
+          stored.householdId,
+          stored.preview.target.loanId,
+          targetIdentity,
+          stored.sourceDocuments,
+          stored.preview.sourceAsOfDateIso,
+          attachment
+        )
+      : null;
     const preview: MortgageBankImportPreview = {
       ...stored.preview,
       reviewState,
@@ -1830,6 +1841,11 @@ export function createMortgageBankImportService(
       ...getMortgageScheduleAcceptanceScope(stored.sourceDocuments, validation),
       payoffConsistency,
       termComparisons,
+      ...(refresh === null ? {} : {
+        previousAcceptedVersionId: refresh.previousAcceptedVersionId,
+        continuityDecisionRequired: refresh.continuityDecisionRequired,
+        refreshComparison: refresh.comparison,
+      }),
     };
     previews.set(previewId, { ...stored, preview });
     return preview;
@@ -1918,6 +1934,12 @@ export function createMortgageBankImportService(
       }
       const continuityDecision: MortgageEvidenceContinuityDecision =
         requestedContinuityDecision ?? { kind: "new-baseline" };
+      if (
+        continuityDecision.kind === "same-loan" &&
+        stored.preview.refreshComparison?.status !== "comparable"
+      ) {
+        throw new Error("Review and start a new evidence baseline when comparable overlap is unavailable.");
+      }
       const acceptedScope = getMortgageScheduleAcceptanceScope(
         stored.sourceDocuments,
         stored.preview.validation
