@@ -3,7 +3,6 @@ import type {
   MortgageImportTarget,
 } from "../../src/shared/mortgageBankEvidence.js";
 import { isIsoCalendarDate } from "../../src/domain/date/calendarDate.js";
-import { createMortgageEvidenceAcceptanceSummary } from "../../src/app/mortgageBankImportService.js";
 import { isCurrencyCode } from "../../src/domain/types.js";
 import { validateMortgageScheduleHeaderMapping } from "../../src/domain/import/rogalandMortgageHtml.js";
 import type { LedgerChannelContext } from "./context.js";
@@ -228,7 +227,12 @@ export function registerMortgageImportChannels({
         request.continuityDecision
       );
       runtimeState.ledgerGeneration += 1;
-      return createMortgageEvidenceAcceptanceSummary(evidence);
+      const summary = mortgageBankImportService.listEvidenceSummaries()
+        .find((candidate) => candidate.id === evidence.id);
+      if (summary === undefined) {
+        throw new Error("Mortgage evidence was saved but its summary could not be loaded.");
+      }
+      return summary;
     });
   });
 

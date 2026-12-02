@@ -233,6 +233,7 @@ export interface MortgageEvidenceAcceptanceEvent {
   readonly recordedAtIso: string;
   readonly continuityDecision: MortgageEvidenceContinuityDecision;
   readonly acceptanceScope: MortgageEvidenceAcceptanceScope;
+  readonly retainedSeparately?: true;
 }
 
 export interface MortgageEvidenceUndoEvent {
@@ -246,6 +247,17 @@ export interface MortgageEvidenceUndoEvent {
   readonly recordedAtIso: string;
 }
 
+export type MortgageEvidenceUndoConflict =
+  | {
+      readonly kind: "loan-change";
+      readonly eventId: string;
+      readonly effectiveDateIso: string;
+    }
+  | {
+      readonly kind: "predecessor-invalid";
+      readonly periodKeys: readonly string[];
+    };
+
 export interface MortgageEvidenceUndoPreview {
   readonly previewId: string;
   readonly loanId: string;
@@ -254,6 +266,7 @@ export interface MortgageEvidenceUndoPreview {
   readonly restoredVersionId: string | null;
   readonly documentRoles: readonly ("details" | "schedule")[];
   readonly schedulePeriodKeys: readonly string[];
+  readonly conflicts: readonly MortgageEvidenceUndoConflict[];
 }
 
 export interface MortgageBankRefreshComparison {

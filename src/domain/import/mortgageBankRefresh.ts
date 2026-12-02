@@ -1,7 +1,73 @@
 import type {
   MortgageBankRefreshComparison,
+  MortgageEvidenceDocumentVersion,
   MortgageScheduleRowEvidence,
 } from "../../shared/mortgageBankEvidence.js";
+
+function semanticDocumentKey(document: MortgageEvidenceDocumentVersion): string | null {
+  const parsed = document.parsedDocument;
+  if (
+    parsed.parseStatus !== "parsed" ||
+    parsed.sourceDateEvidence.conflict ||
+    (parsed.sourceDateEvidence.dateIso === null && parsed.sourceDateEvidence.sourceValues.length > 0) ||
+    parsed.identityEvidence.conflicts.length > 0 ||
+    parsed.detailsFields.some((field) =>
+      field.field === "unsupportedProductType" ||
+      ("amountMinor" in field && field.amountMinor === null) ||
+      ("valueBasisPoints" in field && field.valueBasisPoints === null) ||
+      ("dateIso" in field && field.dateIso === null)
+    ) ||
+    parsed.scheduleRows.some((row) =>
+      row.period.granularity === "unknown" ||
+      row.principalMinor === null ||
+      row.interestMinor === null ||
+      row.paymentMinor === null ||
+      row.projectedClosingBalanceMinor === null
+    )
+  ) {
+    return null;
+  }
+
+  const details = parsed.detailsFields.map((field) => {
+    if ("amountMinor" in field) return { field: field.field, value: field.amountMinor };
+    if ("valueBasisPoints" in field) return { field: field.field, value: field.valueBasisPoints };
+    if ("dateIso" in field) return { field: field.field, value: field.dateIso };
+    return { field: field.field, value: field.sourceValue };
+  }).map((field) => JSON.stringify(field)).sort();
+  const opening = parsed.openingBalanceEvidence;
+  return JSON.stringify({
+    role: document.role,
+    parserVersion: document.parserVersion,
+    parserLimits: document.parserLimits,
+    sourceDate: parsed.sourceDateEvidence.dateIso,
+    currency: parsed.identityEvidence.currencyCode,
+    fingerprint: document.identityFingerprint ?? null,
+    details,
+    opening: opening === null ? null : {
+      amountMinor: opening.amountMinor,
+      beforePeriod: opening.beforePeriod,
+      sourceKind: opening.sourceKind,
+    },
+    rows: parsed.scheduleRows.map((row) => ({
+      period: row.period,
+      sourceFieldHeaderMapping: row.sourceFieldHeaderMapping ?? null,
+      principalMinor: row.principalMinor,
+      interestMinor: row.interestMinor,
+      feeMinor: row.feeMinor,
+      paymentMinor: row.paymentMinor,
+      projectedClosingBalanceMinor: row.projectedClosingBalanceMinor,
+    })),
+  });
+}
+
+export function areMortgageEvidenceDocumentsEquivalent(
+  left: MortgageEvidenceDocumentVersion,
+  right: MortgageEvidenceDocumentVersion
+): boolean {
+  if (JSON.stringify(left) === JSON.stringify(right)) return true;
+  const leftKey = semanticDocumentKey(left);
+  return leftKey !== null && leftKey === semanticDocumentKey(right);
+}
 
 type MortgageBankRefreshRow = Pick<
   MortgageScheduleRowEvidence,

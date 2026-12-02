@@ -69,6 +69,7 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     snapshot.metadata.version === "18" ||
     snapshot.metadata.version === "19" ||
     snapshot.metadata.version === "20" ||
+    snapshot.metadata.version === "21" ||
     snapshot.metadata.version === SNAPSHOT_VERSION
       ? { categories: snapshot.categories }
       : {}),
@@ -79,6 +80,7 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     snapshot.metadata.version === "18" ||
     snapshot.metadata.version === "19" ||
     snapshot.metadata.version === "20" ||
+    snapshot.metadata.version === "21" ||
     snapshot.metadata.version === SNAPSHOT_VERSION
       ? { recoveryHistory: snapshot.recoveryHistory }
       : {}),

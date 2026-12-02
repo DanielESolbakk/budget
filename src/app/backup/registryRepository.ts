@@ -49,7 +49,11 @@ import type {
   MortgageEvidenceVersionInput,
   MortgageBankLayoutMapping,
 } from "../../shared/mortgageBankEvidence.js";
-import { getMortgageEvidenceLifecycleState } from "../../domain/import/mortgageEvidenceLifecycle.js";
+import {
+  getMortgageEvidenceLifecycleState,
+  getMortgageUndoConflicts,
+} from "../../domain/import/mortgageEvidenceLifecycle.js";
+import { areMortgageEvidenceDocumentsEquivalent } from "../../domain/import/mortgageBankRefresh.js";
 import type { LocalLedgerDatabase } from "./localLedgerContracts.js";
 
 type RegistryRepository = Pick<LocalLedgerDatabase,
@@ -378,23 +382,39 @@ export function createRegistryRepository(
         const activeAcceptance = history.find((event): event is MortgageEvidenceAcceptanceEvent =>
           event.kind === "accept" && event.id === lifecycle.activeAcceptanceEventId
         );
-        const selectedVersion = listMortgageEvidenceVersions(version.householdId, version.loanId)
-          .find((candidate) => candidate.id === lifecycle.selectedVersionId);
-        if (
-          acceptanceEvent.continuityDecision.kind === "same-loan" &&
-          activeAcceptance !== undefined &&
-          selectedVersion !== undefined &&
-          selectedVersion.documents.length === version.documents.length &&
-          version.documents.every((document) => selectedVersion.documents.some((existing) =>
-            JSON.stringify(existing) === JSON.stringify(document)
-          )) &&
-          JSON.stringify([...activeAcceptance.acceptanceScope.documentRoles].sort()) ===
-            JSON.stringify([...acceptanceEvent.acceptanceScope.documentRoles].sort()) &&
-          JSON.stringify([...activeAcceptance.acceptanceScope.schedulePeriodKeys].sort()) ===
-            JSON.stringify([...acceptanceEvent.acceptanceScope.schedulePeriodKeys].sort())
-        ) {
+        const versions = listMortgageEvidenceVersions(version.householdId, version.loanId);
+        const selectedVersion = versions.find((candidate) => candidate.id === lifecycle.selectedVersionId);
+        const selectedDate = selectedVersion?.sourceAsOfDateIso;
+        const retainedSeparately = selectedDate != null &&
+          (version.sourceAsOfDateIso === null || version.sourceAsOfDateIso < selectedDate);
+        const comparableAcceptances = [
+          ...(activeAcceptance === undefined ? [] : [activeAcceptance]),
+          ...history.filter((event): event is MortgageEvidenceAcceptanceEvent =>
+            event.kind === "accept" && event.retainedSeparately === true &&
+            event.continuityDecision.kind === "same-loan" && retainedSeparately
+          ),
+        ];
+        const equivalent = acceptanceEvent.continuityDecision.kind === "same-loan"
+          ? comparableAcceptances.flatMap((event) => {
+              const candidate = versions.find((existing) => existing.id === event.versionId);
+              return candidate !== undefined &&
+                candidate.sourceAsOfDateIso === version.sourceAsOfDateIso &&
+                JSON.stringify(candidate.scheduleValidation) === JSON.stringify(version.scheduleValidation) &&
+                candidate.documents.length === version.documents.length &&
+                version.documents.every((document) => candidate.documents.some((existing) =>
+                  areMortgageEvidenceDocumentsEquivalent(existing, document)
+                )) &&
+                JSON.stringify([...event.acceptanceScope.documentRoles].sort()) ===
+                  JSON.stringify([...acceptanceEvent.acceptanceScope.documentRoles].sort()) &&
+                JSON.stringify([...event.acceptanceScope.schedulePeriodKeys].sort()) ===
+                  JSON.stringify([...acceptanceEvent.acceptanceScope.schedulePeriodKeys].sort())
+                ? [candidate]
+                : [];
+            })[0]
+          : undefined;
+        if (equivalent !== undefined) {
           db.exec("COMMIT");
-          return selectedVersion;
+          return equivalent;
         }
       }
       db.prepare(`
@@ -418,7 +438,17 @@ export function createRegistryRepository(
         version.scheduleValidation === null ? null : JSON.stringify(version.scheduleValidation)
       );
       if (acceptanceEvent !== undefined) {
-        insertMortgageEvidenceLifecycleEvent(acceptanceEvent);
+        const history = listMortgageEvidenceLifecycleEvents(version.householdId, version.loanId);
+        const selectedVersionId = getMortgageEvidenceLifecycleState(history, version.loanId)
+          .selectedVersionId;
+        const selectedVersion = listMortgageEvidenceVersions(version.householdId, version.loanId)
+          .find((candidate) => candidate.id === selectedVersionId);
+        const selectedDate = selectedVersion?.sourceAsOfDateIso;
+        const retainedSeparately = selectedDate != null &&
+          (version.sourceAsOfDateIso === null || version.sourceAsOfDateIso < selectedDate);
+        insertMortgageEvidenceLifecycleEvent(retainedSeparately
+          ? { ...acceptanceEvent, retainedSeparately: true }
+          : acceptanceEvent);
       }
       db.exec("COMMIT");
       return version;
@@ -467,6 +497,19 @@ export function createRegistryRepository(
         Number.isNaN(Date.parse(event.recordedAtIso))
       ) {
         throw new Error("Mortgage evidence changed after undo preview.");
+      }
+
+      const conflicts = getMortgageUndoConflicts(
+        target,
+        history,
+        listMortgageEvidenceVersions(event.householdId, event.loanId),
+        listLoanChangeEvents(event.householdId, event.loanId)
+      );
+      if (conflicts.some((conflict) => conflict.kind === "loan-change")) {
+        throw new Error("Review and resolve later loan changes before undoing mortgage evidence.");
+      }
+      if (conflicts.some((conflict) => conflict.kind === "predecessor-invalid")) {
+        throw new Error("Previous mortgage evidence has affected periods and cannot be restored.");
       }
 
       insertMortgageEvidenceLifecycleEvent(event);

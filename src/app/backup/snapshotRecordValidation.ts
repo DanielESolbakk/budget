@@ -1000,7 +1000,8 @@ export function validateMortgageEvidenceLifecycleEvents(
   householdId: string,
   loanIds: Set<string>,
   versions: MortgageEvidenceVersion[],
-  snapshotPath: string
+  snapshotPath: string,
+  supportsRetainedSeparately: boolean
 ): asserts value is MortgageEvidenceLifecycleEvent[] {
   const versionById = new Map(versions.map((version) => [version.id, version]));
   const orderedEvents = [...value].sort((left, right) => {
@@ -1037,12 +1038,20 @@ export function validateMortgageEvidenceLifecycleEvents(
       const version = versionById.get(event.versionId);
       const lifecycle = getMortgageEvidenceLifecycleState(history, event.loanId);
       const decision = event.continuityDecision;
+      const previousVersion = lifecycle.selectedVersionId === null
+        ? undefined
+        : versionById.get(lifecycle.selectedVersionId);
       if (
         version === undefined ||
         version.loanId !== event.loanId ||
         version.householdId !== householdId ||
         event.previousVersionId !== lifecycle.selectedVersionId ||
         event.previousAcceptanceEventId !== lifecycle.activeAcceptanceEventId ||
+        (event.retainedSeparately !== undefined &&
+          (event.retainedSeparately !== true || !supportsRetainedSeparately ||
+            previousVersion?.sourceAsOfDateIso == null ||
+            (version.sourceAsOfDateIso !== null &&
+              version.sourceAsOfDateIso >= previousVersion.sourceAsOfDateIso))) ||
         !Array.isArray(event.acceptanceScope?.documentRoles) ||
         !event.acceptanceScope.documentRoles.every((role) => role === "details" || role === "schedule") ||
         new Set(event.acceptanceScope.documentRoles).size !== event.acceptanceScope.documentRoles.length ||

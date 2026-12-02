@@ -932,7 +932,9 @@ export function LoanMortgageImportPanel({
         acknowledgeTermDifferences,
         continuityDecision ?? undefined
       );
-      if (accepted.id !== preview.previousAcceptedVersionId) {
+      const alreadyAccepted = accepted.id === preview.previousAcceptedVersionId ||
+        evidenceSummaries.some((summary) => summary.id === accepted.id);
+      if (!alreadyAccepted) {
         onAccepted(accepted, isNewSourceOnlyTarget);
       }
       setUndoStatus(null);
@@ -948,8 +950,10 @@ export function LoanMortgageImportPanel({
         setPropertyId("");
         setStatus(null);
       } else {
-        setStatus(accepted.id === preview.previousAcceptedVersionId
+        setStatus(alreadyAccepted
           ? "Evidence was already accepted. No new version was created."
+          : !accepted.isActive
+            ? `Evidence version ${accepted.versionNumber} saved separately. The newer dated evidence remains active.`
           : `Evidence version ${accepted.versionNumber} saved. No actual balance was inferred.`);
       }
       setPreview(null);
@@ -1165,11 +1169,29 @@ export function LoanMortgageImportPanel({
                           actualBalanceCount === 1 ? "entry" : "entries"
                         } will remain unchanged.`}
                     </p>
+                    {undoPreview.conflicts.length > 0 && (
+                      <>
+                        <p>
+                          Undo is blocked while these conflicts remain unresolved. Review the loan
+                          change history; do not reverse a valid change solely to enable undo.
+                        </p>
+                        <ul>
+                          {undoPreview.conflicts.map((conflict) => (
+                            <li key={conflict.kind === "loan-change"
+                              ? conflict.eventId : conflict.kind}>
+                              {conflict.kind === "loan-change"
+                                ? `Later loan change effective ${conflict.effectiveDateIso}.`
+                                : `Previous evidence needs review for periods: ${conflict.periodKeys.join(", ")}.`}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
                     {undoError !== null && <p role="alert">{undoError}</p>}
                     <div className="loan-mortgage-evidence-undo-actions">
                       <button
                         type="button"
-                        disabled={isUndoWorking}
+                        disabled={isUndoWorking || undoPreview.conflicts.length > 0}
                         onClick={() => void confirmEvidenceUndo()}
                       >
                         Confirm mortgage evidence undo
@@ -1298,6 +1320,13 @@ export function LoanMortgageImportPanel({
               <p className="loan-mortgage-import-note">
                 {sourceDateMessage(preview)}
               </p>
+              {activeEvidence?.sourceAsOfDateIso != null &&
+                (preview.sourceAsOfDateIso === null ||
+                  preview.sourceAsOfDateIso < activeEvidence.sourceAsOfDateIso) && (
+                <p className="loan-mortgage-import-note">
+                  This evidence will be saved separately; the newer dated evidence will remain active.
+                </p>
+              )}
               <p className="loan-mortgage-import-note">
                 Import time: {preview.importedAtIso}.
               </p>

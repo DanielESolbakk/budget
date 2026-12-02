@@ -1551,7 +1551,11 @@ describe("bounded mortgage HTML file reads", () => {
     const databasePath = join(directory, "ledger.sqlite");
     const detailsFilePath = join(directory, "details.html");
     const scheduleFilePath = join(directory, "schedule.html");
-    writeFileSync(detailsFilePath, VALID_DETAILS_HTML, "utf8");
+    const datedDetails = VALID_DETAILS_HTML.replace(
+      "<dt>Lånenummer</dt>",
+      "<dt>Utskriftsdato</dt><dd>21.11.2026</dd><dt>Lånenummer</dt>"
+    );
+    writeFileSync(detailsFilePath, datedDetails, "utf8");
     writeFileSync(scheduleFilePath, VALID_SCHEDULE_HTML, "utf8");
     const database = createLocalLedgerDatabase({
       dbPath: databasePath,
@@ -1587,7 +1591,7 @@ describe("bounded mortgage HTML file reads", () => {
         attachmentConfirmed: true,
       });
       const baseline = service.acceptPreview(baselinePreview.previewId);
-      writeFileSync(detailsFilePath, `${VALID_DETAILS_HTML}<!-- refreshed source -->`, "utf8");
+      writeFileSync(detailsFilePath, datedDetails.replace("21.11.2026", "22.11.2026"), "utf8");
       const refreshPreview = await service.previewFiles({
         filePaths: [detailsFilePath, scheduleFilePath],
         target: { kind: "existing", loanId: baseline.loanId },

@@ -1,4 +1,80 @@
-import type { MortgageEvidenceLifecycleEvent } from "../../shared/mortgageBankEvidence.js";
+import type {
+  MortgageEvidenceAcceptanceEvent,
+  MortgageEvidenceLifecycleEvent,
+  MortgageEvidenceUndoConflict,
+  MortgageEvidenceVersion,
+  MortgageScheduleRowEvidence,
+} from "../../shared/mortgageBankEvidence.js";
+import type { LoanChangeHistoryEntry } from "../types.js";
+import { getEffectiveLoanChangeRecords, getLoanChangeAffectedPeriodIndices } from "../loanChangeEvents.js";
+
+export function mortgageSchedulePeriodKey(row: MortgageScheduleRowEvidence): string | null {
+  if (row.period.granularity === "monthly") {
+    return `${row.period.year}-${String(row.period.month).padStart(2, "0")}`;
+  }
+  if (row.period.granularity === "annual") return String(row.period.year);
+  return null;
+}
+
+export function getInvalidatedMortgageSchedulePeriodKeys(
+  version: MortgageEvidenceVersion,
+  acceptance: MortgageEvidenceAcceptanceEvent,
+  changes: ReadonlyArray<ReturnType<typeof getEffectiveLoanChangeRecords>[number]>
+): string[] {
+  const acceptedPeriodKeys = new Set(acceptance.acceptanceScope.schedulePeriodKeys);
+  const invalidatedPeriodKeys = new Set<string>();
+  const scheduleRows = version.documents
+    .filter((document) => document.role === "schedule")
+    .flatMap((document) => document.parsedDocument.scheduleRows);
+
+  for (const change of changes) {
+    if (
+      change.recordedAtIso <= acceptance.recordedAtIso &&
+      version.sourceAsOfDateIso !== null &&
+      version.sourceAsOfDateIso >= change.effectiveDateIso &&
+      version.sourceAsOfDateIso > change.recordedAtIso.slice(0, 10)
+    ) continue;
+    for (const row of scheduleRows) {
+      const periodKey = mortgageSchedulePeriodKey(row);
+      if (periodKey === null || !acceptedPeriodKeys.has(periodKey)) continue;
+      const affected = getLoanChangeAffectedPeriodIndices([row.period], change.effectiveDateIso);
+      if (affected.affectedPeriodIndices.includes(0)) invalidatedPeriodKeys.add(periodKey);
+    }
+  }
+  return [...invalidatedPeriodKeys].sort((left, right) => left.localeCompare(right));
+}
+
+export function getMortgageUndoConflicts(
+  acceptance: MortgageEvidenceAcceptanceEvent,
+  history: readonly MortgageEvidenceLifecycleEvent[],
+  versions: readonly MortgageEvidenceVersion[],
+  changes: readonly LoanChangeHistoryEntry[],
+): MortgageEvidenceUndoConflict[] {
+  const effectiveChanges = getEffectiveLoanChangeRecords(changes);
+  const conflicts: MortgageEvidenceUndoConflict[] = effectiveChanges
+    .filter((change) => change.recordedAtIso >= acceptance.recordedAtIso)
+    .map((change) => ({
+      kind: "loan-change",
+      eventId: change.id,
+      effectiveDateIso: change.effectiveDateIso,
+    }));
+  if (acceptance.previousVersionId !== null) {
+    const predecessor = versions.find((version) => version.id === acceptance.previousVersionId);
+    const predecessorAcceptance = history.find(
+      (event): event is MortgageEvidenceAcceptanceEvent =>
+        event.kind === "accept" && event.id === acceptance.previousAcceptanceEventId
+    );
+    if (predecessor === undefined || predecessorAcceptance === undefined ||
+        predecessorAcceptance.versionId !== predecessor.id) {
+      throw new Error("Previous mortgage evidence and its acceptance were not found.");
+    }
+    const periodKeys = getInvalidatedMortgageSchedulePeriodKeys(
+      predecessor, predecessorAcceptance, effectiveChanges
+    );
+    if (periodKeys.length > 0) conflicts.push({ kind: "predecessor-invalid", periodKeys });
+  }
+  return conflicts;
+}
 
 export interface MortgageEvidenceLifecycleState {
   readonly selectedVersionId: string | null;
@@ -32,6 +108,7 @@ export function getMortgageEvidenceLifecycleState(
       ) {
         continue;
       }
+      if (event.retainedSeparately === true) continue;
       selectedVersionId = event.versionId;
       activeAcceptanceEventId = event.id;
       continue;

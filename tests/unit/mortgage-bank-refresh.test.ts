@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  areMortgageEvidenceDocumentsEquivalent,
   compareMortgageBankRefreshSnapshots,
   type MortgageBankRefreshSnapshot,
 } from "../../src/domain/import/mortgageBankRefresh.js";
 import { getMortgageEvidenceLifecycleState } from "../../src/domain/import/mortgageEvidenceLifecycle.js";
 import type { MortgageEvidenceLifecycleEvent } from "../../src/shared/mortgageBankEvidence.js";
+import { parseRogalandMortgageHtml } from "../../src/domain/import/rogalandMortgageHtml.js";
+import { PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS } from "../../src/shared/mortgageBankEvidence.js";
 
 type MortgageBankRefreshRow = MortgageBankRefreshSnapshot["rows"][number];
 
@@ -52,6 +55,58 @@ function snapshot(
 }
 
 describe("mortgage bank refresh comparison", () => {
+  it("does not collapse evidence produced by a different parser interpretation", () => {
+    const parsedDocument = parseRogalandMortgageHtml(
+      "<h1>Lånedetaljer</h1><dl><dt>Restgjeld</dt><dd>99 000,00</dd></dl>",
+      PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS
+    );
+    const original = {
+      role: "details" as const,
+      sourceHashSha256: "a".repeat(64),
+      parserVersion: "parser-1",
+      parserLimits: PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
+      parsedDocument,
+    };
+    expect(areMortgageEvidenceDocumentsEquivalent(original, {
+      ...original,
+      sourceHashSha256: "b".repeat(64),
+      parserVersion: "parser-2",
+    })).toBe(false);
+  });
+
+  it("does not collapse different mappings when the mapped values happen to match", () => {
+    const source = `<h1>Nedbetalingsplan</h1><table>
+      <tr><th>Termin</th><th>Avdrag</th><th>Renter</th><th>Gebyr</th>
+      <th>Terminbeløp</th><th>Restgjeld</th></tr>
+      <tr><td>Januar 2026</td><td>100,00</td><td>100,00</td><td>0,00</td>
+      <td>200,00</td><td>900,00</td></tr></table>`;
+    const mapping = {
+      role: "schedule" as const,
+      periodGrouping: "year-in-each-period" as const,
+      sourceHeaders: ["Termin", "Avdrag", "Renter", "Gebyr", "Terminbeløp", "Restgjeld"],
+      fieldHeaders: {
+        period: "Termin", principal: "Avdrag", interest: "Renter",
+        fee: "Gebyr", payment: "Terminbeløp", closingBalance: "Restgjeld",
+      },
+    };
+    const original = {
+      role: "schedule" as const,
+      sourceHashSha256: "a".repeat(64),
+      parserVersion: "parser-1",
+      parserLimits: PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
+      parsedDocument: parseRogalandMortgageHtml(source, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS, mapping),
+    };
+    const remapped = parseRogalandMortgageHtml(source, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS, {
+      ...mapping,
+      fieldHeaders: { ...mapping.fieldHeaders, principal: "Renter", interest: "Avdrag" },
+    });
+    expect(areMortgageEvidenceDocumentsEquivalent(original, {
+      ...original,
+      sourceHashSha256: "b".repeat(64),
+      parsedDocument: remapped,
+    })).toBe(false);
+  });
+
   it("keeps elapsed periods distinct from lost future coverage when comparable values agree", () => {
     const previous = snapshot("2026-01-01", [
       monthlyRow(2026, 1),

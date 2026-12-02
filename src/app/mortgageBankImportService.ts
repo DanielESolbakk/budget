@@ -3,10 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { TextDecoder } from "node:util";
 import { DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS } from "../domain/householdShareValidation.js";
-import {
-  getEffectiveLoanChangeRecords,
-  getLoanChangeAffectedPeriodIndices,
-} from "../domain/loanChangeEvents.js";
+import { getEffectiveLoanChangeRecords } from "../domain/loanChangeEvents.js";
 import { validateSourceOnlyLoanRecordInput } from "../domain/loanRecordValidation.js";
 import {
   compareMortgageBankRefreshSnapshots,
@@ -51,7 +48,12 @@ import type {
   MortgageScheduleValidationResult,
   MortgageTermComparison,
 } from "../shared/mortgageBankEvidence.js";
-import { getMortgageEvidenceLifecycleState } from "../domain/import/mortgageEvidenceLifecycle.js";
+import {
+  getMortgageEvidenceLifecycleState,
+  getInvalidatedMortgageSchedulePeriodKeys,
+  getMortgageUndoConflicts,
+  mortgageSchedulePeriodKey,
+} from "../domain/import/mortgageEvidenceLifecycle.js";
 import {
   PROVISIONAL_MORTGAGE_HTML_MAX_BYTES,
   PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
@@ -733,44 +735,6 @@ interface MortgageTargetIdentity {
   readonly identityCheckUnavailable: boolean;
 }
 
-function mortgageSchedulePeriodKey(
-  row: MortgageHtmlParseResult["scheduleRows"][number]
-): string | null {
-  if (row.period.granularity === "monthly") {
-    return `${row.period.year}-${String(row.period.month).padStart(2, "0")}`;
-  }
-  if (row.period.granularity === "annual") return String(row.period.year);
-  return null;
-}
-
-function getInvalidatedMortgageSchedulePeriodKeys(
-  version: MortgageEvidenceVersion,
-  acceptance: MortgageEvidenceAcceptanceEvent,
-  changes: ReadonlyArray<ReturnType<typeof getEffectiveLoanChangeRecords>[number]>
-): string[] {
-  const acceptedPeriodKeys = new Set(acceptance.acceptanceScope.schedulePeriodKeys);
-  const invalidatedPeriodKeys = new Set<string>();
-  const scheduleRows = version.documents
-    .filter((document) => document.role === "schedule")
-    .flatMap((document) => document.parsedDocument.scheduleRows);
-
-  for (const change of changes) {
-    if (change.recordedAtIso <= acceptance.recordedAtIso) continue;
-    for (const row of scheduleRows) {
-      const periodKey = mortgageSchedulePeriodKey(row);
-      if (periodKey === null || !acceptedPeriodKeys.has(periodKey)) continue;
-      const affected = getLoanChangeAffectedPeriodIndices(
-        [row.period],
-        change.effectiveDateIso
-      );
-      if (affected.affectedPeriodIndices.includes(0)) {
-        invalidatedPeriodKeys.add(periodKey);
-      }
-    }
-  }
-  return [...invalidatedPeriodKeys].sort((left, right) => left.localeCompare(right));
-}
-
 function uniqueSourceCurrency(
   documents: readonly { readonly parsedDocument: MortgageHtmlParseResult }[]
 ): string | null | undefined {
@@ -1276,17 +1240,6 @@ export function createMortgageBankImportService(
         throw new Error("The selected file is not a supported mortgage-details or repayment-plan page.");
       }
 
-      const singlePreview = parsedDocument.role === "schedule"
-        ? createMortgageSchedulePreview(
-            parsedDocument,
-            targetIdentity?.evidence ?? parsedDocument.identityEvidence,
-            input.attachmentConfirmed || input.target.kind === "new-source-only"
-          )
-        : createMortgageDetailsPreview(
-            parsedDocument,
-            targetIdentity?.evidence ?? parsedDocument.identityEvidence,
-            input.attachmentConfirmed || input.target.kind === "new-source-only"
-          );
       const targetPairing = targetIdentity === null
         ? null
         : assessMortgageTargetAttachment(
@@ -1294,6 +1247,19 @@ export function createMortgageBankImportService(
             [parsedDocument.identityEvidence],
             database.mortgageIdentityFingerprinter,
             input.attachmentConfirmed
+          );
+      const attachmentVerified = input.attachmentConfirmed ||
+        input.target.kind === "new-source-only" || targetPairing?.status === "verified";
+      const singlePreview = parsedDocument.role === "schedule"
+        ? createMortgageSchedulePreview(
+            parsedDocument,
+            targetIdentity?.evidence ?? parsedDocument.identityEvidence,
+            attachmentVerified
+          )
+        : createMortgageDetailsPreview(
+            parsedDocument,
+            targetIdentity?.evidence ?? parsedDocument.identityEvidence,
+            attachmentVerified
           );
       reviewState = targetPairing === null
         ? singlePreview.reviewState
@@ -2060,6 +2026,12 @@ export function createMortgageBankImportService(
       restoredVersionId: acceptance.previousVersionId,
       documentRoles: acceptance.acceptanceScope.documentRoles,
       schedulePeriodKeys: acceptance.acceptanceScope.schedulePeriodKeys,
+      conflicts: getMortgageUndoConflicts(
+        acceptance,
+        history,
+        database.listMortgageEvidenceVersions(householdId, loanId),
+        database.listLoanChangeEvents(householdId, loanId)
+      ),
     };
     while (undoPreviews.size >= MAX_MORTGAGE_PREVIEWS) {
       const oldest = undoPreviews.keys().next().value as string | undefined;

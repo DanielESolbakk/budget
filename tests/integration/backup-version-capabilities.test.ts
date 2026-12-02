@@ -43,6 +43,9 @@ const versions = [
   { version: "21", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
     ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "loanChangeEvents",
     "mortgageBankLayoutMappings", "categories", "recoveryHistory"] },
+  { version: "22", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
+    ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "loanChangeEvents",
+    "mortgageBankLayoutMappings", "categories", "recoveryHistory"] },
 ];
 
 function snapshot(version: string, required: string[]): Record<string, unknown> {
@@ -53,17 +56,17 @@ function snapshot(version: string, required: string[]): Record<string, unknown> 
     transactions: [], importJobs: [], monthlyCategoryTargets: [],
     ...(version === "11" || version === "12" || version === "13" || version === "14" ||
       version === "16" || version === "17" || version === "18" || version === "19" ||
-      version === "20" || version === "21"
+      version === "20" || version === "21" || version === "22"
       ? { reportingPeriodRule: { type: "calendar-month" } }
       : {}),
     ...Object.fromEntries(required.map(name => [name, []])),
     ...(version === "13" || version === "14" || version === "15" || version === "16" ||
       version === "17" || version === "18" || version === "19" || version === "20" ||
-      version === "21" ? { recoveryHistory: {
+      version === "21" || version === "22" ? { recoveryHistory: {
       merchantCorrections: [], sameMerchantPropagations: [], importOperations: [],
       ...(version === "14" || version === "15" || version === "16" ||
         version === "17" || version === "18" || version === "19" || version === "20" ||
-        version === "21" ? { transactionCategoryEdits: [] } : {}),
+        version === "21" || version === "22" ? { transactionCategoryEdits: [] } : {}),
     } } : {}),
   };
 }
@@ -86,7 +89,7 @@ describe("backup historical version capabilities", () => {
         household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
         ...(version === "13" || version === "14" || version === "15" || version === "16" ||
           version === "17" || version === "18" || version === "19" || version === "20" ||
-          version === "21"
+          version === "21" || version === "22"
           ? { categories: [], recoveryHistory: {
           merchantCorrections: [], sameMerchantPropagations: [], importOperations: [],
           transactionCategoryEdits: [],
@@ -172,7 +175,7 @@ describe("backup historical version capabilities", () => {
     });
   });
 
-  it.each(["0", "22", "01", 10, null])("rejects unsupported version %j", version => {
+  it.each(["0", "23", "01", 10, null])("rejects unsupported version %j", version => {
     const value = snapshot("10", versions[9]!.required);
     value.metadata = { version, createdAtIso: "2026-05-01T00:00:00Z", accountCount: 1, transactionCount: 0 };
     withSnapshot(value, snapshotPath => {
