@@ -163,15 +163,22 @@ export type MortgagePayoffConsistency =
 
 export interface MortgageDocumentIdentityEvidence {
   readonly loanReference: string | null;
+  readonly loanPartReference?: string | null;
   readonly currencyCode: string | null;
   readonly loanReferenceValues: readonly string[];
+  readonly loanPartReferenceValues?: readonly string[];
   readonly currencyValues: readonly string[];
-  readonly conflicts: readonly ("loan-reference-mismatch" | "currency-mismatch")[];
+  readonly conflicts: readonly (
+    | "loan-reference-mismatch"
+    | "loan-part-mismatch"
+    | "currency-mismatch"
+  )[];
 }
 
 export interface MortgageEvidenceIdentityFingerprint {
   readonly keyId: string;
   readonly references: readonly string[];
+  readonly partReferences?: readonly string[];
 }
 
 export interface MortgageIdentityReferenceDisclosure {
@@ -267,6 +274,10 @@ export interface MortgageEvidenceUndoPreview {
   readonly documentRoles: readonly ("details" | "schedule")[];
   readonly schedulePeriodKeys: readonly string[];
   readonly conflicts: readonly MortgageEvidenceUndoConflict[];
+  readonly protectedRecordCounts: {
+    readonly bookedTransactions: number;
+    readonly accountCheckpoints: number;
+  };
 }
 
 export interface MortgageBankRefreshComparison {
@@ -311,9 +322,11 @@ export type MortgageTermComparison =
 export interface MortgageSchedulePreviewIdentityDisplay {
   readonly maskedLoanReference: string | null;
   readonly maskedLoanReferenceValues: readonly string[];
+  readonly maskedLoanPartReference: string | null;
+  readonly maskedLoanPartReferenceValues: readonly string[];
   readonly currencyCode: string | null;
   readonly currencyValues: readonly string[];
-  readonly conflicts: readonly ("loan-reference-mismatch" | "currency-mismatch")[];
+  readonly conflicts: MortgageDocumentIdentityEvidence["conflicts"];
 }
 
 export interface MortgageSchedulePreviewDocument
@@ -410,5 +423,9 @@ export type MortgageDocumentPairingResult =
   | { readonly status: "identity-check-unavailable" }
   | {
       readonly status: "conflict";
-      readonly reason: "loan-reference-mismatch" | "currency-mismatch" | "invalid-currency";
+      readonly reason:
+        | "loan-reference-mismatch"
+        | "loan-part-mismatch"
+        | "currency-mismatch"
+        | "invalid-currency";
     };

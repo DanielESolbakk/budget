@@ -531,6 +531,13 @@ function MortgageDocumentPreview({
           <dd>{document.identityDisplay.maskedLoanReference ?? "Not present in the source"}</dd>
         </div>
         <div>
+          <dt>Loan part reference</dt>
+          <dd>{
+            document.identityDisplay.maskedLoanPartReference ??
+            "Not present in the source"
+          }</dd>
+        </div>
+        <div>
           <dt>Currency</dt>
           <dd>{currency.label}</dd>
         </div>
@@ -1177,6 +1184,17 @@ export function LoanMortgageImportPanel({
                       Booked transactions, account checkpoints, actual balances and loan-change
                       history remain unchanged. No payment-matching dependencies are registered
                       in this version.
+                    </p>
+                    <p>
+                      Protected records in the household: {
+                        undoPreview.protectedRecordCounts.bookedTransactions
+                      } booked transaction{
+                        undoPreview.protectedRecordCounts.bookedTransactions === 1 ? "" : "s"
+                      } and {
+                        undoPreview.protectedRecordCounts.accountCheckpoints
+                      } account checkpoint{
+                        undoPreview.protectedRecordCounts.accountCheckpoints === 1 ? "" : "s"
+                      }.
                     </p>
                     {undoPreview.conflicts.length > 0 && (
                       <>

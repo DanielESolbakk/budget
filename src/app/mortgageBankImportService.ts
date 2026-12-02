@@ -298,7 +298,9 @@ function toMortgageSchedulePreviewDocument(
   document: MortgageHtmlParseResult
 ): MortgageSchedulePreviewDocument {
   const references = document.identityEvidence.loanReferenceValues;
-  const redact = (value: string): string => redactMortgageEvidenceText(value, references);
+  const partReferences = document.identityEvidence.loanPartReferenceValues ?? [];
+  const redact = (value: string): string =>
+    redactMortgageEvidenceText(value, [...references, ...partReferences]);
   const { identityEvidence, ...documentWithoutIdentity } = document;
   return {
     ...documentWithoutIdentity,
@@ -312,6 +314,12 @@ function toMortgageSchedulePreviewDocument(
         ? null
         : maskMortgageIdentifier(identityEvidence.loanReference),
       maskedLoanReferenceValues: references.map(maskMortgageIdentifier),
+      maskedLoanPartReference:
+        identityEvidence.loanPartReference === undefined ||
+        identityEvidence.loanPartReference === null
+          ? null
+          : maskMortgageIdentifier(identityEvidence.loanPartReference),
+      maskedLoanPartReferenceValues: partReferences.map(maskMortgageIdentifier),
       currencyCode: identityEvidence.currencyCode,
       currencyValues: identityEvidence.currencyValues,
       conflicts: identityEvidence.conflicts,
@@ -693,6 +701,7 @@ function currentLoanIdentity(
   if (loan === undefined) throw new Error(`Loan not found: ${loanId}`);
   const historicalVersions = database.listMortgageEvidenceVersions(householdId, loanId);
   const historicalFingerprints = new Set<string>();
+  const historicalPartFingerprints = new Set<string>();
   const conflicts = new Set<MortgageDocumentIdentityEvidence["conflicts"][number]>();
   let hasForeignFingerprint = false;
   for (const version of historicalVersions) {
@@ -700,6 +709,9 @@ function currentLoanIdentity(
       const identity = document.parsedDocument.identityEvidence;
       if (identity.conflicts.includes("loan-reference-mismatch")) {
         conflicts.add("loan-reference-mismatch");
+      }
+      if (identity.conflicts.includes("loan-part-mismatch")) {
+        conflicts.add("loan-part-mismatch");
       }
       if (identity.conflicts.includes("currency-mismatch")) {
         conflicts.add("currency-mismatch");
@@ -716,6 +728,9 @@ function currentLoanIdentity(
           for (const reference of fingerprint.references) {
             historicalFingerprints.add(reference);
           }
+          for (const reference of fingerprint.partReferences ?? []) {
+            historicalPartFingerprints.add(reference);
+          }
         } else {
           hasForeignFingerprint = true;
         }
@@ -723,15 +738,18 @@ function currentLoanIdentity(
     }
   }
   if (historicalFingerprints.size > 1) conflicts.add("loan-reference-mismatch");
+  if (historicalPartFingerprints.size > 1) conflicts.add("loan-part-mismatch");
   return {
     evidence: {
       loanReference: null,
+      loanPartReference: null,
       currencyCode: loan.currencyCode,
       loanReferenceValues: [],
       currencyValues: [loan.currencyCode],
       conflicts: [...conflicts],
     },
     historicalFingerprints,
+    historicalPartFingerprints,
     identityCheckUnavailable: hasForeignFingerprint && historicalFingerprints.size === 0,
   };
 }
@@ -739,6 +757,7 @@ function currentLoanIdentity(
 interface MortgageTargetIdentity {
   readonly evidence: MortgageDocumentIdentityEvidence;
   readonly historicalFingerprints: ReadonlySet<string>;
+  readonly historicalPartFingerprints: ReadonlySet<string>;
   readonly identityCheckUnavailable: boolean;
 }
 
@@ -816,6 +835,12 @@ function getMortgageRefreshComparison(
       ? fingerprint.references
       : [];
   }));
+  const previousPartFingerprints = new Set(previous.documents.flatMap((document) => {
+    const fingerprint = document.identityFingerprint;
+    return fingerprint?.keyId === database.mortgageIdentityFingerprinter.keyId
+      ? fingerprint.partReferences ?? []
+      : [];
+  }));
   const previousHasForeignFingerprint = previous.documents.some((document) =>
     document.identityFingerprint !== undefined &&
     document.identityFingerprint.keyId !== database.mortgageIdentityFingerprinter.keyId
@@ -823,6 +848,10 @@ function getMortgageRefreshComparison(
   const previousReference = previousHasForeignFingerprint || previousFingerprints.size > 1
     ? null
     : [...previousFingerprints][0] ?? (previousAttached ? selectedLoanReference : null);
+  const previousPartReference = previousHasForeignFingerprint ||
+      previousPartFingerprints.size > 1
+    ? null
+    : [...previousPartFingerprints][0] ?? null;
 
   const candidateFingerprints = new Set(candidateDocuments.flatMap(({ parsedDocument }) => [
     ...parsedDocument.identityEvidence.loanReferenceValues,
@@ -834,6 +863,15 @@ function getMortgageRefreshComparison(
   const candidateReference = candidateFingerprints.size > 1
     ? null
     : [...candidateFingerprints][0] ?? (candidateAttached ? selectedLoanReference : null);
+  const candidatePartFingerprints = new Set(
+    candidateDocuments.flatMap(({ parsedDocument }) =>
+      (parsedDocument.identityEvidence.loanPartReferenceValues ?? [])
+        .map(database.mortgageIdentityFingerprinter.fingerprint)
+    )
+  );
+  const candidatePartReference = candidatePartFingerprints.size === 1
+    ? [...candidatePartFingerprints][0] ?? null
+    : null;
 
   const previousSourceCurrency = uniqueSourceCurrency(previous.documents);
   const candidateSourceCurrency = uniqueSourceCurrency(candidateDocuments);
@@ -873,6 +911,7 @@ function getMortgageRefreshComparison(
       householdId: previousAttached ? previous.householdId : null,
       loanId: previousAttached ? previous.loanId : null,
       loanReference: previousReference,
+      loanPartReference: previousPartReference,
       currencyCode: previousAttached ? previousCurrency : null,
     },
     sourceAsOfDateIso: previous.sourceAsOfDateIso,
@@ -883,6 +922,7 @@ function getMortgageRefreshComparison(
       householdId: candidateAttached ? householdId : null,
       loanId: candidateAttached ? loanId : null,
       loanReference: candidateReference,
+      loanPartReference: candidatePartReference,
       currencyCode: candidateAttached ? candidateCurrency : null,
     },
     sourceAsOfDateIso,
@@ -929,6 +969,9 @@ function assessMortgageTargetAttachment(
   if (targetIdentity.historicalFingerprints.size > 1) {
     return { status: "conflict", reason: "loan-reference-mismatch" };
   }
+  if (targetIdentity.historicalPartFingerprints.size > 1) {
+    return { status: "conflict", reason: "loan-part-mismatch" };
+  }
   if (targetIdentity.identityCheckUnavailable) {
     return explicitlyConfirmed && acknowledgeUnavailableIdentity
       ? {
@@ -946,11 +989,35 @@ function assessMortgageTargetAttachment(
   if (sourceFingerprints.size > 1) {
     return { status: "conflict", reason: "loan-reference-mismatch" };
   }
+  const sourcePartFingerprints = new Set(documentIdentities.flatMap((identity) => [
+    ...(identity.loanPartReferenceValues ?? []),
+    ...(identity.loanPartReference === undefined || identity.loanPartReference === null
+      ? []
+      : [identity.loanPartReference]),
+  ].filter((reference) => reference.trim() !== "").map(fingerprinter.fingerprint)));
+  if (sourcePartFingerprints.size > 1) {
+    return { status: "conflict", reason: "loan-part-mismatch" };
+  }
 
   const historicalFingerprint = [...targetIdentity.historicalFingerprints][0];
-  if (historicalFingerprint !== undefined && sourceFingerprints.size === 1) {
+  const historicalPartFingerprint = [...targetIdentity.historicalPartFingerprints][0];
+  if (
+    historicalFingerprint !== undefined &&
+    sourceFingerprints.size === 1 &&
+    (
+      historicalPartFingerprint === undefined
+        ? sourcePartFingerprints.size === 0
+        : sourcePartFingerprints.size === 1
+    )
+  ) {
     if (!sourceFingerprints.has(historicalFingerprint)) {
       return { status: "conflict", reason: "loan-reference-mismatch" };
+    }
+    if (
+      historicalPartFingerprint !== undefined &&
+      !sourcePartFingerprints.has(historicalPartFingerprint)
+    ) {
+      return { status: "conflict", reason: "loan-part-mismatch" };
     }
     const allDocumentsIdentified = documentIdentities.every((identity) =>
       identity.loanReferenceValues.length > 0 || identity.loanReference !== null
@@ -1692,9 +1759,14 @@ export function createMortgageBankImportService(
         role: document.role,
         references: [
           ...document.parsedDocument.identityEvidence.loanReferenceValues,
+          ...(document.parsedDocument.identityEvidence.loanPartReferenceValues ?? []),
           ...(document.parsedDocument.identityEvidence.loanReference === null
             ? []
             : [document.parsedDocument.identityEvidence.loanReference]),
+          ...(document.parsedDocument.identityEvidence.loanPartReference === undefined ||
+              document.parsedDocument.identityEvidence.loanPartReference === null
+            ? []
+            : [document.parsedDocument.identityEvidence.loanPartReference]),
         ].filter((reference, index, references) => references.indexOf(reference) === index),
       })),
     };
@@ -2061,6 +2133,7 @@ export function createMortgageBankImportService(
     if (expectedLoanRevision === null) {
       throw new Error(`Loan not found for mortgage evidence: ${loanId}`);
     }
+    const ledgerSnapshot = database.loadLedgerSnapshotData();
 
     const previewId = createId();
     const preview: MortgageEvidenceUndoPreview = {
@@ -2081,6 +2154,16 @@ export function createMortgageBankImportService(
           loanId
         )
       ),
+      protectedRecordCounts: {
+        bookedTransactions: ledgerSnapshot.transactions.filter((transaction) =>
+          transaction.householdId === householdId
+        ).length,
+        accountCheckpoints: (ledgerSnapshot.accountBalanceCheckpoints ?? []).filter((checkpoint) =>
+          ledgerSnapshot.accounts.some((account) =>
+            account.householdId === householdId && account.id === checkpoint.accountId
+          )
+        ).length,
+      },
     };
     while (undoPreviews.size >= MAX_MORTGAGE_PREVIEWS) {
       const oldest = undoPreviews.keys().next().value as string | undefined;

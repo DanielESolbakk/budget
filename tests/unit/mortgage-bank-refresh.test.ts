@@ -47,6 +47,7 @@ function snapshot(
       householdId: "household-synthetic",
       loanId: "loan-synthetic",
       loanReference: "part-1",
+      loanPartReference: "1",
       currencyCode: "NOK",
     },
     sourceAsOfDateIso,
@@ -243,7 +244,29 @@ describe("mortgage bank refresh comparison", () => {
         householdId: "household-synthetic",
         loanId: "loan-synthetic",
         loanReference: "part-2",
+        loanPartReference: "1",
         currencyCode: "NOK",
+      },
+    };
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "identity-conflict",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: [],
+      expiredPriorCoverage: [],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+
+  it("requires a new baseline when the confirmed loan part changes", () => {
+    const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+    const candidate = {
+      ...snapshot("2028-02-01", [monthlyRow(2028, 1)]),
+      identity: {
+        ...previous.identity,
+        loanPartReference: "2",
       },
     };
 

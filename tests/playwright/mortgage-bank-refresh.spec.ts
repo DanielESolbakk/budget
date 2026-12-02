@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test, expect } from "./fixtures/electron.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
+import type { BudgetApi } from "../../src/renderer/preload.js";
 
 test("refresh preview compares changed periods and requires an explicit continuity decision", async ({
   appShell,
@@ -98,6 +99,105 @@ test("refresh preview compares changed periods and requires an explicit continui
   await history.getByText("Imported mortgage evidence", { exact: true }).click();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 1/ })).toBeVisible();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toBeVisible();
+});
+
+test("refresh blocks a different loan part without allowing a same-loan decision", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await window.setViewportSize({ width: 390, height: 844 });
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Split mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const directory = dirname(databasePath);
+  const withPart = (source: string, part: string) =>
+    source.replace(
+      /(<dt>Lånenummer<\/dt><dd>loan-123<\/dd>)/,
+      `$1<dt>Lånedel</dt><dd>${part}</dd>`
+    );
+  const detailsPartA = join(directory, "split-mortgage-details-a.html");
+  const schedulePartA = join(directory, "split-mortgage-schedule-a.html");
+  const detailsPartB = join(directory, "split-mortgage-details-b.html");
+  const schedulePartB = join(directory, "split-mortgage-schedule-b.html");
+  const details = readFileSync(
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    "utf8"
+  );
+  const schedule = readFileSync(
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+    "utf8"
+  );
+  writeFileSync(detailsPartA, withPart(details, "part-a"), "utf8");
+  writeFileSync(schedulePartA, withPart(schedule, "part-a"), "utf8");
+  writeFileSync(detailsPartB, withPart(details, "part-b"), "utf8");
+  writeFileSync(schedulePartB, withPart(schedule, "part-b"), "utf8");
+
+  const selectFiles = async (paths: readonly string[]) => electronApp.evaluate(
+    (_, selectedPaths: readonly string[]) => {
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+    },
+    paths
+  );
+  const loan = loans.loan("Split mortgage");
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const panel = loan.getByRole("region", {
+    name: "Mortgage evidence import for Split mortgage",
+    exact: true,
+  });
+  await selectFiles([detailsPartA, schedulePartA]);
+  await panel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  let preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Split mortgage",
+    exact: true,
+  });
+  await expect(preview.getByText("Loan part reference", { exact: true })).toHaveCount(2);
+  const confirmAttachment = preview.getByRole("button", {
+    name: "Confirm attachment to Split mortgage",
+    exact: true,
+  });
+  await confirmAttachment.focus();
+  await window.keyboard.press("Enter");
+  await preview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  }).click();
+  await expect(preview).toBeHidden();
+
+  await selectFiles([detailsPartB, schedulePartB]);
+  await panel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Split mortgage",
+    exact: true,
+  });
+  await expect(preview).toContainText(
+    "The document identity or currency conflicts with the selected loan."
+  );
+  await expect(preview.getByRole("radio", {
+    name: "Same loan refresh",
+    exact: true,
+  })).toBeDisabled();
+  await expect(preview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  })).toBeDisabled();
 });
 
 test("accepting evidence for another loan keeps the first loan's evidence active", async ({
@@ -225,6 +325,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
   electronApp,
   window,
 }) => {
+  await window.setViewportSize({ width: 390, height: 844 });
   await appShell.openWorkspace("Loans");
   const loans = new LoanRegistryPage(window);
   await loans.addLoan({
@@ -348,6 +449,175 @@ test("loan change corrections stay visible and invalidate only affected evidence
     name: "Confirm mortgage evidence undo",
     exact: true,
   })).toBeDisabled();
+  await undoReview.getByRole("button", {
+    name: "Cancel undo review",
+    exact: true,
+  }).click();
+
+  const reloadedChangePanel = reloadedLoan.getByRole("region", {
+    name: "Real-world loan changes for Change history mortgage",
+    exact: true,
+  });
+  for (const effectiveDate of ["2026-11-15", "2026-12-01"]) {
+    await reloadedChangePanel.getByRole("button", {
+      name: `Correct rate change effective ${effectiveDate}`,
+      exact: true,
+    }).click();
+    const correction = reloadedChangePanel.getByRole("form", {
+      name: "Correct real-world loan change",
+      exact: true,
+    });
+    await correction.getByLabel("Correction action", { exact: true }).selectOption("void");
+    await correction.getByRole("button", {
+      name: "Append correction",
+      exact: true,
+    }).click();
+  }
+  await expect(reloadedLoan).not.toContainText("Review needed for periods:");
+  await reloadedLoan.getByRole("button", {
+    name: "Review mortgage evidence undo",
+    exact: true,
+  }).click();
+  const refreshedUndo = reloadedLoan.getByRole("region", {
+    name: "Mortgage evidence undo review",
+    exact: true,
+  });
+  await expect(refreshedUndo.getByRole("button", {
+    name: "Confirm mortgage evidence undo",
+    exact: true,
+  })).toBeEnabled();
+  await refreshedUndo.getByRole("button", {
+    name: "Confirm mortgage evidence undo",
+    exact: true,
+  }).focus();
+  await window.keyboard.press("Enter");
+  await expect(reloadedLoan).toContainText("No active bank plan is selected");
+  await expect(reloadedChangePanel).toContainText("Rate change 5.25% effective 2026-12-01");
+  await expect(reloadedChangePanel).toContainText("Rate change 5% effective 2026-11-15");
+});
+
+test("the loan workspace records every supported effective-dated change type and survives reload", async ({
+  appShell,
+  electronApp,
+  window,
+}) => {
+  await window.setViewportSize({ width: 390, height: 844 });
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "All change types mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, [
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ]);
+  const loan = loans.loan("All change types mortgage");
+  await loan.getByRole("button", {
+    name: "Import mortgage evidence",
+    exact: true,
+  }).click();
+  const importPanel = window.getByRole("region", {
+    name: "Mortgage evidence import for All change types mortgage",
+    exact: true,
+  });
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for All change types mortgage",
+    exact: true,
+  });
+  await preview.getByRole("button", {
+    name: "Confirm attachment to All change types mortgage",
+    exact: true,
+  }).click();
+  await preview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  }).click();
+  await expect(preview).toBeHidden();
+
+  const changePanel = loan.getByRole("region", {
+    name: "Real-world loan changes for All change types mortgage",
+    exact: true,
+  });
+  const recordChange = async (
+    kind: "rate-change" | "extra-repayment" | "refinancing" | "early-payoff",
+    effectiveDate: string
+  ) => {
+    await changePanel.getByRole("button", {
+      name: "Record real-world loan change",
+      exact: true,
+    }).click();
+    const form = changePanel.getByRole("form", {
+      name: "Add real-world loan change",
+      exact: true,
+    });
+    await form.getByLabel("Effective date", { exact: true }).fill(effectiveDate);
+    await form.getByLabel("Change type", { exact: true }).selectOption(kind);
+    if (kind === "rate-change") {
+      await form.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+    } else if (kind === "extra-repayment") {
+      await form.getByLabel("Extra repayment amount (NOK)", { exact: true }).fill("1000");
+    } else if (kind === "refinancing") {
+      await form.getByLabel("Settlement amount (NOK, optional)", { exact: true }).fill("75000");
+    } else {
+      await form.getByLabel("Payoff amount (NOK, optional)", { exact: true }).fill("0");
+    }
+    const saveChange = form.getByRole("button", {
+      name: "Save loan change",
+      exact: true,
+    });
+    await saveChange.focus();
+    await window.keyboard.press("Enter");
+  };
+
+  await recordChange("rate-change", "2026-12-01");
+  await recordChange("extra-repayment", "2026-11-15");
+  await recordChange("refinancing", "2027-01-01");
+  await recordChange("early-payoff", "2027-02-01");
+  await expect(changePanel).toContainText(
+    "Rate change 5.25% effective 2026-12-01"
+  );
+  await expect(changePanel).toContainText(
+    "Extra repayment NOK 1 000,00 effective 2026-11-15"
+  );
+  await expect(changePanel).toContainText(
+    "Refinancing effective 2027-01-01; settlement NOK 75 000,00"
+  );
+  await expect(changePanel).toContainText(
+    "Early payoff effective 2027-02-01; amount NOK 0,00"
+  );
+  await expect(loan).toContainText("Review needed for periods: 2026-11, 2026-12");
+
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("All change types mortgage");
+  const reloadedPanel = loans.loan("All change types mortgage").getByRole("region", {
+    name: "Real-world loan changes for All change types mortgage",
+    exact: true,
+  });
+  await expect(reloadedPanel).toContainText("Rate change 5.25% effective 2026-12-01");
+  await expect(reloadedPanel).toContainText(
+    "Extra repayment NOK 1 000,00 effective 2026-11-15"
+  );
+  await expect(reloadedPanel).toContainText(
+    "Refinancing effective 2027-01-01; settlement NOK 75 000,00"
+  );
+  await expect(reloadedPanel).toContainText(
+    "Early payoff effective 2027-02-01; amount NOK 0,00"
+  );
 });
 
 test("undo review refreshes after a later balance entry and preserves the loan", async ({
@@ -355,6 +625,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   electronApp,
   window,
 }) => {
+  await window.setViewportSize({ width: 390, height: 844 });
   await window.clock.install({ time: new Date("2026-11-21T12:00:00.000Z") });
   await appShell.openWorkspace("Loans");
   const loans = new LoanRegistryPage(window);
@@ -404,6 +675,43 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   }).click();
   await expect(preview).toBeHidden();
 
+  const protectedRecords = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) {
+      throw new Error("Expected the local account fixture.");
+    }
+    const transaction = await api.import.addManualTransaction({
+      householdId: context.householdId,
+      accountId: account.id,
+      bookedAtIso: "2026-11-20",
+      amountMinor: -110_000,
+      merchantRaw: "Synthetic protected mortgage payment",
+    });
+    if (!transaction.ok) {
+      throw new Error(`Protected mortgage transaction was not added: ${transaction.reason}`);
+    }
+    const checkpoint = await api.accountCoverage.appendCheckpoint({
+      id: "protected-mortgage-checkpoint",
+      accountId: account.id,
+      dateIso: "2026-11-20",
+      currencyCode: account.currencyCode,
+      balanceMinor: 9_000_000,
+      source: "Synthetic protected checkpoint",
+      recordedAtIso: "2026-11-21T12:00:00.000Z",
+    });
+    const ledger = await api.ledger.list({ pageSize: 100 });
+    const checkpoints = await api.accountCoverage.listCheckpoints(account.id);
+    return {
+      accountId: account.id,
+      transactionId: transaction.transaction.id,
+      checkpointId: checkpoint.id,
+      bookedTransactions: ledger.totalCount,
+      accountCheckpoints: checkpoints.length,
+    };
+  });
+
   await loan.getByRole("button", {
     name: "Review mortgage evidence undo",
     exact: true,
@@ -417,10 +725,12 @@ test("undo review refreshes after a later balance entry and preserves the loan",
     effectiveDate: "2026-11-21",
     amount: "99000",
   });
-  await undoReview.getByRole("button", {
+  const staleConfirm = undoReview.getByRole("button", {
     name: "Confirm mortgage evidence undo",
     exact: true,
-  }).click();
+  });
+  await staleConfirm.focus();
+  await window.keyboard.press("Enter");
   await expect(undoReview.getByRole("alert")).toContainText("changed after undo preview");
   await undoReview.getByRole("button", {
     name: "Cancel undo review",
@@ -445,6 +755,13 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   await expect(refreshedUndoReview).toContainText(
     "No payment-matching dependencies are registered in this version."
   );
+  await expect(refreshedUndoReview).toContainText(
+    `Protected records in the household: ${protectedRecords.bookedTransactions} booked transaction${
+      protectedRecords.bookedTransactions === 1 ? "" : "s"
+    } and ${protectedRecords.accountCheckpoints} account checkpoint${
+      protectedRecords.accountCheckpoints === 1 ? "" : "s"
+    }.`
+  );
   await refreshedUndoReview.getByRole("button", {
     name: "Confirm mortgage evidence undo",
     exact: true,
@@ -463,9 +780,20 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   await expect(loans.balanceRow("Undo review mortgage", "2026-11-21")).toBeVisible();
   await expect(reloadedLoan).toContainText("No active bank plan is selected");
   const evidence = await window.evaluate(() => (
-    globalThis as typeof globalThis & {
-      budgetApi: import("../../src/renderer/preload.js").BudgetApi
-    }
+    globalThis as typeof globalThis & { budgetApi: BudgetApi }
   ).budgetApi.mortgageImport.listEvidenceSummaries());
   expect(evidence).toHaveLength(1);
+  const protectedAfterUndo = await window.evaluate(async (recordIds) => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    return {
+      transactions: await api.review.list(),
+      checkpoints: await api.accountCoverage.listCheckpoints(recordIds.accountId),
+    };
+  }, protectedRecords);
+  expect(protectedAfterUndo.transactions.some(
+    (transaction) => transaction.id === protectedRecords.transactionId
+  )).toBe(true);
+  expect(protectedAfterUndo.checkpoints.some(
+    (checkpoint) => checkpoint.id === protectedRecords.checkpointId
+  )).toBe(true);
 });

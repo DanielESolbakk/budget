@@ -84,6 +84,7 @@ export interface MortgageBankRefreshSnapshot {
     readonly householdId: string | null;
     readonly loanId: string | null;
     readonly loanReference: string | null;
+    readonly loanPartReference: string | null;
     readonly currencyCode: string | null;
   };
   readonly sourceAsOfDateIso: string | null;
@@ -213,10 +214,12 @@ export function compareMortgageBankRefreshSnapshots(
   const previousHouseholdId = previous.identity.householdId;
   const previousLoanId = previous.identity.loanId;
   const previousLoanReference = previous.identity.loanReference;
+  const previousLoanPartReference = previous.identity.loanPartReference;
   const previousCurrencyCode = previous.identity.currencyCode;
   const candidateHouseholdId = candidate.identity.householdId;
   const candidateLoanId = candidate.identity.loanId;
   const candidateLoanReference = candidate.identity.loanReference;
+  const candidateLoanPartReference = candidate.identity.loanPartReference;
   const candidateCurrencyCode = candidate.identity.currencyCode;
   if (
     !isUsableIdentity(previousHouseholdId) ||
@@ -232,11 +235,22 @@ export function compareMortgageBankRefreshSnapshots(
   ) {
     return emptyComparison("identity-unavailable");
   }
+  const previousHasLoanPart = isUsableIdentity(previousLoanPartReference);
+  const candidateHasLoanPart = isUsableIdentity(candidateLoanPartReference);
+  if (previousHasLoanPart !== candidateHasLoanPart) {
+    return emptyComparison("identity-unavailable");
+  }
 
   const identityMatches =
     normalizeIdentityValue(previousHouseholdId) === normalizeIdentityValue(candidateHouseholdId) &&
     normalizeIdentityValue(previousLoanId) === normalizeIdentityValue(candidateLoanId) &&
     normalizeIdentityValue(previousLoanReference) === normalizeIdentityValue(candidateLoanReference) &&
+    (
+      !isUsableIdentity(previousLoanPartReference) ||
+      !isUsableIdentity(candidateLoanPartReference) ||
+      normalizeIdentityValue(previousLoanPartReference) ===
+        normalizeIdentityValue(candidateLoanPartReference)
+    ) &&
     normalizeIdentityValue(previousCurrencyCode) === normalizeIdentityValue(candidateCurrencyCode);
   if (!identityMatches) return emptyComparison("identity-conflict");
 

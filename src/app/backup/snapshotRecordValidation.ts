@@ -115,14 +115,30 @@ function isMortgageEvidenceIdentityFingerprint(
     typeof value.keyId !== "string" ||
     !/^[0-9a-f]{16}$/.test(value.keyId) ||
     !Array.isArray(value.references) ||
-    value.references.length === 0 ||
     value.references.length > maxReferences
+    || (
+      value.references.length === 0 &&
+      (
+        !Array.isArray(value.partReferences) ||
+        value.partReferences.length === 0
+      )
+    )
   ) {
     return false;
   }
   return value.references.every((reference) =>
     typeof reference === "string" && /^[0-9a-f]{64}$/.test(reference)
-  ) && new Set(value.references).size === value.references.length;
+  ) &&
+    (value.partReferences === undefined ||
+      (
+        Array.isArray(value.partReferences) &&
+        value.partReferences.length <= maxReferences &&
+        value.partReferences.every((reference) =>
+          typeof reference === "string" && /^[0-9a-f]{64}$/.test(reference)
+        ) &&
+        new Set(value.partReferences).size === value.partReferences.length
+      )) &&
+    new Set(value.references).size === value.references.length;
 }
 
 function isMortgagePeriod(value: unknown): value is MortgageSchedulePeriod {
@@ -202,14 +218,23 @@ function isMortgageHtmlParseResult(
       typeof value.identityEvidence.loanReference === "string"
     ) ||
     !(
+      value.identityEvidence.loanPartReference === undefined ||
+      value.identityEvidence.loanPartReference === null ||
+      typeof value.identityEvidence.loanPartReference === "string"
+    ) ||
+    !(
       value.identityEvidence.currencyCode === null ||
       typeof value.identityEvidence.currencyCode === "string"
     ) ||
     !isBoundedStringArray(value.identityEvidence.loanReferenceValues, limits.maxElements) ||
+    (value.identityEvidence.loanPartReferenceValues !== undefined &&
+      !isBoundedStringArray(value.identityEvidence.loanPartReferenceValues, limits.maxElements)) ||
     !isBoundedStringArray(value.identityEvidence.currencyValues, limits.maxElements) ||
     !Array.isArray(value.identityEvidence.conflicts) ||
     !value.identityEvidence.conflicts.every((conflict) =>
-      conflict === "loan-reference-mismatch" || conflict === "currency-mismatch"
+      conflict === "loan-reference-mismatch" ||
+      conflict === "loan-part-mismatch" ||
+      conflict === "currency-mismatch"
     ) ||
     !isRecord(value.sourceDateEvidence) ||
     !(

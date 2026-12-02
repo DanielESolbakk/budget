@@ -108,6 +108,91 @@ describe("mortgage bank refresh recovery", () => {
     }
   });
 
+  it("blocks refresh attachment when the persisted loan part differs", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-part-refresh-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    let id = 0;
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      database.createLoanRecord({
+        id: "loan-part",
+        householdId: household.id,
+        label: "Split mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 500,
+        termMonths: 300,
+        paymentAmountMinor: 110_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+      });
+      const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const detailsSource = readFileSync(
+        join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+        "utf8"
+      );
+      const scheduleSource = readFileSync(
+        join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+        "utf8"
+      );
+      const withPart = (source: string, part: string) => source.replace(
+        /(<dt>Lånenummer<\/dt><dd>loan-123<\/dd>)/,
+        `$1<dt>Lånedel</dt><dd>${part}</dd>`
+      );
+      const paths = (part: string) => {
+        const detailsPath = join(directory, `details-${part}.html`);
+        const schedulePath = join(directory, `schedule-${part}.html`);
+        writeFileSync(detailsPath, withPart(detailsSource, part), "utf8");
+        writeFileSync(schedulePath, withPart(scheduleSource, part), "utf8");
+        return [detailsPath, schedulePath];
+      };
+      const service = createMortgageBankImportService(database, {
+        createId: () => `part-refresh-${++id}`,
+        now: () => new Date("2026-11-25T12:00:00.000Z"),
+      });
+      const baseline = await service.previewFiles({
+        filePaths: paths("part-a"),
+        target: { kind: "existing", loanId: "loan-part" },
+        attachmentConfirmed: true,
+      });
+      service.acceptPreview(baseline.previewId);
+      const persisted = database.listMortgageEvidenceVersions(household.id, "loan-part");
+      expect(persisted.flatMap((version) => version.documents.map(
+        (document) => document.identityFingerprint?.partReferences?.length ?? 0
+      ))).toEqual([1, 1]);
+
+      const refresh = await service.previewFiles({
+        filePaths: paths("part-b"),
+        target: { kind: "existing", loanId: "loan-part" },
+        attachmentConfirmed: false,
+      });
+      expect(refresh.attachment).toEqual({
+        status: "conflict",
+        reason: "loan-part-mismatch",
+      });
+      expect(refresh.refreshComparison?.status).toBe("identity-conflict");
+      const snapshotPath = join(directory, "part-backup.json");
+      createBackupSnapshot({
+        ...database.loadLedgerSnapshotData(),
+        outputPath: snapshotPath,
+      });
+      const restored = restoreBackupSnapshot({ snapshotPath });
+      expect(restored.mortgageEvidenceVersions.flatMap((version) =>
+        version.documents.map((document) =>
+          document.identityFingerprint?.partReferences?.length ?? 0
+        )
+      )).toEqual([1, 1]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("deduplicates undone replacement evidence without collapsing an additional borrowing decision", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-continuity-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });

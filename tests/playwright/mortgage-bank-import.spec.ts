@@ -1182,10 +1182,30 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   await mapping.getByLabel("Payment column", { exact: true }).selectOption({ label: "Total due" });
   await mapping.getByLabel("Closing balance column", { exact: true })
     .selectOption({ label: "Remaining amount" });
-  await mapping.getByRole("button", {
+  await window.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(() => window.evaluate(() =>
+    document.documentElement.scrollWidth > document.documentElement.clientWidth
+  )).toBe(false);
+  await window.setViewportSize({ width: 1280, height: 800 });
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    const mainWindow = BrowserWindow.getAllWindows()[0];
+    if (mainWindow === undefined) throw new Error("Expected an Electron window.");
+    mainWindow.webContents.setZoomFactor(2);
+  });
+  await expect.poll(() => window.evaluate(() =>
+    document.documentElement.scrollWidth > document.documentElement.clientWidth
+  )).toBe(false);
+  const previewMappingButton = mapping.getByRole("button", {
     name: "Preview mapped schedule",
     exact: true,
-  }).click();
+  });
+  await previewMappingButton.focus();
+  await window.keyboard.press("Enter");
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    const mainWindow = BrowserWindow.getAllWindows()[0];
+    if (mainWindow === undefined) throw new Error("Expected an Electron window.");
+    mainWindow.webContents.setZoomFactor(1);
+  });
 
   await expect(mapping).toHaveCount(0);
   await expect(preview).toContainText("Januar 2026");
@@ -1217,4 +1237,111 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   await expect(preview).toContainText("1 100,00");
   await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
   await expect(preview).toBeHidden();
+
+  const incompatiblePath = join(directory, "unfamiliar-mortgage-schedule-incompatible.html");
+  writeFileSync(incompatiblePath, renderSchedule([
+    "Payment month",
+    "Principal component",
+    "Interest charge",
+    "Service charge",
+    "Total due",
+    "Total due",
+    "Remaining amount",
+  ], [
+    ["Januar 2026", "1 000,00", "90,00", "10,00", "1 100,00", "1 100,00", "99 000,00"],
+    ["Februar 2026", "1 000,00", "89,00", "10,00", "1 099,00", "1 099,00", "98 000,00"],
+  ]), "utf8");
+  await setMortgageFile(incompatiblePath);
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Mapped mortgage",
+    exact: true,
+  });
+  const incompatibleMapping = preview.getByRole("region", {
+    name: "Mortgage schedule layout mapping",
+    exact: true,
+  });
+  await expect(incompatibleMapping).toBeVisible();
+  await expect(preview).toContainText(
+    "This repayment schedule uses an unfamiliar layout. Map its columns before reviewing the evidence."
+  );
+  await incompatibleMapping.getByLabel("Layout name", { exact: true })
+    .fill("Ambiguous redesigned schedule");
+  await incompatibleMapping.getByLabel("Period column", { exact: true })
+    .selectOption({ label: "Payment month" });
+  await incompatibleMapping.getByLabel("Principal column", { exact: true })
+    .selectOption({ label: "Principal component" });
+  await incompatibleMapping.getByLabel("Interest column", { exact: true })
+    .selectOption({ label: "Interest charge" });
+  await incompatibleMapping.getByLabel("Fee column (optional)", { exact: true })
+    .selectOption({ label: "Service charge" });
+  await incompatibleMapping.getByLabel("Payment column", { exact: true })
+    .selectOption({ label: "Total due" });
+  await incompatibleMapping.getByLabel("Closing balance column", { exact: true })
+    .selectOption({ label: "Remaining amount" });
+  await incompatibleMapping.getByRole("button", {
+    name: "Preview mapped schedule",
+    exact: true,
+  }).click();
+  await expect(importPanel.getByRole("alert"))
+    .toContainText("must assign each field to one unique source header");
+  await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
+
+  const stalePath = join(directory, "unfamiliar-mortgage-schedule-stale.html");
+  writeFileSync(stalePath, renderSchedule([
+    "Payment month",
+    "Principal component",
+    "Interest charge",
+    "Service charge",
+    "Amount due",
+    "Remaining amount",
+  ], [
+    ["Januar 2026", "1 000,00", "90,00", "10,00", "1 100,00", "99 000,00"],
+    ["Februar 2026", "1 000,00", "89,00", "10,00", "1 099,00", "98 000,00"],
+  ]), "utf8");
+  await setMortgageFile(stalePath);
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Mapped mortgage",
+    exact: true,
+  });
+  const staleMapping = preview.getByRole("region", {
+    name: "Mortgage schedule layout mapping",
+    exact: true,
+  });
+  await staleMapping.getByLabel("Layout name", { exact: true }).fill("Changed source schedule");
+  await staleMapping.getByLabel("Period column", { exact: true })
+    .selectOption({ label: "Payment month" });
+  await staleMapping.getByLabel("Principal column", { exact: true })
+    .selectOption({ label: "Principal component" });
+  await staleMapping.getByLabel("Interest column", { exact: true })
+    .selectOption({ label: "Interest charge" });
+  await staleMapping.getByLabel("Fee column (optional)", { exact: true })
+    .selectOption({ label: "Service charge" });
+  await staleMapping.getByLabel("Payment column", { exact: true })
+    .selectOption({ label: "Amount due" });
+  await staleMapping.getByLabel("Closing balance column", { exact: true })
+    .selectOption({ label: "Remaining amount" });
+  writeFileSync(
+    stalePath,
+    `${readFileSync(stalePath, "utf8")}\n<!-- changed after mapping preview -->`,
+    "utf8"
+  );
+  await staleMapping.getByRole("button", {
+    name: "Preview mapped schedule",
+    exact: true,
+  }).click();
+  await expect(importPanel.getByRole("alert"))
+    .toContainText("Mortgage source files changed after the mapping preview");
+  await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
+  const evidenceAfterFailedMapping = await window.evaluate(() => (
+    globalThis as typeof globalThis & { budgetApi: BudgetApi }
+  ).budgetApi.mortgageImport.listEvidenceSummaries());
+  expect(evidenceAfterFailedMapping.filter((summary) => summary.isActive)).toHaveLength(1);
 });

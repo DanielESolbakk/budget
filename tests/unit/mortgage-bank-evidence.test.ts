@@ -13,6 +13,7 @@ import {
 import {
   summarizeFirstCoveredMortgageScheduleYear,
 } from "../../src/domain/import/mortgageScheduleCoverage.js";
+import { PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS } from "../../src/shared/mortgageBankEvidence.js";
 
 const REORDERED_SCHEDULE_HTML = `
   <nav>
@@ -323,6 +324,30 @@ describe("Rogaland mortgage document pairing", () => {
     )).toEqual({ status: "verified", verification: "matching-identifiers" });
   });
 
+  it("rejects paired pages that identify different loan parts", () => {
+    expect(assessMortgageDocumentPairing(
+      {
+        loanReference: "loan-123",
+        loanPartReference: "part-a",
+        currencyCode: "NOK",
+        loanReferenceValues: ["loan-123"],
+        loanPartReferenceValues: ["part-a"],
+        currencyValues: ["NOK"],
+        conflicts: [],
+      },
+      {
+        loanReference: "loan-123",
+        loanPartReference: "part-b",
+        currencyCode: "NOK",
+        loanReferenceValues: ["loan-123"],
+        loanPartReferenceValues: ["part-b"],
+        currencyValues: ["NOK"],
+        conflicts: [],
+      },
+      true
+    )).toEqual({ status: "conflict", reason: "loan-part-mismatch" });
+  });
+
   it("requires explicit attachment when identity evidence is incomplete", () => {
     const details = {
       loanReference: null,
@@ -343,6 +368,28 @@ describe("Rogaland mortgage document pairing", () => {
       .toEqual({ status: "confirmation-required" });
     expect(assessMortgageDocumentPairing(details, schedule, true))
       .toEqual({ status: "confirmed", verification: "explicit-user-attachment" });
+  });
+
+  it("requires explicit attachment when loan-part evidence is incomplete in a paired source", () => {
+    expect(assessMortgageDocumentPairing(
+      {
+        loanReference: "loan-123",
+        loanPartReference: "part-a",
+        currencyCode: "NOK",
+        loanReferenceValues: ["loan-123"],
+        loanPartReferenceValues: ["part-a"],
+        currencyValues: ["NOK"],
+        conflicts: [],
+      },
+      {
+        loanReference: "loan-123",
+        currencyCode: "NOK",
+        loanReferenceValues: ["loan-123"],
+        currencyValues: ["NOK"],
+        conflicts: [],
+      },
+      false
+    )).toEqual({ status: "confirmation-required" });
   });
 
   it("rejects contradictory loan references even after explicit confirmation", () => {
@@ -387,6 +434,25 @@ describe("Rogaland mortgage document pairing", () => {
 });
 
 describe("Rogaland mortgage HTML parsing", () => {
+  it("parses and normalizes a loan-part reference separately from the loan reference", () => {
+    const parsed = parseRogalandMortgageHtml(`
+      <h1>Lånedetaljer</h1>
+      <dl>
+        <dt>Lånenummer</dt><dd>loan-123</dd>
+        <dt>Lånedel</dt><dd>Part A</dd>
+        <dt>Lånevaluta</dt><dd>NOK</dd>
+        <dt>Restgjeld</dt><dd>99 000,00</dd>
+      </dl>
+    `, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS);
+
+    expect(parsed.identityEvidence).toEqual(expect.objectContaining({
+      loanReference: "loan-123",
+      loanPartReference: "Part A",
+      loanReferenceValues: ["loan-123"],
+      loanPartReferenceValues: ["Part A"],
+    }));
+  });
+
   it("parses schedule amounts with the bank's currency suffix", () => {
     const schedule = parseSchedule(`
       <h1>Nedbetalingsplan</h1>

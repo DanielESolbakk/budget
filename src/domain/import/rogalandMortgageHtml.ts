@@ -79,6 +79,13 @@ const LOAN_REFERENCE_LABELS = new Set([
   "loan number",
   "loan reference",
 ]);
+const LOAN_PART_REFERENCE_LABELS = new Set([
+  "lanedel",
+  "lanedelsnummer",
+  "loan part",
+  "loan-part",
+  "part reference",
+]);
 const CURRENCY_LABELS = new Set(["lanevaluta", "valuta", "currency"]);
 const OPENING_BALANCE_LABELS = new Set([
   "inngangende saldo",
@@ -523,25 +530,44 @@ export function sanitizeMortgageEvidenceDocuments(
 ): MortgageEvidenceDocumentVersion[] {
   return documents.map((document) => {
     const parsedDocument = document.parsedDocument;
-    const references = [
+    const loanReferences = [
       ...parsedDocument.identityEvidence.loanReferenceValues,
       ...(parsedDocument.identityEvidence.loanReference === null
         ? []
         : [parsedDocument.identityEvidence.loanReference]),
     ];
-    const redact = (value: string): string => redactMortgageEvidenceText(value, references);
+    const loanPartReferences = [
+      ...(parsedDocument.identityEvidence.loanPartReferenceValues ?? []),
+      ...(parsedDocument.identityEvidence.loanPartReference === undefined ||
+          parsedDocument.identityEvidence.loanPartReference === null
+        ? []
+        : [parsedDocument.identityEvidence.loanPartReference]),
+    ];
+    const redact = (value: string): string =>
+      redactMortgageEvidenceText(value, [...loanReferences, ...loanPartReferences]);
     const identityFingerprints = document.identityFingerprint?.keyId === fingerprinter.keyId
       ? [
           ...document.identityFingerprint.references,
-          ...references.map(fingerprinter.fingerprint),
+          ...loanReferences.map(fingerprinter.fingerprint),
         ]
       : document.identityFingerprint?.references ??
-        references.map(fingerprinter.fingerprint);
-    const identityFingerprint = identityFingerprints.length === 0
+        loanReferences.map(fingerprinter.fingerprint);
+    const partFingerprints = document.identityFingerprint === undefined
+      ? loanPartReferences.map(fingerprinter.fingerprint)
+      : document.identityFingerprint.keyId === fingerprinter.keyId
+        ? [
+          ...(document.identityFingerprint.partReferences ?? []),
+          ...loanPartReferences.map(fingerprinter.fingerprint),
+        ]
+        : document.identityFingerprint.partReferences ?? [];
+    const identityFingerprint = identityFingerprints.length === 0 && partFingerprints.length === 0
       ? undefined
       : {
           keyId: document.identityFingerprint?.keyId ?? fingerprinter.keyId,
           references: [...new Set(identityFingerprints)].sort(),
+          ...(partFingerprints.length === 0
+            ? {}
+            : { partReferences: [...new Set(partFingerprints)].sort() }),
         };
 
     return {
@@ -563,6 +589,8 @@ export function sanitizeMortgageEvidenceDocuments(
           ...parsedDocument.identityEvidence,
           loanReference: null,
           loanReferenceValues: [],
+          loanPartReference: null,
+          loanPartReferenceValues: [],
           currencyValues: parsedDocument.identityEvidence.currencyValues.map(redact),
         },
         openingBalanceEvidence: parsedDocument.openingBalanceEvidence === null
@@ -804,20 +832,27 @@ function normalizeLoanReference(value: string): string {
 
 function parseIdentityEvidence(document: HtmlNode): MortgageDocumentIdentityEvidence {
   const loanReferenceValues: string[] = [];
+  const loanPartReferenceValues: string[] = [];
   const currencyValues: string[] = [];
   for (const { sourceLabel, sourceValue } of collectDetailsPairs(document)) {
     const normalizedLabel = normalizeLabel(sourceLabel);
     if (LOAN_REFERENCE_LABELS.has(normalizedLabel) && sourceValue.trim() !== "") {
       loanReferenceValues.push(sourceValue.trim());
+    } else if (LOAN_PART_REFERENCE_LABELS.has(normalizedLabel) && sourceValue.trim() !== "") {
+      loanPartReferenceValues.push(sourceValue.trim());
     } else if (CURRENCY_LABELS.has(normalizedLabel) && sourceValue.trim() !== "") {
       currencyValues.push(sourceValue.trim());
     }
   }
 
   const distinctReferences = new Set(loanReferenceValues.map(normalizeLoanReference));
+  const distinctPartReferences = new Set(
+    loanPartReferenceValues.map(normalizeLoanReference)
+  );
   const distinctCurrencies = new Set(currencyValues.map((value) => value.trim().toUpperCase()));
-  const conflicts: ("loan-reference-mismatch" | "currency-mismatch")[] = [];
+  const conflicts: MortgageDocumentIdentityEvidence["conflicts"][number][] = [];
   if (distinctReferences.size > 1) conflicts.push("loan-reference-mismatch");
+  if (distinctPartReferences.size > 1) conflicts.push("loan-part-mismatch");
   if (distinctCurrencies.size > 1) conflicts.push("currency-mismatch");
 
   return {
@@ -826,6 +861,14 @@ function parseIdentityEvidence(document: HtmlNode): MortgageDocumentIdentityEvid
     loanReferenceValues,
     currencyValues,
     conflicts,
+    ...(loanPartReferenceValues.length === 0
+      ? {}
+      : {
+          loanPartReference: distinctPartReferences.size === 1
+            ? loanPartReferenceValues[0] ?? null
+            : null,
+          loanPartReferenceValues,
+        }),
   };
 }
 
@@ -1059,6 +1102,10 @@ export function assessMortgageDocumentPairing(
       schedule.conflicts.includes("loan-reference-mismatch")) {
     return { status: "conflict", reason: "loan-reference-mismatch" };
   }
+  if (details.conflicts.includes("loan-part-mismatch") ||
+      schedule.conflicts.includes("loan-part-mismatch")) {
+    return { status: "conflict", reason: "loan-part-mismatch" };
+  }
   if (details.conflicts.includes("currency-mismatch") ||
       schedule.conflicts.includes("currency-mismatch")) {
     return { status: "conflict", reason: "currency-mismatch" };
@@ -1075,6 +1122,8 @@ export function assessMortgageDocumentPairing(
 
   const detailsReference = normalizeReference(details.loanReference);
   const scheduleReference = normalizeReference(schedule.loanReference);
+  const detailsPartReference = normalizeReference(details.loanPartReference ?? null);
+  const schedulePartReference = normalizeReference(schedule.loanPartReference ?? null);
   const detailsCurrency = normalizeCurrency(details.currencyCode);
   const scheduleCurrency = normalizeCurrency(schedule.currencyCode);
 
@@ -1085,12 +1134,18 @@ export function assessMortgageDocumentPairing(
       detailsReference !== scheduleReference) {
     return { status: "conflict", reason: "loan-reference-mismatch" };
   }
+  if (detailsPartReference !== null && schedulePartReference !== null &&
+      detailsPartReference !== schedulePartReference) {
+    return { status: "conflict", reason: "loan-part-mismatch" };
+  }
   if (detailsCurrency !== null && scheduleCurrency !== null &&
       detailsCurrency !== scheduleCurrency) {
     return { status: "conflict", reason: "currency-mismatch" };
   }
   if (detailsReference !== null && scheduleReference !== null &&
-      detailsCurrency !== null && scheduleCurrency !== null) {
+      detailsCurrency !== null && scheduleCurrency !== null &&
+      ((detailsPartReference === null && schedulePartReference === null) ||
+        (detailsPartReference !== null && schedulePartReference !== null))) {
     return { status: "verified", verification: "matching-identifiers" };
   }
   return explicitlyConfirmed
