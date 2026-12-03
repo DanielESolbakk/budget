@@ -17,6 +17,35 @@ const originalRateChange = {
 } satisfies LoanChangeRecord;
 
 describe("loan change events", () => {
+  it.each([
+    [
+      "rate-change",
+      { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+    ],
+    [
+      "extra-repayment",
+      { kind: "extra-repayment", amountMinor: 25_000 },
+    ],
+    [
+      "refinancing with unknown replacement and settlement",
+      { kind: "refinancing", replacementLoanId: null, settlementAmountMinor: null },
+    ],
+    [
+      "early-payoff with unknown amount",
+      { kind: "early-payoff", payoffAmountMinor: null },
+    ],
+  ] as const)("validates %s without inventing unknown values", (_name, change) => {
+    expect(validateLoanChangeInput({
+      loanId: "loan-a",
+      effectiveDateIso: "2028-04-01",
+      change,
+    })).toEqual({
+      loanId: "loan-a",
+      effectiveDateIso: "2028-04-01",
+      change,
+    });
+  });
+
   it("validates effective-dated rate changes without rewriting their values", () => {
     expect(validateLoanChangeInput({
       loanId: " loan-a ",

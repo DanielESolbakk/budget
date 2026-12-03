@@ -260,6 +260,48 @@ describe("mortgage bank refresh comparison", () => {
     });
   });
 
+  it("blocks comparison when only the native currency differs", () => {
+    const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+    const candidate = {
+      ...snapshot("2028-01-01", [monthlyRow(2028, 1)]),
+      identity: {
+        ...previous.identity,
+        currencyCode: "EUR",
+      },
+    };
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "identity-conflict",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: [],
+      expiredPriorCoverage: [],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+
+  it("requires a reviewed baseline when part identity is present on only one snapshot", () => {
+    const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+    const candidate = {
+      ...snapshot("2028-01-01", [monthlyRow(2028, 1)]),
+      identity: {
+        ...previous.identity,
+        loanPartReference: null,
+      },
+    };
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "identity-unavailable",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: [],
+      expiredPriorCoverage: [],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+
   it("requires a new baseline when the confirmed loan part changes", () => {
     const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
     const candidate = {
