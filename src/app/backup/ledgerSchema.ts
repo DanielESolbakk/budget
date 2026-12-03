@@ -278,6 +278,39 @@ export function ensureSchema(
     CREATE INDEX IF NOT EXISTS mortgage_evidence_by_loan_version
       ON mortgage_evidence_versions (loan_id, version_number);
 
+    CREATE TABLE IF NOT EXISTS loan_change_events (
+      id TEXT PRIMARY KEY,
+      loan_id TEXT NOT NULL,
+      household_id TEXT NOT NULL,
+      recorded_at_iso TEXT NOT NULL,
+      event_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS loan_change_events_by_household_loan_time
+      ON loan_change_events (household_id, loan_id, recorded_at_iso, id);
+
+    CREATE TABLE IF NOT EXISTS mortgage_evidence_lifecycle_events (
+      id TEXT PRIMARY KEY,
+      loan_id TEXT NOT NULL,
+      household_id TEXT NOT NULL,
+      recorded_at_iso TEXT NOT NULL,
+      event_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS mortgage_evidence_lifecycle_by_household_loan_time
+      ON mortgage_evidence_lifecycle_events (household_id, loan_id, recorded_at_iso, id);
+
+    CREATE TABLE IF NOT EXISTS mortgage_bank_layout_mappings (
+      id TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL,
+      variant_name TEXT NOT NULL,
+      updated_at_iso TEXT NOT NULL,
+      mapping_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS mortgage_bank_layout_mappings_by_household
+      ON mortgage_bank_layout_mappings (household_id, variant_name COLLATE NOCASE, id);
+
     CREATE TABLE IF NOT EXISTS recurring_commitments (
       id TEXT PRIMARY KEY,
       household_id TEXT NOT NULL,

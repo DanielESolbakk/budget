@@ -42,7 +42,10 @@ type LedgerSnapshotReaders = Pick<LocalLedgerDatabase,
   | "listHoldingRecords"
   | "listLoanRecords"
   | "listSourceOnlyLoanRecords"
+  | "listLoanChangeEvents"
   | "listMortgageEvidenceVersions"
+  | "listMortgageEvidenceLifecycleEvents"
+  | "listMortgageBankLayoutMappings"
   | "getReportingPeriodRule"
   | "listCategories"
 >;
@@ -163,6 +166,50 @@ export function insertLedgerSnapshot(
       JSON.stringify(version.termComparisons),
       version.termDifferencesAcknowledged ? 1 : 0,
       version.scheduleValidation === null ? null : JSON.stringify(version.scheduleValidation)
+    );
+  }
+
+  const insertLoanChangeEvent = db.prepare(`
+    INSERT INTO loan_change_events (id, loan_id, household_id, recorded_at_iso, event_json)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const event of snapshot.loanChangeEvents ?? []) {
+    insertLoanChangeEvent.run(
+      event.id,
+      event.loanId,
+      event.householdId,
+      event.recordedAtIso,
+      JSON.stringify(event)
+    );
+  }
+
+  const insertMortgageEvidenceLifecycleEvent = db.prepare(`
+    INSERT INTO mortgage_evidence_lifecycle_events
+      (id, loan_id, household_id, recorded_at_iso, event_json)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const event of snapshot.mortgageEvidenceLifecycleEvents ?? []) {
+    insertMortgageEvidenceLifecycleEvent.run(
+      event.id,
+      event.loanId,
+      event.householdId,
+      event.recordedAtIso,
+      JSON.stringify(event)
+    );
+  }
+
+  const insertMortgageBankLayoutMapping = db.prepare(`
+    INSERT INTO mortgage_bank_layout_mappings
+      (id, household_id, variant_name, updated_at_iso, mapping_json)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const mapping of snapshot.mortgageBankLayoutMappings ?? []) {
+    insertMortgageBankLayoutMapping.run(
+      mapping.id,
+      mapping.householdId,
+      mapping.variantName,
+      mapping.updatedAtIso,
+      JSON.stringify(mapping)
     );
   }
 
@@ -420,7 +467,10 @@ export function loadLedgerSnapshotData(db: DatabaseSync, readers: LedgerSnapshot
     listHoldingRecords,
     listLoanRecords,
     listSourceOnlyLoanRecords,
+    listLoanChangeEvents,
     listMortgageEvidenceVersions,
+    listMortgageEvidenceLifecycleEvents,
+    listMortgageBankLayoutMappings,
     getReportingPeriodRule,
     listCategories,
   } = readers;
@@ -538,6 +588,9 @@ export function loadLedgerSnapshotData(db: DatabaseSync, readers: LedgerSnapshot
   const loanRecords = listLoanRecords(householdRow.id);
   const sourceOnlyLoanRecords = listSourceOnlyLoanRecords(householdRow.id);
   const mortgageEvidenceVersions = listMortgageEvidenceVersions(householdRow.id);
+  const mortgageEvidenceLifecycleEvents = listMortgageEvidenceLifecycleEvents(householdRow.id);
+  const mortgageBankLayoutMappings = listMortgageBankLayoutMappings(householdRow.id);
+  const loanChangeEvents = listLoanChangeEvents(householdRow.id);
   const loanBalanceSnapshots = db.prepare(`
     SELECT id, loan_id, effective_date_iso, amount_minor, currency_code, recorded_at_iso
     FROM loan_balance_snapshots
@@ -653,7 +706,10 @@ export function loadLedgerSnapshotData(db: DatabaseSync, readers: LedgerSnapshot
     loanRecords,
     sourceOnlyLoanRecords,
     loanBalanceSnapshots,
+    loanChangeEvents,
     mortgageEvidenceVersions,
+    mortgageEvidenceLifecycleEvents,
+    mortgageBankLayoutMappings,
     recurringCommitments,
     recurringCommitmentPaymentLinks,
     recurringCommitmentDecisions,

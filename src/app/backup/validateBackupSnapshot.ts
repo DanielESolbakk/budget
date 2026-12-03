@@ -28,7 +28,10 @@ import {
   validateLoanRecords,
   validateSourceOnlyLoanRecords,
   validateMortgageEvidenceVersions,
+  validateMortgageEvidenceLifecycleEvents,
+  validateMortgageBankLayoutMappings,
   validateLoanBalanceSnapshots,
+  validateLoanChangeEvents,
   validateRecurringCommitments,
   validateRecurringCommitmentPaymentLinks,
   validateRecurringCommitmentDecisions,
@@ -40,6 +43,8 @@ const propertyCollections = ["properties", "propertyValuations"];
 const loanCollections = ["loanRecords", "loanBalanceSnapshots"];
 const sourceOnlyLoanCollection = ["sourceOnlyLoanRecords"];
 const mortgageEvidenceCollection = ["mortgageEvidenceVersions"];
+const loanChangeEventCollection = ["loanChangeEvents"];
+const mortgageBankLayoutCollection = ["mortgageBankLayoutMappings"];
 const holdingCollections = ["holdings", "holdingValuations"];
 const recurringCollections = ["recurringCommitments", "recurringCommitmentPaymentLinks", "recurringCommitmentDecisions"];
 
@@ -75,9 +80,20 @@ const snapshotCapabilities = {
   "18": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, "categories"], requiresHouseholdShares: true },
-  [SNAPSHOT_VERSION]: { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+  "19": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, "categories"], requiresHouseholdShares: true },
+  "20": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, ...loanChangeEventCollection, "categories"], requiresHouseholdShares: true },
+  "21": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
+    "categories"], requiresHouseholdShares: true },
+  [SNAPSHOT_VERSION]: { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
+    "categories"], requiresHouseholdShares: true },
 };
 
 function isSupportedSnapshotVersion(value: unknown): value is keyof typeof snapshotCapabilities {
@@ -102,6 +118,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   }
   if (
     (metadata.version === "16" || metadata.version === "17" || metadata.version === "18" ||
+      metadata.version === "19" || metadata.version === "20" || metadata.version === "21" ||
       metadata.version === SNAPSHOT_VERSION) &&
     (!isRecord(value.recoveryHistory) || !Array.isArray(value.recoveryHistory.transactionCategoryEdits))
   ) {
@@ -111,6 +128,9 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
       metadata.version === "16" ||
       metadata.version === "17" ||
       metadata.version === "18" ||
+      metadata.version === "19" ||
+      metadata.version === "20" ||
+      metadata.version === "21" ||
       metadata.version === SNAPSHOT_VERSION) &&
     value.reportingPeriodRule === undefined) {
     throw new Error(`Invalid snapshot reportingPeriodRule: ${snapshotPath}`);
@@ -168,9 +188,16 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   const mortgageEvidenceVersions = value.mortgageEvidenceVersions === undefined
     ? []
     : value.mortgageEvidenceVersions;
+  const mortgageEvidenceLifecycleEvents = value.mortgageEvidenceLifecycleEvents === undefined
+    ? []
+    : value.mortgageEvidenceLifecycleEvents;
+  const mortgageBankLayoutMappings = value.mortgageBankLayoutMappings === undefined
+    ? []
+    : value.mortgageBankLayoutMappings;
   const loanBalanceSnapshots = value.loanBalanceSnapshots === undefined
     ? []
     : value.loanBalanceSnapshots;
+  const loanChangeEvents = value.loanChangeEvents === undefined ? [] : value.loanChangeEvents;
   const recurringCommitments = value.recurringCommitments === undefined
     ? []
     : value.recurringCommitments;
@@ -191,7 +218,10 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     !Array.isArray(loanRecords) ||
     !Array.isArray(sourceOnlyLoanRecords) ||
     !Array.isArray(mortgageEvidenceVersions) ||
+    !Array.isArray(mortgageEvidenceLifecycleEvents) ||
+    !Array.isArray(mortgageBankLayoutMappings) ||
     !Array.isArray(loanBalanceSnapshots) ||
+    !Array.isArray(loanChangeEvents) ||
     !Array.isArray(recurringCommitments) ||
     !Array.isArray(recurringCommitmentPaymentLinks) ||
     !Array.isArray(recurringCommitmentDecisions) ||
@@ -267,7 +297,26 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     new Set([...loanRecords, ...sourceOnlyLoanRecords].map((loan) => loan.id)),
     snapshotPath
   );
+  validateMortgageEvidenceLifecycleEvents(
+    mortgageEvidenceLifecycleEvents,
+    value.household.id,
+    new Set([...loanRecords, ...sourceOnlyLoanRecords].map((loan) => loan.id)),
+    mortgageEvidenceVersions,
+    snapshotPath,
+    metadata.version === SNAPSHOT_VERSION
+  );
+  validateMortgageBankLayoutMappings(
+    mortgageBankLayoutMappings,
+    value.household.id,
+    snapshotPath
+  );
   validateLoanBalanceSnapshots(loanBalanceSnapshots, loanRecords, snapshotPath);
+  validateLoanChangeEvents(
+    loanChangeEvents,
+    value.household.id,
+    new Set(loanRecords.map((loan) => loan.id)),
+    snapshotPath
+  );
   validateTargets(monthlyCategoryTargets, snapshotPath);
   if (metadata.version !== "1") {
     validateMerchantCategoryRules(value.merchantCategoryRules, snapshotPath);
@@ -347,7 +396,10 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     })),
     sourceOnlyLoanRecords,
     loanBalanceSnapshots,
+    loanChangeEvents,
     mortgageEvidenceVersions,
+    mortgageEvidenceLifecycleEvents,
+    mortgageBankLayoutMappings,
     recurringCommitments,
     recurringCommitmentPaymentLinks,
     recurringCommitmentDecisions,

@@ -920,6 +920,91 @@ describe("bounded mortgage HTML file reads", () => {
     }
   });
 
+  it("compares refreshed mortgage schedules only across confirmed identity and source dates", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-refresh-comparison-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const detailsFilePath = join(directory, "details.html");
+    const scheduleFilePath = join(directory, "schedule.html");
+    const datedDetails = VALID_DETAILS_HTML.replace(
+      "<dt>Lånenummer</dt>",
+      "<dt>Utskriftsdato</dt><dd>21.11.2026</dd><dt>Lånenummer</dt>"
+    );
+    writeFileSync(detailsFilePath, datedDetails, "utf8");
+    writeFileSync(scheduleFilePath, VALID_SCHEDULE_HTML, "utf8");
+    const database = createLocalLedgerDatabase({
+      dbPath: databasePath,
+      seedData: {
+        household: {
+          id: "household-mortgage-refresh-comparison",
+          name: "Synthetic household",
+          createdAtIso: "2026-01-01T00:00:00.000Z",
+        },
+        accounts: [{
+          id: "account-mortgage-refresh-comparison",
+          householdId: "household-mortgage-refresh-comparison",
+          name: "Current",
+          currencyCode: "NOK",
+        }],
+        transactions: [],
+        importJobs: [],
+        monthlyCategoryTargets: [],
+      },
+    });
+
+    try {
+      let generatedId = 0;
+      const service = createMortgageBankImportService(database, {
+        maxBytesPerFile: 10_000,
+        parserLimits: { maxSourceCharacters: 10_000, maxElements: 100, maxDepth: 20 },
+        createId: () => `mortgage-refresh-${++generatedId}`,
+        now: () => new Date("2026-11-21T12:30:00.000Z"),
+      });
+      const baselinePreview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "new-source-only", label: "Rogaland mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const baseline = service.acceptPreview(baselinePreview.previewId);
+      const changedSchedule = VALID_SCHEDULE_HTML
+        .replace(
+          "<td>Januar 2026</td><td>1 000,00</td><td>90,00</td><td>10,00</td><td>1 100,00</td><td>99 000,00</td>",
+          "<td>Januar 2026</td><td>1 100,00</td><td>90,00</td><td>10,00</td><td>1 200,00</td><td>98 900,00</td>"
+        )
+        .replace(
+          "<td>Februar 2026</td><td>1 000,00</td><td>89,00</td><td>10,00</td><td>1 099,00</td><td>98 000,00</td>",
+          "<td>Februar 2026</td><td>900,00</td><td>89,00</td><td>10,00</td><td>999,00</td><td>98 000,00</td>"
+        );
+      writeFileSync(scheduleFilePath, changedSchedule, "utf8");
+      const refreshPreview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "existing", loanId: baseline.loanId },
+        attachmentConfirmed: true,
+      });
+
+      expect(refreshPreview.refreshComparison).toEqual({
+        status: "comparable",
+        unchangedPeriods: [],
+        changedPeriods: [
+          {
+            period: "2026-01",
+            fields: ["principalMinor", "paymentMinor", "projectedClosingBalanceMinor"],
+          },
+          {
+            period: "2026-02",
+            fields: ["principalMinor", "paymentMinor"],
+          },
+        ],
+        addedFutureCoverage: [],
+        expiredPriorCoverage: [],
+        missingFutureCoverage: [],
+        granularityChanges: [],
+      });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("surfaces and records acknowledgement of imported values that differ from saved loan terms", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-term-conflict-"));
     const databasePath = join(directory, "ledger.sqlite");
@@ -1114,6 +1199,7 @@ describe("bounded mortgage HTML file reads", () => {
         });
 
         expect(conflictingPreview.reviewState).toBe("identity-conflict");
+        expect(conflictingPreview.refreshComparison?.status).toBe("identity-conflict");
         expect(() => service.acceptPreview(conflictingPreview.previewId))
           .toThrow("Mortgage import preview is not ready for acceptance.");
         expect(database.listMortgageEvidenceVersions(
@@ -1191,7 +1277,12 @@ describe("bounded mortgage HTML file reads", () => {
           status: "confirmed",
           identityCheck: "unavailable",
         });
-      const acceptedEvidence = service.acceptPreview(unavailableIdentityPreview.previewId);
+      const acceptedEvidence = service.acceptPreview(
+        unavailableIdentityPreview.previewId,
+        false,
+        false,
+        { kind: "new-baseline" }
+      );
       expect(acceptedEvidence.attachment).toMatchObject({
         status: "confirmed",
         identityCheck: "unavailable",
@@ -1344,13 +1435,36 @@ describe("bounded mortgage HTML file reads", () => {
         "household-mortgage-new",
         evidence.loanId
       )).toEqual([evidence]);
+      expect(service.acceptPreview(preview.previewId)).toEqual(evidence);
 
+      const repeatedPreview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "existing", loanId: evidence.loanId },
+        attachmentConfirmed: true,
+      });
+      expect(repeatedPreview.refreshComparison?.status).toBe("identity-unavailable");
+      expect(service.acceptPreview(
+        repeatedPreview.previewId, false, false, { kind: "new-baseline" }
+      ).id).toBe(evidence.id);
+
+      writeFileSync(
+        detailsFilePath,
+        VALID_DETAILS_HTML.replace("99 000,00", "98 000,00"),
+        "utf8"
+      );
       const nextPreview = await service.previewFiles({
         filePaths: [detailsFilePath, scheduleFilePath],
         target: { kind: "existing", loanId: evidence.loanId },
         attachmentConfirmed: true,
       });
-      const nextEvidence = service.acceptPreview(nextPreview.previewId);
+      expect(() => service.acceptPreview(nextPreview.previewId))
+        .toThrow("Choose how this mortgage evidence relates to the current accepted version.");
+      const nextEvidence = service.acceptPreview(
+        nextPreview.previewId,
+        false,
+        false,
+        { kind: "new-baseline" }
+      );
       expect(nextEvidence.loanId).toBe(evidence.loanId);
       expect(nextEvidence.versionNumber).toBe(2);
       expect(database.listSourceOnlyLoanRecords("household-mortgage-new")).toEqual(sourceOnlyLoan);
@@ -1358,6 +1472,23 @@ describe("bounded mortgage HTML file reads", () => {
         "household-mortgage-new",
         evidence.loanId
       )).toEqual([evidence, nextEvidence]);
+      expect(database.listMortgageEvidenceLifecycleEvents(
+        "household-mortgage-new",
+        evidence.loanId
+      )).toMatchObject([
+        {
+          kind: "accept",
+          versionId: evidence.id,
+          previousVersionId: null,
+          continuityDecision: { kind: "new-baseline" },
+        },
+        {
+          kind: "accept",
+          versionId: nextEvidence.id,
+          previousVersionId: evidence.id,
+          continuityDecision: { kind: "new-baseline" },
+        },
+      ]);
 
       const expectedIdentities = [
         { loanId: evidence.loanId, year: 2026, month: 1 },
@@ -1412,6 +1543,178 @@ describe("bounded mortgage HTML file reads", () => {
         { id: evidence.id, monthlyObligationIdentities: expectedIdentities },
         { id: nextEvidence.id, monthlyObligationIdentities: expectedIdentities },
       ]);
+      expect(database.listMortgageEvidenceLifecycleEvents(
+        "household-mortgage-new",
+        evidence.loanId
+      )).toMatchObject([
+        { kind: "accept", versionId: evidence.id, previousVersionId: null },
+        { kind: "accept", versionId: nextEvidence.id, previousVersionId: evidence.id },
+      ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("undoes the current acceptance without changing the source-only loan or evidence versions", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-evidence-undo-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const detailsFilePath = join(directory, "details.html");
+    const scheduleFilePath = join(directory, "schedule.html");
+    const datedDetails = VALID_DETAILS_HTML.replace(
+      "<dt>Lånenummer</dt>",
+      "<dt>Utskriftsdato</dt><dd>21.11.2026</dd><dt>Lånenummer</dt>"
+    );
+    writeFileSync(detailsFilePath, datedDetails, "utf8");
+    writeFileSync(scheduleFilePath, VALID_SCHEDULE_HTML, "utf8");
+    const database = createLocalLedgerDatabase({
+      dbPath: databasePath,
+      seedData: {
+        household: {
+          id: "household-mortgage-undo",
+          name: "Synthetic household",
+          createdAtIso: "2026-01-01T00:00:00.000Z",
+        },
+        accounts: [{
+          id: "account-mortgage-undo",
+          householdId: "household-mortgage-undo",
+          name: "Current",
+          currencyCode: "NOK",
+        }],
+        transactions: [],
+        importJobs: [],
+        monthlyCategoryTargets: [],
+      },
+    });
+
+    try {
+      let generatedId = 0;
+      const service = createMortgageBankImportService(database, {
+        maxBytesPerFile: 10_000,
+        parserLimits: { maxSourceCharacters: 10_000, maxElements: 100, maxDepth: 20 },
+        createId: () => `mortgage-undo-${++generatedId}`,
+        now: () => new Date("2026-11-21T12:30:00.000Z"),
+      });
+      const baselinePreview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "new-source-only", label: "Rogaland mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const baseline = service.acceptPreview(baselinePreview.previewId);
+      writeFileSync(detailsFilePath, datedDetails.replace("21.11.2026", "22.11.2026"), "utf8");
+      const refreshPreview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "existing", loanId: baseline.loanId },
+        attachmentConfirmed: true,
+      });
+      const refreshed = service.acceptPreview(
+        refreshPreview.previewId,
+        false,
+        false,
+        { kind: "same-loan" }
+      );
+      const sourceOnlyLoanBeforeUndo = database.listSourceOnlyLoanRecords("household-mortgage-undo");
+
+      const undoPreview = service.previewUndo(baseline.loanId);
+      expect(undoPreview).toMatchObject({
+        selectedVersionId: refreshed.id,
+        restoredVersionId: baseline.id,
+        schedulePeriodKeys: ["2026-01", "2026-02"],
+      });
+      const undoEvent = service.confirmUndo(undoPreview.previewId);
+      expect(undoEvent).toMatchObject({
+        kind: "undo",
+        restoredVersionId: baseline.id,
+      });
+      expect(service.confirmUndo(undoPreview.previewId)).toEqual(undoEvent);
+      expect(database.listMortgageEvidenceVersions(
+        "household-mortgage-undo",
+        baseline.loanId
+      )).toEqual([baseline, refreshed]);
+      expect(database.listSourceOnlyLoanRecords("household-mortgage-undo"))
+        .toEqual(sourceOnlyLoanBeforeUndo);
+      expect(service.previewUndo(baseline.loanId)).toMatchObject({
+        selectedVersionId: baseline.id,
+        restoredVersionId: null,
+      });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("requires a fresh mortgage evidence undo preview after the loan changes", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-undo-stale-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const detailsFilePath = join(directory, "details.html");
+    const scheduleFilePath = join(directory, "schedule.html");
+    writeFileSync(detailsFilePath, VALID_DETAILS_HTML, "utf8");
+    writeFileSync(scheduleFilePath, VALID_SCHEDULE_HTML, "utf8");
+    const database = createLocalLedgerDatabase({
+      dbPath: databasePath,
+      seedData: {
+        household: {
+          id: "household-mortgage-undo-stale",
+          name: "Synthetic household",
+          createdAtIso: "2026-01-01T00:00:00.000Z",
+        },
+        accounts: [{
+          id: "account-mortgage-undo-stale",
+          householdId: "household-mortgage-undo-stale",
+          name: "Current",
+          currencyCode: "NOK",
+        }],
+        transactions: [],
+        importJobs: [],
+        monthlyCategoryTargets: [],
+      },
+    });
+
+    try {
+      const loans = createLoanRegistry(database, {
+        createId: () => "loan-mortgage-undo-stale",
+        now: () => new Date("2026-11-21T12:00:00.000Z"),
+      });
+      const loan = loans.create({
+        label: "Existing mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 500,
+        termMonths: 120,
+        paymentAmountMinor: 100_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+      });
+      let generatedId = 0;
+      const service = createMortgageBankImportService(database, {
+        maxBytesPerFile: 10_000,
+        parserLimits: { maxSourceCharacters: 10_000, maxElements: 100, maxDepth: 20 },
+        createId: () => `mortgage-undo-stale-event-${++generatedId}`,
+        now: () => new Date("2026-11-21T12:30:00.000Z"),
+      });
+      const preview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "existing", loanId: loan.id },
+        attachmentConfirmed: true,
+      });
+      service.acceptPreview(preview.previewId);
+      const staleUndoPreview = service.previewUndo(loan.id);
+      database.updateLoanResponsibilityShare(loan.id, 5_000);
+
+      expect(() => service.confirmUndo(staleUndoPreview.previewId))
+        .toThrow("Mortgage evidence changed after undo preview.");
+      expect(database.listMortgageEvidenceLifecycleEvents(
+        "household-mortgage-undo-stale",
+        loan.id
+      )).toHaveLength(1);
+
+      const freshUndoPreview = service.previewUndo(loan.id);
+      service.confirmUndo(freshUndoPreview.previewId);
+      expect(database.listLoanRecords("household-mortgage-undo-stale"))
+        .toMatchObject([{ id: loan.id, responsibilityShareBasisPoints: 5_000 }]);
+      expect(database.listMortgageEvidenceLifecycleEvents(
+        "household-mortgage-undo-stale",
+        loan.id
+      )).toHaveLength(2);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
@@ -1504,7 +1807,12 @@ describe("bounded mortgage HTML file reads", () => {
         .toThrow(/not ready for acceptance/);
       expect(database.loadLedgerSnapshotData()).toEqual(snapshot);
 
-      const refreshedEvidence = service.acceptPreview(refreshPreview.previewId, true);
+      const refreshedEvidence = service.acceptPreview(
+        refreshPreview.previewId,
+        true,
+        false,
+        { kind: "new-baseline" }
+      );
       expect(refreshedEvidence.loanId).toBe(evidence.loanId);
       expect(refreshedEvidence.versionNumber).toBe(2);
       expect(refreshedEvidence.scheduleValidation).toEqual({
@@ -1539,6 +1847,16 @@ describe("bounded mortgage HTML file reads", () => {
       expect(database.loadLedgerSnapshotData()).toEqual({
         ...snapshot,
         mortgageEvidenceVersions: [evidence, refreshedEvidence],
+        mortgageEvidenceLifecycleEvents: [
+          expect.objectContaining({
+            kind: "accept", versionId: evidence.id, previousVersionId: null,
+          }),
+          expect.objectContaining({
+            kind: "accept",
+            versionId: refreshedEvidence.id,
+            previousVersionId: evidence.id,
+          }),
+        ],
       });
     } finally {
       database.close();
@@ -1806,7 +2124,7 @@ describe("bounded mortgage HTML file reads", () => {
     }
   });
 
-  it("does not mark a financially inconsistent schedule as schedule-checks-passed", async () => {
+  it("requires partial review for inconsistent rows while preserving valid later periods", async () => {
     const changedPayment = VALID_SCHEDULE_HTML.replace("1 100,00", "1 100,01");
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-preview-invalid-"));
     const filePath = join(directory, "schedule.html");
@@ -1825,7 +2143,7 @@ describe("bounded mortgage HTML file reads", () => {
         attachmentConfirmed: false,
       });
 
-      expect(preview.reviewState).toBe("invalid");
+      expect(preview.reviewState).toBe("review-required");
       expect(preview.validation).toEqual({
         status: "invalid",
         issues: [{ code: "payment-total-mismatch", rowIndex: 0 }],

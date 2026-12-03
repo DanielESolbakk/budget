@@ -18,6 +18,7 @@ export interface MortgageScheduleRowEvidence {
   readonly sourceHeaders: readonly string[];
   readonly sourceValues: readonly string[];
   readonly sourceYearGroupLabel: string | null;
+  readonly sourceFieldHeaderMapping?: MortgageScheduleHeaderMapping["fieldHeaders"];
 }
 
 export interface MortgageScheduleSourceExcerptCell {
@@ -41,6 +42,39 @@ export interface MortgageHtmlParseLimits {
   readonly maxSourceCharacters: number;
   readonly maxElements: number;
   readonly maxDepth: number;
+}
+
+export interface MortgageScheduleHeaderMapping {
+  readonly role: "schedule";
+  readonly periodGrouping: MortgageScheduleMappingCandidate["periodGrouping"];
+  readonly sourceHeaders: readonly string[];
+  readonly fieldHeaders: {
+    readonly period: string;
+    readonly principal: string;
+    readonly interest: string;
+    readonly fee?: string | null;
+    readonly payment: string;
+    readonly closingBalance: string;
+  };
+}
+
+export interface MortgageScheduleMappingCandidate {
+  readonly tableIndex: number;
+  readonly sourceHeaders: readonly string[];
+  readonly sampleRows: readonly (readonly string[])[];
+  readonly recordCount: number;
+  readonly periodGrouping:
+    | "verified-year-groups"
+    | "year-in-each-period"
+    | "not-detected";
+}
+
+export interface MortgageBankLayoutMapping extends MortgageScheduleHeaderMapping {
+  readonly id: string;
+  readonly householdId: string;
+  readonly variantName: string;
+  readonly createdAtIso: string;
+  readonly updatedAtIso: string;
 }
 
 /** These deterministic input-safety bounds are not device-performance claims. */
@@ -129,15 +163,22 @@ export type MortgagePayoffConsistency =
 
 export interface MortgageDocumentIdentityEvidence {
   readonly loanReference: string | null;
+  readonly loanPartReference?: string | null;
   readonly currencyCode: string | null;
   readonly loanReferenceValues: readonly string[];
+  readonly loanPartReferenceValues?: readonly string[];
   readonly currencyValues: readonly string[];
-  readonly conflicts: readonly ("loan-reference-mismatch" | "currency-mismatch")[];
+  readonly conflicts: readonly (
+    | "loan-reference-mismatch"
+    | "loan-part-mismatch"
+    | "currency-mismatch"
+  )[];
 }
 
 export interface MortgageEvidenceIdentityFingerprint {
   readonly keyId: string;
   readonly references: readonly string[];
+  readonly partReferences?: readonly string[];
 }
 
 export interface MortgageIdentityReferenceDisclosure {
@@ -173,6 +214,93 @@ export interface MortgageEvidenceVersion {
 
 export type MortgageEvidenceVersionInput = Omit<MortgageEvidenceVersion, "versionNumber">;
 
+export interface MortgageEvidenceAcceptanceScope {
+  readonly documentRoles: readonly Exclude<MortgageSourceRole, "unknown">[];
+  readonly schedulePeriodKeys: readonly string[];
+}
+
+export type MortgageEvidenceContinuityDecision =
+  | { readonly kind: "new-baseline" }
+  | { readonly kind: "same-loan" }
+  | {
+      readonly kind: "replacement";
+      readonly replacedLoanId: string;
+      readonly effectiveDateIso: string;
+    }
+  | { readonly kind: "additional-borrowing"; readonly relatedLoanId: string };
+
+export interface MortgageEvidenceAcceptanceEvent {
+  readonly kind: "accept";
+  readonly id: string;
+  readonly loanId: string;
+  readonly householdId: string;
+  readonly versionId: string;
+  readonly previousVersionId: string | null;
+  readonly previousAcceptanceEventId: string | null;
+  readonly recordedAtIso: string;
+  readonly continuityDecision: MortgageEvidenceContinuityDecision;
+  readonly acceptanceScope: MortgageEvidenceAcceptanceScope;
+  readonly retainedSeparately?: true;
+}
+
+export interface MortgageEvidenceUndoEvent {
+  readonly kind: "undo";
+  readonly id: string;
+  readonly loanId: string;
+  readonly householdId: string;
+  readonly targetAcceptanceEventId: string;
+  readonly restoredVersionId: string | null;
+  readonly restoredAcceptanceEventId: string | null;
+  readonly recordedAtIso: string;
+}
+
+export type MortgageEvidenceUndoConflict =
+  | {
+      readonly kind: "loan-change";
+      readonly eventId: string;
+      readonly effectiveDateIso: string;
+    }
+  | {
+      readonly kind: "predecessor-invalid";
+      readonly periodKeys: readonly string[];
+    };
+
+export interface MortgageEvidenceUndoPreview {
+  readonly previewId: string;
+  readonly loanId: string;
+  readonly householdId: string;
+  readonly selectedVersionId: string;
+  readonly restoredVersionId: string | null;
+  readonly documentRoles: readonly ("details" | "schedule")[];
+  readonly schedulePeriodKeys: readonly string[];
+  readonly conflicts: readonly MortgageEvidenceUndoConflict[];
+  readonly protectedRecordCounts: {
+    readonly bookedTransactions: number;
+    readonly accountCheckpoints: number;
+  };
+}
+
+export interface MortgageBankRefreshComparison {
+  readonly status: "comparable" | "no-comparable-overlap" | "identity-unavailable" | "identity-conflict";
+  readonly unchangedPeriods: readonly string[];
+  readonly changedPeriods: readonly {
+    readonly period: string;
+    readonly fields: readonly string[];
+  }[];
+  readonly addedFutureCoverage: readonly string[];
+  readonly expiredPriorCoverage: readonly string[];
+  readonly missingFutureCoverage: readonly string[];
+  readonly granularityChanges: readonly {
+    readonly year: number;
+    readonly previous: "monthly" | "annual";
+    readonly current: "monthly" | "annual";
+  }[];
+}
+
+export type MortgageEvidenceLifecycleEvent =
+  | MortgageEvidenceAcceptanceEvent
+  | MortgageEvidenceUndoEvent;
+
 export type MortgageTermComparison =
   | {
       readonly field: "originalPrincipalMinor" | "remainingPrincipalMinor";
@@ -194,9 +322,11 @@ export type MortgageTermComparison =
 export interface MortgageSchedulePreviewIdentityDisplay {
   readonly maskedLoanReference: string | null;
   readonly maskedLoanReferenceValues: readonly string[];
+  readonly maskedLoanPartReference: string | null;
+  readonly maskedLoanPartReferenceValues: readonly string[];
   readonly currencyCode: string | null;
   readonly currencyValues: readonly string[];
-  readonly conflicts: readonly ("loan-reference-mismatch" | "currency-mismatch")[];
+  readonly conflicts: MortgageDocumentIdentityEvidence["conflicts"];
 }
 
 export interface MortgageSchedulePreviewDocument
@@ -231,6 +361,11 @@ export interface MortgageBankImportPreviewDocument {
   readonly parsedDocument: MortgageSchedulePreviewDocument;
 }
 
+export interface MortgageImportMappingCandidate {
+  readonly sourceIndex: number;
+  readonly candidate: MortgageScheduleMappingCandidate;
+}
+
 export interface MortgageBankImportPreview {
   readonly previewId: string;
   readonly loanId: string | null;
@@ -240,17 +375,27 @@ export interface MortgageBankImportPreview {
   readonly importedAtIso: string;
   readonly documents: readonly MortgageBankImportPreviewDocument[];
   readonly validation: MortgageScheduleValidationResult | null;
+  readonly acceptedSchedulePeriodKeys: readonly string[];
+  readonly excludedSchedulePeriodKeys: readonly string[];
+  readonly missingSchedulePeriodKeys: readonly string[];
+  readonly unidentifiedScheduleRowCount: number;
   readonly payoffConsistency: MortgagePayoffConsistency;
   readonly pairing: MortgageDocumentPairingResult | null;
   readonly attachment: MortgageDocumentPairingResult | null;
+  readonly previousAcceptedVersionId: string | null;
+  readonly continuityDecisionRequired: boolean;
+  readonly refreshComparison: MortgageBankRefreshComparison | null;
   readonly identityReferenceDisclosure?: MortgageIdentityReferenceDisclosure;
   readonly termComparisons: readonly MortgageTermComparison[];
+  readonly mappingCandidates?: readonly MortgageImportMappingCandidate[];
+  readonly appliedMapping?: { readonly id: string; readonly variantName: string };
 }
 
 export interface MortgageEvidenceAcceptanceSummary {
   readonly id: string;
   readonly loanId: string;
   readonly versionNumber: number;
+  readonly isActive: boolean;
   /** Source-period identities, not evidence that an obligation is payable or settled. */
   readonly monthlyObligationIdentities: readonly {
     readonly loanId: string;
@@ -264,6 +409,7 @@ export interface MortgageEvidenceAcceptanceSummary {
   readonly termDifferenceCount: number;
   readonly termDifferencesAcknowledged: boolean;
   readonly scheduleValidationStatus: MortgageScheduleValidationResult["status"] | null;
+  readonly invalidatedSchedulePeriodKeys: readonly string[];
 }
 
 export type MortgageDocumentPairingResult =
@@ -277,5 +423,9 @@ export type MortgageDocumentPairingResult =
   | { readonly status: "identity-check-unavailable" }
   | {
       readonly status: "conflict";
-      readonly reason: "loan-reference-mismatch" | "currency-mismatch" | "invalid-currency";
+      readonly reason:
+        | "loan-reference-mismatch"
+        | "loan-part-mismatch"
+        | "currency-mismatch"
+        | "invalid-currency";
     };

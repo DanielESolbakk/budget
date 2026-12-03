@@ -17,6 +17,8 @@ import type {
   MortgageScheduleValidationIssue,
   MortgageScheduleOpeningBalanceEvidence,
   MortgageScheduleValidationResult,
+  MortgageScheduleHeaderMapping,
+  MortgageScheduleMappingCandidate,
   MortgageSourceRole,
   MortgageEvidenceDocumentVersion,
 } from "../../shared/mortgageBankEvidence.js";
@@ -77,6 +79,13 @@ const LOAN_REFERENCE_LABELS = new Set([
   "loan number",
   "loan reference",
 ]);
+const LOAN_PART_REFERENCE_LABELS = new Set([
+  "lanedel",
+  "lanedelsnummer",
+  "loan part",
+  "loan-part",
+  "part reference",
+]);
 const CURRENCY_LABELS = new Set(["lanevaluta", "valuta", "currency"]);
 const OPENING_BALANCE_LABELS = new Set([
   "inngangende saldo",
@@ -112,6 +121,99 @@ interface ScheduleColumns {
   fee: number | null;
   payment: number;
   closingBalance: number;
+}
+
+function normalizedHeaderProfile(headers: readonly string[]): string[] {
+  return headers.map(normalizeLabel).sort();
+}
+
+function sameHeaderProfile(left: readonly string[], right: readonly string[]): boolean {
+  const normalizedLeft = normalizedHeaderProfile(left);
+  const normalizedRight = normalizedHeaderProfile(right);
+  return normalizedLeft.length === normalizedRight.length &&
+    normalizedLeft.every((header, index) => header !== "" && header === normalizedRight[index]);
+}
+
+export function validateMortgageScheduleHeaderMapping(
+  value: unknown
+): MortgageScheduleHeaderMapping {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Mortgage schedule mapping must be an object.");
+  }
+  const record = value as Record<string, unknown>;
+  const periodGrouping = record["periodGrouping"];
+  if (
+    record["role"] !== "schedule" ||
+    (periodGrouping !== "verified-year-groups" &&
+      periodGrouping !== "year-in-each-period" &&
+      periodGrouping !== "not-detected")
+  ) {
+    throw new Error("Mortgage schedule mapping role or period grouping is unsupported.");
+  }
+  const sourceHeaders = record["sourceHeaders"];
+  const fieldHeaders = record["fieldHeaders"];
+  if (
+    !Array.isArray(sourceHeaders) ||
+    sourceHeaders.length < 5 ||
+    sourceHeaders.length > 100 ||
+    sourceHeaders.some((header) => typeof header !== "string" || header.trim() === "") ||
+    typeof fieldHeaders !== "object" ||
+    fieldHeaders === null ||
+    Array.isArray(fieldHeaders)
+  ) {
+    throw new Error("Mortgage schedule mapping headers are invalid.");
+  }
+  const fields = fieldHeaders as Record<string, unknown>;
+  const assignedHeaders = [
+    fields["period"],
+    fields["principal"],
+    fields["interest"],
+    fields["fee"],
+    fields["payment"],
+    fields["closingBalance"],
+  ];
+  if (
+    assignedHeaders.slice(0, 3).some((header) =>
+      typeof header !== "string" || header.trim() === ""
+    ) ||
+    (fields["fee"] !== undefined && fields["fee"] !== null &&
+      (typeof fields["fee"] !== "string" || fields["fee"].trim() === "")) ||
+    assignedHeaders.slice(4).some((header) =>
+      typeof header !== "string" || header.trim() === ""
+    ) ||
+    assignedHeaders.some((header) => header !== undefined && header !== null &&
+      (typeof header !== "string" ||
+        sourceHeaders.filter((candidate) =>
+          typeof candidate === "string" &&
+          normalizeLabel(candidate) === normalizeLabel(header)
+        ).length !== 1)
+    )
+  ) {
+    throw new Error("Mortgage schedule mapping must assign each field to one unique source header.");
+  }
+  const mappedHeaders = assignedHeaders.filter(
+    (header): header is string => typeof header === "string"
+  );
+  if (new Set(mappedHeaders.map(normalizeLabel)).size !== mappedHeaders.length) {
+    throw new Error("Mortgage schedule mapping cannot assign one header to multiple fields.");
+  }
+
+  const validatedFields = {
+    period: fields["period"] as string,
+    principal: fields["principal"] as string,
+    interest: fields["interest"] as string,
+    ...(fields["fee"] === undefined
+      ? {}
+      : { fee: fields["fee"] as string | null }),
+    payment: fields["payment"] as string,
+    closingBalance: fields["closingBalance"] as string,
+  };
+  return {
+    role: "schedule",
+    periodGrouping,
+    sourceHeaders: [...sourceHeaders] as string[],
+    fieldHeaders: validatedFields,
+  };
 }
 
 function isElement(node: HtmlNode): node is HtmlElement {
@@ -298,7 +400,58 @@ function findHeaderIndex(headers: readonly string[], aliases: ReadonlySet<string
   return matches[0];
 }
 
-function mapScheduleColumns(headers: readonly string[]): ScheduleColumns | null {
+function mapScheduleColumns(
+  headers: readonly string[],
+  mapping?: Pick<MortgageScheduleHeaderMapping, "sourceHeaders" | "fieldHeaders">
+): ScheduleColumns | null {
+  if (mapping !== undefined) {
+    if (!sameHeaderProfile(mapping.sourceHeaders, headers)) {
+      return null;
+    }
+
+    const assignedHeaders = [
+      mapping.fieldHeaders.period,
+      mapping.fieldHeaders.principal,
+      mapping.fieldHeaders.interest,
+      mapping.fieldHeaders.fee ?? null,
+      mapping.fieldHeaders.payment,
+      mapping.fieldHeaders.closingBalance,
+    ];
+    const normalizedHeaders = assignedHeaders.map((header) =>
+      header === null ? null : normalizeLabel(header)
+    );
+    const requiredHeaders = normalizedHeaders.filter(
+      (header): header is string => header !== null
+    );
+    if (
+      requiredHeaders.some((header) => header === "") ||
+      new Set(requiredHeaders).size !== requiredHeaders.length
+    ) {
+      return null;
+    }
+
+    const indexes = normalizedHeaders.map((header) => {
+      if (header === null) return null;
+      const matches = headers
+        .map((candidate, index) => normalizeLabel(candidate) === header ? index : -1)
+        .filter((index) => index >= 0);
+      return matches.length === 1 ? matches[0] : null;
+    });
+    if (indexes.some((index, fieldIndex) =>
+      fieldIndex !== 3 && index === null
+    )) {
+      return null;
+    }
+    return {
+      period: indexes[0]!,
+      principal: indexes[1]!,
+      interest: indexes[2]!,
+      fee: indexes[3] ?? null,
+      payment: indexes[4]!,
+      closingBalance: indexes[5]!,
+    };
+  }
+
   const period = findHeaderIndex(headers, HEADER_ALIASES.period);
   const principal = findHeaderIndex(headers, HEADER_ALIASES.principal);
   const interest = findHeaderIndex(headers, HEADER_ALIASES.interest);
@@ -315,10 +468,15 @@ function mapScheduleColumns(headers: readonly string[]): ScheduleColumns | null 
 export function buildMortgageScheduleSourceExcerpt(
   row: Pick<
     MortgageScheduleRowEvidence,
-    "sourceHeaders" | "sourceValues" | "sourceYearGroupLabel"
+    "sourceHeaders" | "sourceValues" | "sourceYearGroupLabel" | "sourceFieldHeaderMapping"
   >
 ): MortgageScheduleSourceExcerpt {
-  const columns = mapScheduleColumns(row.sourceHeaders);
+  const columns = row.sourceFieldHeaderMapping === undefined
+    ? mapScheduleColumns(row.sourceHeaders)
+    : mapScheduleColumns(row.sourceHeaders, {
+        sourceHeaders: row.sourceHeaders,
+        fieldHeaders: row.sourceFieldHeaderMapping,
+      });
   const yearGroupLabel = row.sourceYearGroupLabel ?? null;
   if (columns === null) {
     return { yearGroupLabel, cells: [] };
@@ -372,25 +530,44 @@ export function sanitizeMortgageEvidenceDocuments(
 ): MortgageEvidenceDocumentVersion[] {
   return documents.map((document) => {
     const parsedDocument = document.parsedDocument;
-    const references = [
+    const loanReferences = [
       ...parsedDocument.identityEvidence.loanReferenceValues,
       ...(parsedDocument.identityEvidence.loanReference === null
         ? []
         : [parsedDocument.identityEvidence.loanReference]),
     ];
-    const redact = (value: string): string => redactMortgageEvidenceText(value, references);
+    const loanPartReferences = [
+      ...(parsedDocument.identityEvidence.loanPartReferenceValues ?? []),
+      ...(parsedDocument.identityEvidence.loanPartReference === undefined ||
+          parsedDocument.identityEvidence.loanPartReference === null
+        ? []
+        : [parsedDocument.identityEvidence.loanPartReference]),
+    ];
+    const redact = (value: string): string =>
+      redactMortgageEvidenceText(value, [...loanReferences, ...loanPartReferences]);
     const identityFingerprints = document.identityFingerprint?.keyId === fingerprinter.keyId
       ? [
           ...document.identityFingerprint.references,
-          ...references.map(fingerprinter.fingerprint),
+          ...loanReferences.map(fingerprinter.fingerprint),
         ]
       : document.identityFingerprint?.references ??
-        references.map(fingerprinter.fingerprint);
-    const identityFingerprint = identityFingerprints.length === 0
+        loanReferences.map(fingerprinter.fingerprint);
+    const partFingerprints = document.identityFingerprint === undefined
+      ? loanPartReferences.map(fingerprinter.fingerprint)
+      : document.identityFingerprint.keyId === fingerprinter.keyId
+        ? [
+          ...(document.identityFingerprint.partReferences ?? []),
+          ...loanPartReferences.map(fingerprinter.fingerprint),
+        ]
+        : document.identityFingerprint.partReferences ?? [];
+    const identityFingerprint = identityFingerprints.length === 0 && partFingerprints.length === 0
       ? undefined
       : {
           keyId: document.identityFingerprint?.keyId ?? fingerprinter.keyId,
           references: [...new Set(identityFingerprints)].sort(),
+          ...(partFingerprints.length === 0
+            ? {}
+            : { partReferences: [...new Set(partFingerprints)].sort() }),
         };
 
     return {
@@ -412,6 +589,8 @@ export function sanitizeMortgageEvidenceDocuments(
           ...parsedDocument.identityEvidence,
           loanReference: null,
           loanReferenceValues: [],
+          loanPartReference: null,
+          loanPartReferenceValues: [],
           currencyValues: parsedDocument.identityEvidence.currencyValues.map(redact),
         },
         openingBalanceEvidence: parsedDocument.openingBalanceEvidence === null
@@ -445,7 +624,10 @@ function parseAmountCell(value: string): number | null {
   return amount;
 }
 
-function parseScheduleTable(table: HtmlElement): MortgageScheduleRowEvidence[] | null {
+function parseScheduleTable(
+  table: HtmlElement,
+  mapping?: MortgageScheduleHeaderMapping
+): MortgageScheduleRowEvidence[] | null {
   const rows = collectTableRows(table);
   const headerRowIndex = rows.findIndex((row) => childNodes(row).some((cell) =>
     isCell(cell) && cell.tagName === "th"
@@ -455,7 +637,7 @@ function parseScheduleTable(table: HtmlElement): MortgageScheduleRowEvidence[] |
   const headers = childNodes(rows[headerRowIndex]!)
     .filter(isCell)
     .map((cell) => textContent(cell).trim());
-  const columns = mapScheduleColumns(headers);
+  const columns = mapScheduleColumns(headers, mapping);
   if (columns === null) return null;
 
   const scheduleRows: MortgageScheduleRowEvidence[] = [];
@@ -490,9 +672,72 @@ function parseScheduleTable(table: HtmlElement): MortgageScheduleRowEvidence[] |
       sourceHeaders: headers,
       sourceValues,
       sourceYearGroupLabel: groupedYearLabel,
+      ...(mapping === undefined ? {} : { sourceFieldHeaderMapping: mapping.fieldHeaders }),
     });
   }
   return scheduleRows;
+}
+
+export function discoverMortgageScheduleMappingCandidates(
+  source: string,
+  limits: MortgageHtmlParseLimits
+): MortgageScheduleMappingCandidate[] {
+  if ([limits.maxSourceCharacters, limits.maxElements, limits.maxDepth]
+    .some((limit) => !Number.isSafeInteger(limit) || limit <= 0)) {
+    throw new RangeError("Mortgage HTML limits must be positive safe integers.");
+  }
+  if (source.length > limits.maxSourceCharacters) {
+    throw new RangeError("Mortgage HTML exceeds the configured character limit.");
+  }
+
+  const document = parse(source, { treeAdapter: createBoundedTreeAdapter(limits) });
+  assertWithinStructuralLimits(document, limits);
+  const tables = collectElements(document, (element) => element.tagName === "table");
+  return tables.flatMap((table, tableIndex) => {
+    const rows = collectTableRows(table);
+    const headerRowIndex = rows.findIndex((row) => childNodes(row).some((cell) =>
+      isCell(cell) && cell.tagName === "th"
+    ));
+    if (headerRowIndex < 0) return [];
+    const headers = childNodes(rows[headerRowIndex]!)
+      .filter(isCell)
+      .map((cell) => textContent(cell).trim());
+    if (headers.length < 5 || headers.some((header) => header === "")) return [];
+
+    let hasVerifiedYearGroups = false;
+    let periodIncludesYear = false;
+    const sampleRows: string[][] = [];
+    let recordCount = 0;
+    for (const row of rows.slice(headerRowIndex + 1)) {
+      const cells = childNodes(row).filter(isCell);
+      const values = cells.map((cell) => textContent(cell).trim());
+      if (values.every((value) => value === "")) continue;
+      if (verifiedYearGroup(cells, headers.length) !== undefined) {
+        hasVerifiedYearGroups = true;
+        continue;
+      }
+      if (annualSummaryYear(row, cells, headers.length) !== undefined) continue;
+      if (cells.length !== headers.length) continue;
+      recordCount += 1;
+      if (values.some((value) => parsePeriod(value).granularity !== "unknown")) {
+        periodIncludesYear = true;
+      }
+      if (sampleRows.length < 2) sampleRows.push(values);
+    }
+    if (recordCount === 0) return [];
+
+    return [{
+      tableIndex,
+      sourceHeaders: headers,
+      sampleRows,
+      recordCount,
+      periodGrouping: hasVerifiedYearGroups
+        ? "verified-year-groups"
+        : periodIncludesYear
+          ? "year-in-each-period"
+          : "not-detected",
+    }];
+  });
 }
 
 function detailFieldForLabel(label: string): MortgageDetailFieldEvidence["field"] | null {
@@ -587,20 +832,27 @@ function normalizeLoanReference(value: string): string {
 
 function parseIdentityEvidence(document: HtmlNode): MortgageDocumentIdentityEvidence {
   const loanReferenceValues: string[] = [];
+  const loanPartReferenceValues: string[] = [];
   const currencyValues: string[] = [];
   for (const { sourceLabel, sourceValue } of collectDetailsPairs(document)) {
     const normalizedLabel = normalizeLabel(sourceLabel);
     if (LOAN_REFERENCE_LABELS.has(normalizedLabel) && sourceValue.trim() !== "") {
       loanReferenceValues.push(sourceValue.trim());
+    } else if (LOAN_PART_REFERENCE_LABELS.has(normalizedLabel) && sourceValue.trim() !== "") {
+      loanPartReferenceValues.push(sourceValue.trim());
     } else if (CURRENCY_LABELS.has(normalizedLabel) && sourceValue.trim() !== "") {
       currencyValues.push(sourceValue.trim());
     }
   }
 
   const distinctReferences = new Set(loanReferenceValues.map(normalizeLoanReference));
+  const distinctPartReferences = new Set(
+    loanPartReferenceValues.map(normalizeLoanReference)
+  );
   const distinctCurrencies = new Set(currencyValues.map((value) => value.trim().toUpperCase()));
-  const conflicts: ("loan-reference-mismatch" | "currency-mismatch")[] = [];
+  const conflicts: MortgageDocumentIdentityEvidence["conflicts"][number][] = [];
   if (distinctReferences.size > 1) conflicts.push("loan-reference-mismatch");
+  if (distinctPartReferences.size > 1) conflicts.push("loan-part-mismatch");
   if (distinctCurrencies.size > 1) conflicts.push("currency-mismatch");
 
   return {
@@ -609,6 +861,14 @@ function parseIdentityEvidence(document: HtmlNode): MortgageDocumentIdentityEvid
     loanReferenceValues,
     currencyValues,
     conflicts,
+    ...(loanPartReferenceValues.length === 0
+      ? {}
+      : {
+          loanPartReference: distinctPartReferences.size === 1
+            ? loanPartReferenceValues[0] ?? null
+            : null,
+          loanPartReferenceValues,
+        }),
   };
 }
 
@@ -719,8 +979,19 @@ function parseOpeningBalanceEvidence(
 
 export function parseRogalandMortgageHtml(
   source: string,
-  limits: MortgageHtmlParseLimits
+  limits: MortgageHtmlParseLimits,
+  mapping?: MortgageScheduleHeaderMapping
 ): MortgageHtmlParseResult {
+  let scheduleMapping: MortgageScheduleHeaderMapping | undefined;
+  let mappingInvalid = false;
+  if (mapping !== undefined) {
+    try {
+      scheduleMapping = validateMortgageScheduleHeaderMapping(mapping);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      mappingInvalid = true;
+    }
+  }
   if ([limits.maxSourceCharacters, limits.maxElements, limits.maxDepth]
     .some((limit) => !Number.isSafeInteger(limit) || limit <= 0)) {
     throw new RangeError("Mortgage HTML limits must be positive safe integers.");
@@ -731,9 +1002,20 @@ export function parseRogalandMortgageHtml(
 
   const document = parse(source, { treeAdapter: createBoundedTreeAdapter(limits) });
   assertWithinStructuralLimits(document, limits);
-  const role = classifyRole(document);
+  const role = scheduleMapping?.role ?? classifyRole(document);
   const identityEvidence = parseIdentityEvidence(document);
   const sourceDateEvidence = parseSourceDateEvidence(document);
+  if (mappingInvalid) {
+    return {
+      parseStatus: "unsupported",
+      role,
+      sourceDateEvidence,
+      detailsFields: [],
+      identityEvidence,
+      openingBalanceEvidence: null,
+      scheduleRows: [],
+    };
+  }
   if (role === "details") return parseDetails(document, identityEvidence, sourceDateEvidence);
   if (role !== "schedule") {
     return {
@@ -746,9 +1028,35 @@ export function parseRogalandMortgageHtml(
       scheduleRows: [],
     };
   }
+  if (scheduleMapping !== undefined) {
+    const applicableCandidates = discoverMortgageScheduleMappingCandidates(source, limits)
+      .filter((candidate) =>
+        sameHeaderProfile(candidate.sourceHeaders, scheduleMapping.sourceHeaders)
+      );
+    if (
+      applicableCandidates.length !== 1 ||
+      applicableCandidates[0]?.periodGrouping !== scheduleMapping.periodGrouping
+    ) {
+      return {
+        parseStatus: "unsupported",
+        role,
+        sourceDateEvidence,
+        detailsFields: [],
+        identityEvidence,
+        openingBalanceEvidence: null,
+        scheduleRows: [],
+      };
+    }
+  }
 
   const tables = collectElements(document, (element) => element.tagName === "table");
-  const scheduleRows = tables.flatMap((table) => parseScheduleTable(table) ?? []);
+  const scheduleTables = tables.flatMap((table) => {
+    const rows = parseScheduleTable(table, scheduleMapping);
+    return rows === null ? [] : [rows];
+  });
+  const scheduleRows = scheduleMapping !== undefined && scheduleTables.length !== 1
+    ? []
+    : scheduleTables.flat();
   if (scheduleRows.length === 0) {
     return {
       parseStatus: "unsupported",
@@ -794,6 +1102,10 @@ export function assessMortgageDocumentPairing(
       schedule.conflicts.includes("loan-reference-mismatch")) {
     return { status: "conflict", reason: "loan-reference-mismatch" };
   }
+  if (details.conflicts.includes("loan-part-mismatch") ||
+      schedule.conflicts.includes("loan-part-mismatch")) {
+    return { status: "conflict", reason: "loan-part-mismatch" };
+  }
   if (details.conflicts.includes("currency-mismatch") ||
       schedule.conflicts.includes("currency-mismatch")) {
     return { status: "conflict", reason: "currency-mismatch" };
@@ -810,6 +1122,8 @@ export function assessMortgageDocumentPairing(
 
   const detailsReference = normalizeReference(details.loanReference);
   const scheduleReference = normalizeReference(schedule.loanReference);
+  const detailsPartReference = normalizeReference(details.loanPartReference ?? null);
+  const schedulePartReference = normalizeReference(schedule.loanPartReference ?? null);
   const detailsCurrency = normalizeCurrency(details.currencyCode);
   const scheduleCurrency = normalizeCurrency(schedule.currencyCode);
 
@@ -820,12 +1134,18 @@ export function assessMortgageDocumentPairing(
       detailsReference !== scheduleReference) {
     return { status: "conflict", reason: "loan-reference-mismatch" };
   }
+  if (detailsPartReference !== null && schedulePartReference !== null &&
+      detailsPartReference !== schedulePartReference) {
+    return { status: "conflict", reason: "loan-part-mismatch" };
+  }
   if (detailsCurrency !== null && scheduleCurrency !== null &&
       detailsCurrency !== scheduleCurrency) {
     return { status: "conflict", reason: "currency-mismatch" };
   }
   if (detailsReference !== null && scheduleReference !== null &&
-      detailsCurrency !== null && scheduleCurrency !== null) {
+      detailsCurrency !== null && scheduleCurrency !== null &&
+      ((detailsPartReference === null && schedulePartReference === null) ||
+        (detailsPartReference !== null && schedulePartReference !== null))) {
     return { status: "verified", verification: "matching-identifiers" };
   }
   return explicitlyConfirmed

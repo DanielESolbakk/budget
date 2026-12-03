@@ -12,6 +12,9 @@ import {
   type HoldingValuationSnapshot,
   type ImportJob,
   type LoanBalanceSnapshot,
+  type LoanChangeHistoryEntry,
+  type LoanChangeRecord,
+  type LoanChangeVoidRecord,
   type LoanPaymentFrequency,
   type LoanRecord,
   type SourceOnlyLoanRecord,
@@ -33,14 +36,27 @@ import { isHouseholdShare } from "../../domain/householdShareValidation.js";
 import { validateTransactionCategoryAllocations } from "../../domain/ledger/transactionAllocations.js";
 import { validateExchangeRate } from "../../domain/money/exchangeRates.js";
 import { isPropertyValuationCorrectionMetadata } from "../../domain/propertyRecordValidation.js";
+import {
+  LoanChangeValidationError,
+  validateLoanChangeCorrectionInput,
+  validateLoanChangeInput,
+} from "../../domain/loanChangeEvents.js";
 import { isIsoCalendarDate } from "../../domain/date/calendarDate.js";
-import { parseRogalandMortgageSourceDate } from "../../domain/import/rogalandMortgageHtml.js";
+import {
+  parseRogalandMortgageSourceDate,
+  validateMortgageScheduleHeaderMapping,
+} from "../../domain/import/rogalandMortgageHtml.js";
+import { getMortgageEvidenceLifecycleState } from "../../domain/import/mortgageEvidenceLifecycle.js";
 import { validateCategoryRecord } from "../../domain/categorization/categoryCatalog.js";
 import {
   PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
   type MortgageHtmlParseResult,
   type MortgageHtmlParseLimits,
   type MortgageEvidenceVersion,
+  type MortgageEvidenceLifecycleEvent,
+  type MortgageEvidenceAcceptanceEvent,
+  type MortgageEvidenceUndoEvent,
+  type MortgageBankLayoutMapping,
   type MortgageSchedulePeriod,
 } from "../../shared/mortgageBankEvidence.js";
 
@@ -99,14 +115,30 @@ function isMortgageEvidenceIdentityFingerprint(
     typeof value.keyId !== "string" ||
     !/^[0-9a-f]{16}$/.test(value.keyId) ||
     !Array.isArray(value.references) ||
-    value.references.length === 0 ||
     value.references.length > maxReferences
+    || (
+      value.references.length === 0 &&
+      (
+        !Array.isArray(value.partReferences) ||
+        value.partReferences.length === 0
+      )
+    )
   ) {
     return false;
   }
   return value.references.every((reference) =>
     typeof reference === "string" && /^[0-9a-f]{64}$/.test(reference)
-  ) && new Set(value.references).size === value.references.length;
+  ) &&
+    (value.partReferences === undefined ||
+      (
+        Array.isArray(value.partReferences) &&
+        value.partReferences.length <= maxReferences &&
+        value.partReferences.every((reference) =>
+          typeof reference === "string" && /^[0-9a-f]{64}$/.test(reference)
+        ) &&
+        new Set(value.partReferences).size === value.partReferences.length
+      )) &&
+    new Set(value.references).size === value.references.length;
 }
 
 function isMortgagePeriod(value: unknown): value is MortgageSchedulePeriod {
@@ -186,14 +218,23 @@ function isMortgageHtmlParseResult(
       typeof value.identityEvidence.loanReference === "string"
     ) ||
     !(
+      value.identityEvidence.loanPartReference === undefined ||
+      value.identityEvidence.loanPartReference === null ||
+      typeof value.identityEvidence.loanPartReference === "string"
+    ) ||
+    !(
       value.identityEvidence.currencyCode === null ||
       typeof value.identityEvidence.currencyCode === "string"
     ) ||
     !isBoundedStringArray(value.identityEvidence.loanReferenceValues, limits.maxElements) ||
+    (value.identityEvidence.loanPartReferenceValues !== undefined &&
+      !isBoundedStringArray(value.identityEvidence.loanPartReferenceValues, limits.maxElements)) ||
     !isBoundedStringArray(value.identityEvidence.currencyValues, limits.maxElements) ||
     !Array.isArray(value.identityEvidence.conflicts) ||
     !value.identityEvidence.conflicts.every((conflict) =>
-      conflict === "loan-reference-mismatch" || conflict === "currency-mismatch"
+      conflict === "loan-reference-mismatch" ||
+      conflict === "loan-part-mismatch" ||
+      conflict === "currency-mismatch"
     ) ||
     !isRecord(value.sourceDateEvidence) ||
     !(
@@ -979,6 +1020,156 @@ export function validateMortgageEvidenceVersions(
   }
 }
 
+export function validateMortgageEvidenceLifecycleEvents(
+  value: unknown[],
+  householdId: string,
+  loanIds: Set<string>,
+  versions: MortgageEvidenceVersion[],
+  snapshotPath: string,
+  supportsRetainedSeparately: boolean
+): asserts value is MortgageEvidenceLifecycleEvent[] {
+  const versionById = new Map(versions.map((version) => [version.id, version]));
+  const orderedEvents = [...value].sort((left, right) => {
+    const leftRecordedAt = isRecord(left) && typeof left.recordedAtIso === "string"
+      ? left.recordedAtIso
+      : "";
+    const rightRecordedAt = isRecord(right) && typeof right.recordedAtIso === "string"
+      ? right.recordedAtIso
+      : "";
+    const leftId = isRecord(left) && typeof left.id === "string" ? left.id : "";
+    const rightId = isRecord(right) && typeof right.id === "string" ? right.id : "";
+    return leftRecordedAt.localeCompare(rightRecordedAt) || leftId.localeCompare(rightId);
+  });
+  const eventIds = new Set<string>();
+  const history: MortgageEvidenceLifecycleEvent[] = [];
+
+  for (const rawEvent of orderedEvents) {
+    if (
+      !isRecord(rawEvent) ||
+      !isNonEmptyString(rawEvent.id) ||
+      eventIds.has(rawEvent.id) ||
+      !isNonEmptyString(rawEvent.loanId) ||
+      !loanIds.has(rawEvent.loanId) ||
+      rawEvent.householdId !== householdId ||
+      !isNonEmptyString(rawEvent.recordedAtIso) ||
+      !rawEvent.recordedAtIso.includes("T") ||
+      Number.isNaN(Date.parse(rawEvent.recordedAtIso))
+    ) {
+      invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
+    }
+
+    if (rawEvent.kind === "accept") {
+      const event = rawEvent as unknown as MortgageEvidenceAcceptanceEvent;
+      const version = versionById.get(event.versionId);
+      const lifecycle = getMortgageEvidenceLifecycleState(history, event.loanId);
+      const decision = event.continuityDecision;
+      const previousVersion = lifecycle.selectedVersionId === null
+        ? undefined
+        : versionById.get(lifecycle.selectedVersionId);
+      if (
+        version === undefined ||
+        version.loanId !== event.loanId ||
+        version.householdId !== householdId ||
+        event.previousVersionId !== lifecycle.selectedVersionId ||
+        event.previousAcceptanceEventId !== lifecycle.activeAcceptanceEventId ||
+        (event.retainedSeparately !== undefined &&
+          (event.retainedSeparately !== true || !supportsRetainedSeparately ||
+            previousVersion?.sourceAsOfDateIso == null ||
+            (version.sourceAsOfDateIso !== null &&
+              version.sourceAsOfDateIso >= previousVersion.sourceAsOfDateIso))) ||
+        !Array.isArray(event.acceptanceScope?.documentRoles) ||
+        !event.acceptanceScope.documentRoles.every((role) => role === "details" || role === "schedule") ||
+        new Set(event.acceptanceScope.documentRoles).size !== event.acceptanceScope.documentRoles.length ||
+        !Array.isArray(event.acceptanceScope?.schedulePeriodKeys) ||
+        !event.acceptanceScope.schedulePeriodKeys.every((period) =>
+          /^(?:\d{4}|\d{4}-(?:0[1-9]|1[0-2]))$/.test(period)
+        ) ||
+        new Set(event.acceptanceScope.schedulePeriodKeys).size !== event.acceptanceScope.schedulePeriodKeys.length ||
+        !isRecord(decision) ||
+        !["new-baseline", "same-loan", "replacement", "additional-borrowing"].includes(decision.kind)
+      ) {
+        invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
+      }
+      if (
+        decision.kind === "replacement" &&
+        (
+          !isNonEmptyString(decision.replacedLoanId) ||
+          decision.replacedLoanId === event.loanId ||
+          !loanIds.has(decision.replacedLoanId) ||
+          !isIsoCalendarDate(decision.effectiveDateIso)
+        )
+      ) {
+        invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
+      }
+      if (
+        decision.kind === "additional-borrowing" &&
+        (
+          !isNonEmptyString(decision.relatedLoanId) ||
+          decision.relatedLoanId === event.loanId ||
+          !loanIds.has(decision.relatedLoanId)
+        )
+      ) {
+        invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
+      }
+    } else if (rawEvent.kind === "undo") {
+      const event = rawEvent as unknown as MortgageEvidenceUndoEvent;
+      const target = history.find((candidate): candidate is MortgageEvidenceAcceptanceEvent =>
+        candidate.kind === "accept" && candidate.id === event.targetAcceptanceEventId
+      );
+      const lifecycle = getMortgageEvidenceLifecycleState(history, event.loanId);
+      if (
+        target === undefined ||
+        lifecycle.activeAcceptanceEventId !== target.id ||
+        target.loanId !== event.loanId ||
+        event.restoredVersionId !== target.previousVersionId ||
+        event.restoredAcceptanceEventId !== target.previousAcceptanceEventId
+      ) {
+        invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
+      }
+    } else {
+      invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
+    }
+
+    eventIds.add(rawEvent.id);
+    history.push(rawEvent as unknown as MortgageEvidenceLifecycleEvent);
+  }
+}
+
+export function validateMortgageBankLayoutMappings(
+  value: unknown[],
+  householdId: string,
+  snapshotPath: string
+): asserts value is MortgageBankLayoutMapping[] {
+  const ids = new Set<string>();
+  for (const rawMapping of value) {
+    if (
+      !isRecord(rawMapping) ||
+      !isNonEmptyString(rawMapping["id"]) ||
+      ids.has(rawMapping["id"]) ||
+      rawMapping["householdId"] !== householdId ||
+      !isNonEmptyString(rawMapping["variantName"]) ||
+      rawMapping["variantName"] !== rawMapping["variantName"].trim() ||
+      rawMapping["variantName"].length > 100 ||
+      !isNonEmptyString(rawMapping["createdAtIso"]) ||
+      !isNonEmptyString(rawMapping["updatedAtIso"]) ||
+      Number.isNaN(Date.parse(rawMapping["createdAtIso"])) ||
+      Number.isNaN(Date.parse(rawMapping["updatedAtIso"])) ||
+      rawMapping["updatedAtIso"] < rawMapping["createdAtIso"]
+    ) {
+      invalidSnapshot(snapshotPath, "mortgage bank layout mappings");
+    }
+    try {
+      validateMortgageScheduleHeaderMapping(rawMapping);
+    } catch (error) {
+      throw new Error(
+        `Invalid snapshot mortgage bank layout mappings: ${snapshotPath}`,
+        { cause: error }
+      );
+    }
+    ids.add(rawMapping["id"]);
+  }
+}
+
 export function validateLoanBalanceSnapshots(
   value: unknown[],
   loans: LoanRecord[],
@@ -1007,6 +1198,126 @@ export function validateLoanBalanceSnapshots(
       invalidSnapshot(snapshotPath, "loan balance snapshots");
     }
     snapshotIds.add(balance.id);
+  }
+}
+
+export function validateLoanChangeEvents(
+  value: unknown[],
+  householdId: string,
+  loanIds: Set<string>,
+  snapshotPath: string
+): asserts value is LoanChangeHistoryEntry[] {
+  const orderedEvents = [...value].sort((left, right) => {
+    const leftRecordedAt = isRecord(left) && typeof left["recordedAtIso"] === "string"
+      ? left["recordedAtIso"]
+      : "";
+    const rightRecordedAt = isRecord(right) && typeof right["recordedAtIso"] === "string"
+      ? right["recordedAtIso"]
+      : "";
+    const leftId = isRecord(left) && typeof left["id"] === "string" ? left["id"] : "";
+    const rightId = isRecord(right) && typeof right["id"] === "string" ? right["id"] : "";
+    return leftRecordedAt.localeCompare(rightRecordedAt) || leftId.localeCompare(rightId);
+  });
+  const eventIds = new Set<string>();
+  const history: LoanChangeHistoryEntry[] = [];
+
+  for (const rawEvent of orderedEvents) {
+    if (
+      !isRecord(rawEvent) ||
+      !isNonEmptyString(rawEvent["id"]) ||
+      eventIds.has(rawEvent["id"]) ||
+      !isNonEmptyString(rawEvent["loanId"]) ||
+      rawEvent["loanId"] !== rawEvent["loanId"].trim() ||
+      !loanIds.has(rawEvent["loanId"]) ||
+      rawEvent["householdId"] !== householdId ||
+      !isNonEmptyString(rawEvent["recordedAtIso"]) ||
+      !rawEvent["recordedAtIso"].includes("T") ||
+      Number.isNaN(Date.parse(rawEvent["recordedAtIso"]))
+    ) {
+      invalidSnapshot(snapshotPath, "loan change events");
+    }
+
+    const base = {
+      id: rawEvent["id"],
+      loanId: rawEvent["loanId"],
+      householdId,
+      recordedAtIso: rawEvent["recordedAtIso"],
+    };
+    const rawCorrection = rawEvent["correction"];
+    if (rawCorrection === undefined) {
+      try {
+        const change = validateLoanChangeInput(rawEvent);
+        const record: LoanChangeRecord = { ...base, ...change };
+        history.push(record);
+      } catch (error) {
+        if (error instanceof LoanChangeValidationError) {
+          invalidSnapshot(snapshotPath, "loan change events");
+        }
+        throw error;
+      }
+    } else if (isRecord(rawCorrection) && rawCorrection["action"] === "void") {
+      if (!isNonEmptyString(rawCorrection["targetEventId"])) {
+        invalidSnapshot(snapshotPath, "loan change events");
+      }
+      try {
+        const correction = validateLoanChangeCorrectionInput({
+          action: "void",
+          loanId: base.loanId,
+          targetEventId: rawCorrection["targetEventId"],
+        }, history);
+        if (correction.action !== "void") {
+          invalidSnapshot(snapshotPath, "loan change events");
+        }
+        const record: LoanChangeVoidRecord = {
+          ...base,
+          correction: {
+            action: "void",
+            targetEventId: correction.targetEventId,
+          },
+        };
+        history.push(record);
+      } catch (error) {
+        if (error instanceof LoanChangeValidationError) {
+          invalidSnapshot(snapshotPath, "loan change events");
+        }
+        throw error;
+      }
+    } else if (isRecord(rawCorrection) && rawCorrection["action"] === "supersede") {
+      if (!isNonEmptyString(rawCorrection["targetEventId"])) {
+        invalidSnapshot(snapshotPath, "loan change events");
+      }
+      try {
+        const correction = validateLoanChangeCorrectionInput({
+          action: "supersede",
+          loanId: base.loanId,
+          targetEventId: rawCorrection["targetEventId"],
+          effectiveDateIso: rawEvent["effectiveDateIso"],
+          change: rawEvent["change"],
+        }, history);
+        if (correction.action !== "supersede") {
+          invalidSnapshot(snapshotPath, "loan change events");
+        }
+        const record: LoanChangeRecord = {
+          ...base,
+          loanId: correction.loanId,
+          effectiveDateIso: correction.effectiveDateIso,
+          change: correction.change,
+          correction: {
+            action: "supersede",
+            targetEventId: correction.targetEventId,
+          },
+        };
+        history.push(record);
+      } catch (error) {
+        if (error instanceof LoanChangeValidationError) {
+          invalidSnapshot(snapshotPath, "loan change events");
+        }
+        throw error;
+      }
+    } else {
+      invalidSnapshot(snapshotPath, "loan change events");
+    }
+    eventIds.add(base.id);
   }
 }
 

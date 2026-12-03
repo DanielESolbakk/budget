@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   assessMortgagePayoffConsistency,
   assessMortgageDocumentPairing,
+  buildMortgageScheduleSourceExcerpt,
   parseRogalandMortgageHtml,
   parseRogalandMortgageMinorUnits,
   sanitizeMortgageEvidenceDocuments,
@@ -12,6 +13,7 @@ import {
 import {
   summarizeFirstCoveredMortgageScheduleYear,
 } from "../../src/domain/import/mortgageScheduleCoverage.js";
+import { PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS } from "../../src/shared/mortgageBankEvidence.js";
 
 const REORDERED_SCHEDULE_HTML = `
   <nav>
@@ -322,6 +324,30 @@ describe("Rogaland mortgage document pairing", () => {
     )).toEqual({ status: "verified", verification: "matching-identifiers" });
   });
 
+  it("rejects paired pages that identify different loan parts", () => {
+    expect(assessMortgageDocumentPairing(
+      {
+        loanReference: "loan-123",
+        loanPartReference: "part-a",
+        currencyCode: "NOK",
+        loanReferenceValues: ["loan-123"],
+        loanPartReferenceValues: ["part-a"],
+        currencyValues: ["NOK"],
+        conflicts: [],
+      },
+      {
+        loanReference: "loan-123",
+        loanPartReference: "part-b",
+        currencyCode: "NOK",
+        loanReferenceValues: ["loan-123"],
+        loanPartReferenceValues: ["part-b"],
+        currencyValues: ["NOK"],
+        conflicts: [],
+      },
+      true
+    )).toEqual({ status: "conflict", reason: "loan-part-mismatch" });
+  });
+
   it("requires explicit attachment when identity evidence is incomplete", () => {
     const details = {
       loanReference: null,
@@ -342,6 +368,28 @@ describe("Rogaland mortgage document pairing", () => {
       .toEqual({ status: "confirmation-required" });
     expect(assessMortgageDocumentPairing(details, schedule, true))
       .toEqual({ status: "confirmed", verification: "explicit-user-attachment" });
+  });
+
+  it("requires explicit attachment when loan-part evidence is incomplete in a paired source", () => {
+    expect(assessMortgageDocumentPairing(
+      {
+        loanReference: "loan-123",
+        loanPartReference: "part-a",
+        currencyCode: "NOK",
+        loanReferenceValues: ["loan-123"],
+        loanPartReferenceValues: ["part-a"],
+        currencyValues: ["NOK"],
+        conflicts: [],
+      },
+      {
+        loanReference: "loan-123",
+        currencyCode: "NOK",
+        loanReferenceValues: ["loan-123"],
+        currencyValues: ["NOK"],
+        conflicts: [],
+      },
+      false
+    )).toEqual({ status: "confirmation-required" });
   });
 
   it("rejects contradictory loan references even after explicit confirmation", () => {
@@ -386,6 +434,25 @@ describe("Rogaland mortgage document pairing", () => {
 });
 
 describe("Rogaland mortgage HTML parsing", () => {
+  it("parses and normalizes a loan-part reference separately from the loan reference", () => {
+    const parsed = parseRogalandMortgageHtml(`
+      <h1>Lånedetaljer</h1>
+      <dl>
+        <dt>Lånenummer</dt><dd>loan-123</dd>
+        <dt>Lånedel</dt><dd>Part A</dd>
+        <dt>Lånevaluta</dt><dd>NOK</dd>
+        <dt>Restgjeld</dt><dd>99 000,00</dd>
+      </dl>
+    `, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS);
+
+    expect(parsed.identityEvidence).toEqual(expect.objectContaining({
+      loanReference: "loan-123",
+      loanPartReference: "Part A",
+      loanReferenceValues: ["loan-123"],
+      loanPartReferenceValues: ["Part A"],
+    }));
+  });
+
   it("parses schedule amounts with the bank's currency suffix", () => {
     const schedule = parseSchedule(`
       <h1>Nedbetalingsplan</h1>
@@ -679,6 +746,271 @@ describe("Rogaland mortgage HTML parsing", () => {
         sourceYearGroupLabel: null,
       }],
     });
+  });
+
+  it("applies user-assigned meanings to a reordered redesign without bypassing schedule validation", () => {
+    const redesignedSchedule = `
+      <h1>Repayment forecast</h1>
+      <div class="report">
+        <table>
+          <thead>
+            <tr>
+              <th>Remaining amount</th><th>Total due</th><th>Payment month</th>
+              <th>Service charge</th><th>Interest charge</th><th>Principal component</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>99 000,00</td><td>1 100,01</td><td>Januar 2026</td>
+              <td>10,00</td><td>90,00</td><td>1 000,00</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    `;
+    const mapping = {
+      role: "schedule",
+      periodGrouping: "year-in-each-period",
+      sourceHeaders: [
+        "Remaining amount",
+        "Total due",
+        "Payment month",
+        "Service charge",
+        "Interest charge",
+        "Principal component",
+      ],
+      fieldHeaders: {
+        period: "Payment month",
+        principal: "Principal component",
+        interest: "Interest charge",
+        fee: "Service charge",
+        payment: "Total due",
+        closingBalance: "Remaining amount",
+      },
+    } as const;
+    const mapped = parseRogalandMortgageHtml(redesignedSchedule, {
+      maxSourceCharacters: 10_000,
+      maxElements: 1_000,
+      maxDepth: 100,
+    }, mapping);
+
+    expect(mapped.role).toBe("schedule");
+    expect(mapped.scheduleRows[0]).toMatchObject({
+      period: { granularity: "monthly", year: 2026, month: 1 },
+      principalMinor: 100_000,
+      interestMinor: 9_000,
+      feeMinor: 1_000,
+      paymentMinor: 110_001,
+      projectedClosingBalanceMinor: 9_900_000,
+      sourceHeaders: [
+        "Remaining amount",
+        "Total due",
+        "Payment month",
+        "Service charge",
+        "Interest charge",
+        "Principal component",
+      ],
+    });
+    expect(buildMortgageScheduleSourceExcerpt(mapped.scheduleRows[0]!).cells).toEqual([
+      { sourceLabel: "Remaining amount", sourceValue: "99 000,00" },
+      { sourceLabel: "Total due", sourceValue: "1 100,01" },
+      { sourceLabel: "Payment month", sourceValue: "Januar 2026" },
+      { sourceLabel: "Service charge", sourceValue: "10,00" },
+      { sourceLabel: "Interest charge", sourceValue: "90,00" },
+      { sourceLabel: "Principal component", sourceValue: "1 000,00" },
+    ]);
+    expect(validateRogalandMortgageSchedule(mapped)).toEqual({
+      status: "invalid",
+      issues: [
+        { code: "payment-total-mismatch", rowIndex: 0 },
+        { code: "opening-balance-unknown", rowIndex: 0 },
+      ],
+    });
+  });
+
+  it("finds repeated-record candidates without mistaking a two-column detail table for a schedule", async () => {
+    const source = `
+      <h1>Repayment forecast</h1>
+      <table>
+        <tr><th>Loan name</th><th>Value</th></tr>
+        <tr><td>Home loan</td><td>Example</td></tr>
+      </table>
+      <table>
+        <tr>
+          <th>Payment month</th><th>Principal component</th><th>Interest charge</th>
+          <th>Service charge</th><th>Total due</th><th>Remaining amount</th>
+        </tr>
+        <tr>
+          <td>Januar 2026</td><td>1 000,00</td><td>90,00</td>
+          <td>10,00</td><td>1 100,00</td><td>99 000,00</td>
+        </tr>
+        <tr>
+          <td>Februar 2026</td><td>1 000,00</td><td>89,00</td>
+          <td>10,00</td><td>1 099,00</td><td>98 000,00</td>
+        </tr>
+      </table>
+    `;
+    const parser = await import("../../src/domain/import/rogalandMortgageHtml.js");
+    const discoverCandidates = Reflect.get(
+      parser,
+      "discoverMortgageScheduleMappingCandidates"
+    );
+    expect(typeof discoverCandidates).toBe("function");
+    const candidates = Reflect.apply(discoverCandidates, undefined, [source, {
+      maxSourceCharacters: 10_000,
+      maxElements: 1_000,
+      maxDepth: 100,
+    }]);
+
+    expect(candidates).toEqual([{
+      tableIndex: 1,
+      sourceHeaders: [
+        "Payment month",
+        "Principal component",
+        "Interest charge",
+        "Service charge",
+        "Total due",
+        "Remaining amount",
+      ],
+      sampleRows: [
+        ["Januar 2026", "1 000,00", "90,00", "10,00", "1 100,00", "99 000,00"],
+        ["Februar 2026", "1 000,00", "89,00", "10,00", "1 099,00", "98 000,00"],
+      ],
+      recordCount: 2,
+      periodGrouping: "year-in-each-period",
+    }]);
+  });
+
+  it("rejects a saved header mapping when its assigned meaning becomes ambiguous", () => {
+    const ambiguousSchedule = `
+      <h1>Repayment forecast</h1>
+      <table>
+        <tr>
+          <th>Payment month</th><th>Principal component</th><th>Interest charge</th>
+          <th>Service charge</th><th>Total due</th><th>Total due</th><th>Remaining amount</th>
+        </tr>
+        <tr>
+          <td>Januar 2026</td><td>1 000,00</td><td>90,00</td><td>10,00</td>
+          <td>1 100,00</td><td>1 100,00</td><td>99 000,00</td>
+        </tr>
+      </table>
+    `;
+    const mapping = {
+      role: "schedule",
+      periodGrouping: "year-in-each-period",
+      sourceHeaders: [
+        "Payment month",
+        "Principal component",
+        "Interest charge",
+        "Service charge",
+        "Total due",
+        "Total due",
+        "Remaining amount",
+      ],
+      fieldHeaders: {
+        period: "Payment month",
+        principal: "Principal component",
+        interest: "Interest charge",
+        fee: "Service charge",
+        payment: "Total due",
+        closingBalance: "Remaining amount",
+      },
+    } as const;
+    const parsed = parseRogalandMortgageHtml(ambiguousSchedule, {
+      maxSourceCharacters: 10_000,
+      maxElements: 1_000,
+      maxDepth: 100,
+    }, mapping);
+
+    expect(parsed.parseStatus).toBe("unsupported");
+    expect(parsed.scheduleRows).toEqual([]);
+  });
+
+  it("rejects a saved header mapping when a required source meaning is missing", () => {
+    const incompatibleSchedule = `
+      <h1>Repayment forecast</h1>
+      <table>
+        <tr>
+          <th>Payment month</th><th>Principal component</th><th>Interest charge</th>
+          <th>Service charge</th><th>Amount due</th><th>Remaining amount</th>
+        </tr>
+        <tr>
+          <td>Januar 2026</td><td>1 000,00</td><td>90,00</td><td>10,00</td>
+          <td>1 100,00</td><td>99 000,00</td>
+        </tr>
+      </table>
+    `;
+    const mapping = {
+      role: "schedule",
+      periodGrouping: "year-in-each-period",
+      sourceHeaders: [
+        "Payment month",
+        "Principal component",
+        "Interest charge",
+        "Service charge",
+        "Amount due",
+        "Remaining amount",
+      ],
+      fieldHeaders: {
+        period: "Payment month",
+        principal: "Principal component",
+        interest: "Interest charge",
+        fee: "Service charge",
+        payment: "Total due",
+        closingBalance: "Remaining amount",
+      },
+    } as const;
+    const parsed = parseRogalandMortgageHtml(incompatibleSchedule, {
+      maxSourceCharacters: 10_000,
+      maxElements: 1_000,
+      maxDepth: 100,
+    }, mapping);
+
+    expect(parsed.parseStatus).toBe("unsupported");
+    expect(parsed.scheduleRows).toEqual([]);
+  });
+
+  it("rejects a saved mapping when the source period grouping changes", () => {
+    const mapping = {
+      role: "schedule",
+      periodGrouping: "verified-year-groups",
+      sourceHeaders: [
+        "Remaining amount",
+        "Total due",
+        "Payment month",
+        "Service charge",
+        "Interest charge",
+        "Principal component",
+      ],
+      fieldHeaders: {
+        period: "Payment month",
+        principal: "Principal component",
+        interest: "Interest charge",
+        fee: "Service charge",
+        payment: "Total due",
+        closingBalance: "Remaining amount",
+      },
+    } as const;
+    const parsed = parseRogalandMortgageHtml(`
+      <h1>Repayment forecast</h1>
+      <table>
+        <tr>
+          <th>Remaining amount</th><th>Total due</th><th>Payment month</th>
+          <th>Service charge</th><th>Interest charge</th><th>Principal component</th>
+        </tr>
+        <tr>
+          <td>99 000,00</td><td>1 100,00</td><td>January 2026</td>
+          <td>10,00</td><td>90,00</td><td>1 000,00</td>
+        </tr>
+      </table>
+    `, {
+      maxSourceCharacters: 10_000,
+      maxElements: 1_000,
+      maxDepth: 100,
+    }, mapping);
+
+    expect(parsed.parseStatus).toBe("unsupported");
+    expect(parsed.scheduleRows).toEqual([]);
   });
 
   it("replaces stored loan references with a keyed fingerprint", () => {

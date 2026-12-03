@@ -91,6 +91,13 @@ function invoke(channel: string, ...args: unknown[]): unknown {
   return handler({ sender: window.webContents, senderFrame: window.webContents.mainFrame }, ...args);
 }
 
+function getRecord(value: unknown, name: string): Record<string, unknown> {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`Expected ${name} to be an object.`);
+  }
+  return value as Record<string, unknown>;
+}
+
 function previewId(response: unknown): string {
   if (typeof response !== "object" || response === null ||
     !("ok" in response) || response.ok !== true ||
@@ -271,6 +278,20 @@ describe("Electron channel registration and live ledger wiring", () => {
         ],
       });
       expect(invoke("mortgageImport:listEvidenceSummaries")).toEqual([accepted]);
+      const undoPreview = getRecord(await invoke("mortgageImport:previewUndo", {
+        loanId: accepted.loanId,
+      }), "mortgage undo preview");
+      expect(undoPreview).toMatchObject({
+        selectedVersionId: expect.any(String),
+        restoredVersionId: null,
+      });
+      const undone = await invoke("mortgageImport:confirmUndo", {
+        previewId: undoPreview["previewId"],
+      });
+      expect(undone).toMatchObject({
+        kind: "undo",
+        restoredVersionId: null,
+      });
     } finally {
       if (dialogSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
       else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = dialogSetting;
@@ -388,6 +409,55 @@ describe("Electron channel registration and live ledger wiring", () => {
       expect(database.listCategories(householdId)).toContainEqual(expect.objectContaining({
         id: persisted.id, label: "Vehicle maintenance",
       }));
+    } finally {
+      database.close();
+    }
+  });
+
+  it("records and corrects effective-dated loan changes through trusted IPC", async () => {
+    createHousehold();
+    const database = createLocalLedgerDatabase({ dbPath });
+    try {
+      const loan = getRecord(await Promise.resolve(invoke("loanRegistry:create", {
+        label: "Synthetic mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 450,
+        termMonths: 240,
+        paymentAmountMinor: 60_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+      })), "created loan");
+      const loanId = String(loan["id"]);
+      const householdId = database.loadRuntimeMetadata()!.household.id;
+      const original = getRecord(await Promise.resolve(invoke("loanRegistry:recordChange", {
+        loanId,
+        effectiveDateIso: "2028-04-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      })), "loan change");
+      const correction = getRecord(await Promise.resolve(invoke("loanRegistry:correctChange", {
+        action: "supersede",
+        loanId,
+        targetEventId: original["id"],
+        effectiveDateIso: "2028-05-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
+      })), "loan change correction");
+
+      expect(original).toMatchObject({
+        loanId,
+        householdId,
+        effectiveDateIso: "2028-04-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      expect(correction).toMatchObject({
+        loanId,
+        correction: { action: "supersede", targetEventId: original["id"] },
+      });
+      await expect(Promise.resolve().then(() => invoke("loanRegistry:correctChange", {
+        action: "void",
+        loanId,
+        targetEventId: "missing-change",
+      }))).rejects.toThrow(/active loan change/i);
+      expect(database.listLoanChangeEvents(householdId, loanId)).toHaveLength(2);
     } finally {
       database.close();
     }

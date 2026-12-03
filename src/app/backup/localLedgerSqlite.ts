@@ -419,9 +419,15 @@ export function createLocalLedgerDatabase(
     listLoanRecords,
     appendLoanBalanceSnapshot,
     listLoanBalanceSnapshots,
+    appendLoanChangeEvent,
+    listLoanChangeEvents,
     getMortgageEvidenceRevision,
     appendMortgageEvidenceVersion,
+    listMortgageEvidenceLifecycleEvents,
+    undoMortgageEvidenceVersion,
     listMortgageEvidenceVersions,
+    saveMortgageBankLayoutMapping,
+    listMortgageBankLayoutMappings,
   } = createRegistryRepository(db, mortgageIdentityFingerprinter);
   const {
     saveAccountStatementCoveragePeriod,
@@ -483,7 +489,10 @@ export function createLocalLedgerDatabase(
       listHoldingRecords,
       listLoanRecords,
       listSourceOnlyLoanRecords,
+      listLoanChangeEvents,
       listMortgageEvidenceVersions,
+      listMortgageEvidenceLifecycleEvents,
+      listMortgageBankLayoutMappings,
       getReportingPeriodRule,
       listCategories,
     });
@@ -513,7 +522,10 @@ export function createLocalLedgerDatabase(
         DELETE FROM import_jobs;
         DELETE FROM merchant_category_rules;
         DELETE FROM loan_balance_snapshots;
+        DELETE FROM loan_change_events;
+        DELETE FROM mortgage_evidence_lifecycle_events;
         DELETE FROM mortgage_evidence_versions;
+        DELETE FROM mortgage_bank_layout_mappings;
         DELETE FROM source_only_loan_records;
         DELETE FROM loan_records;
         DELETE FROM holding_valuation_snapshots;
@@ -742,9 +754,15 @@ export function createLocalLedgerDatabase(
     listLoanRecords,
     appendLoanBalanceSnapshot,
     listLoanBalanceSnapshots,
+    appendLoanChangeEvent,
+    listLoanChangeEvents,
     getMortgageEvidenceRevision,
     appendMortgageEvidenceVersion,
+    listMortgageEvidenceLifecycleEvents,
+    undoMortgageEvidenceVersion,
     listMortgageEvidenceVersions,
+    saveMortgageBankLayoutMapping,
+    listMortgageBankLayoutMappings,
     createRecurringCommitment,
     updateRecurringCommitment,
     updateRecurringCommitmentAndDecision,

@@ -131,11 +131,29 @@ export function buildBackupSnapshot(input: LedgerSnapshotData): BackupSnapshot {
       left.recordedAtIso.localeCompare(right.recordedAtIso) ||
       left.id.localeCompare(right.id)
   );
+  const loanChangeEvents = [...(input.loanChangeEvents ?? [])].sort(
+    (left, right) =>
+      left.recordedAtIso.localeCompare(right.recordedAtIso) ||
+      left.id.localeCompare(right.id)
+  );
   const mortgageEvidenceVersions = [...(input.mortgageEvidenceVersions ?? [])].sort(
     (left, right) =>
       left.loanId.localeCompare(right.loanId) ||
       left.versionNumber - right.versionNumber ||
       left.id.localeCompare(right.id)
+  );
+  const mortgageEvidenceLifecycleEvents = [
+    ...(input.mortgageEvidenceLifecycleEvents ?? []),
+  ].sort(
+    (left, right) =>
+      left.recordedAtIso.localeCompare(right.recordedAtIso) ||
+      left.id.localeCompare(right.id)
+  );
+  const mortgageBankLayoutMappings = [
+    ...(input.mortgageBankLayoutMappings ?? []),
+  ].sort((left, right) =>
+    left.variantName.localeCompare(right.variantName) ||
+    left.id.localeCompare(right.id)
   );
   const recurringCommitments = [...(input.recurringCommitments ?? [])].sort(
     (left, right) => left.id.localeCompare(right.id)
@@ -180,7 +198,10 @@ export function buildBackupSnapshot(input: LedgerSnapshotData): BackupSnapshot {
     loanRecords,
     sourceOnlyLoanRecords,
     loanBalanceSnapshots,
+    loanChangeEvents,
     mortgageEvidenceVersions,
+    mortgageEvidenceLifecycleEvents,
+    mortgageBankLayoutMappings,
     recurringCommitments,
     recurringCommitmentPaymentLinks,
     recurringCommitmentDecisions,

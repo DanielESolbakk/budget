@@ -1,0 +1,298 @@
+import { describe, expect, it } from "vitest";
+import {
+  areMortgageEvidenceDocumentsEquivalent,
+  compareMortgageBankRefreshSnapshots,
+  type MortgageBankRefreshSnapshot,
+} from "../../src/domain/import/mortgageBankRefresh.js";
+import { getMortgageEvidenceLifecycleState } from "../../src/domain/import/mortgageEvidenceLifecycle.js";
+import type { MortgageEvidenceLifecycleEvent } from "../../src/shared/mortgageBankEvidence.js";
+import { parseRogalandMortgageHtml } from "../../src/domain/import/rogalandMortgageHtml.js";
+import { PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS } from "../../src/shared/mortgageBankEvidence.js";
+
+type MortgageBankRefreshRow = MortgageBankRefreshSnapshot["rows"][number];
+
+function monthlyRow(
+  year: number,
+  month: number,
+  values: Partial<Omit<MortgageBankRefreshRow, "period">> = {}
+): MortgageBankRefreshRow {
+  return {
+    period: { granularity: "monthly", year, month },
+    principalMinor: 1_000,
+    interestMinor: 90,
+    feeMinor: 10,
+    paymentMinor: 1_100,
+    projectedClosingBalanceMinor: 75_000,
+    ...values,
+  };
+}
+
+function annualRow(year: number): MortgageBankRefreshRow {
+  return {
+    period: { granularity: "annual", year },
+    principalMinor: 12_000,
+    interestMinor: 1_000,
+    feeMinor: 120,
+    paymentMinor: 13_120,
+    projectedClosingBalanceMinor: 63_000,
+  };
+}
+
+function snapshot(
+  sourceAsOfDateIso: string,
+  rows: readonly MortgageBankRefreshRow[]
+): MortgageBankRefreshSnapshot {
+  return {
+    identity: {
+      householdId: "household-synthetic",
+      loanId: "loan-synthetic",
+      loanReference: "part-1",
+      loanPartReference: "1",
+      currencyCode: "NOK",
+    },
+    sourceAsOfDateIso,
+    rows,
+  };
+}
+
+describe("mortgage bank refresh comparison", () => {
+  it("does not collapse evidence produced by a different parser interpretation", () => {
+    const parsedDocument = parseRogalandMortgageHtml(
+      "<h1>Lånedetaljer</h1><dl><dt>Restgjeld</dt><dd>99 000,00</dd></dl>",
+      PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS
+    );
+    const original = {
+      role: "details" as const,
+      sourceHashSha256: "a".repeat(64),
+      parserVersion: "parser-1",
+      parserLimits: PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
+      parsedDocument,
+    };
+    expect(areMortgageEvidenceDocumentsEquivalent(original, {
+      ...original,
+      sourceHashSha256: "b".repeat(64),
+      parserVersion: "parser-2",
+    })).toBe(false);
+  });
+
+  it("does not collapse different mappings when the mapped values happen to match", () => {
+    const source = `<h1>Nedbetalingsplan</h1><table>
+      <tr><th>Termin</th><th>Avdrag</th><th>Renter</th><th>Gebyr</th>
+      <th>Terminbeløp</th><th>Restgjeld</th></tr>
+      <tr><td>Januar 2026</td><td>100,00</td><td>100,00</td><td>0,00</td>
+      <td>200,00</td><td>900,00</td></tr></table>`;
+    const mapping = {
+      role: "schedule" as const,
+      periodGrouping: "year-in-each-period" as const,
+      sourceHeaders: ["Termin", "Avdrag", "Renter", "Gebyr", "Terminbeløp", "Restgjeld"],
+      fieldHeaders: {
+        period: "Termin", principal: "Avdrag", interest: "Renter",
+        fee: "Gebyr", payment: "Terminbeløp", closingBalance: "Restgjeld",
+      },
+    };
+    const original = {
+      role: "schedule" as const,
+      sourceHashSha256: "a".repeat(64),
+      parserVersion: "parser-1",
+      parserLimits: PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
+      parsedDocument: parseRogalandMortgageHtml(source, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS, mapping),
+    };
+    const remapped = parseRogalandMortgageHtml(source, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS, {
+      ...mapping,
+      fieldHeaders: { ...mapping.fieldHeaders, principal: "Renter", interest: "Avdrag" },
+    });
+    expect(areMortgageEvidenceDocumentsEquivalent(original, {
+      ...original,
+      sourceHashSha256: "b".repeat(64),
+      parsedDocument: remapped,
+    })).toBe(false);
+  });
+
+  it("keeps elapsed periods distinct from lost future coverage when comparable values agree", () => {
+    const previous = snapshot("2026-01-01", [
+      monthlyRow(2026, 1),
+      monthlyRow(2027, 1),
+      monthlyRow(2028, 1),
+      monthlyRow(2028, 3),
+    ]);
+    const candidate = snapshot("2028-01-01", [
+      monthlyRow(2028, 1),
+      monthlyRow(2028, 2),
+    ]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "comparable",
+      unchangedPeriods: ["2028-01"],
+      changedPeriods: [],
+      addedFutureCoverage: ["2028-02"],
+      expiredPriorCoverage: ["2026-01", "2027-01"],
+      missingFutureCoverage: ["2028-03"],
+      granularityChanges: [],
+    });
+  });
+
+  describe("mortgage evidence lifecycle", () => {
+    it("restores the previous selected version on undo without toggling on a repeat", () => {
+      const acceptA: MortgageEvidenceLifecycleEvent = {
+        kind: "accept",
+        id: "accept-a",
+        loanId: "loan-a",
+        householdId: "household-a",
+        versionId: "version-a",
+        previousVersionId: null,
+        previousAcceptanceEventId: null,
+        recordedAtIso: "2028-01-01T09:00:00.000Z",
+        continuityDecision: { kind: "new-baseline" },
+        acceptanceScope: {
+          documentRoles: ["schedule"],
+          schedulePeriodKeys: ["monthly:2028-01"],
+        },
+      };
+      const acceptB: MortgageEvidenceLifecycleEvent = {
+        ...acceptA,
+        id: "accept-b",
+        versionId: "version-b",
+        previousVersionId: "version-a",
+        previousAcceptanceEventId: acceptA.id,
+        recordedAtIso: "2028-02-01T09:00:00.000Z",
+        continuityDecision: { kind: "same-loan" },
+      };
+      const undoB: MortgageEvidenceLifecycleEvent = {
+        kind: "undo",
+        id: "undo-b",
+        loanId: "loan-a",
+        householdId: "household-a",
+        targetAcceptanceEventId: acceptB.id,
+        restoredVersionId: "version-a",
+        restoredAcceptanceEventId: acceptA.id,
+        recordedAtIso: "2028-02-02T09:00:00.000Z",
+      };
+
+      expect(getMortgageEvidenceLifecycleState([acceptA, acceptB, undoB], "loan-a")).toEqual({
+        selectedVersionId: "version-a",
+        activeAcceptanceEventId: acceptA.id,
+        undoneAcceptanceEventIds: [acceptB.id],
+      });
+      expect(getMortgageEvidenceLifecycleState([
+        acceptA,
+        acceptB,
+        undoB,
+        { ...undoB, id: "repeat-undo-b", recordedAtIso: "2028-02-03T09:00:00.000Z" },
+      ], "loan-a")).toEqual({
+        selectedVersionId: "version-a",
+        activeAcceptanceEventId: acceptA.id,
+        undoneAcceptanceEventIds: [acceptB.id],
+      });
+    });
+  });
+
+  it("reports a changed field for an otherwise comparable monthly period", () => {
+    const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+    const candidate = snapshot("2028-01-01", [
+      monthlyRow(2028, 1, { paymentMinor: 1_200 }),
+    ]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "comparable",
+      unchangedPeriods: [],
+      changedPeriods: [{ period: "2028-01", fields: ["paymentMinor"] }],
+      addedFutureCoverage: [],
+      expiredPriorCoverage: [],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+
+  it("reports a granularity change instead of treating annual and monthly rows as raw deltas", () => {
+    const previous = snapshot("2028-01-01", [
+      monthlyRow(2028, 1),
+      monthlyRow(2028, 2),
+    ]);
+    const candidate = snapshot("2028-01-01", [annualRow(2028)]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "no-comparable-overlap",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: [],
+      expiredPriorCoverage: [],
+      missingFutureCoverage: [],
+      granularityChanges: [{ year: 2028, previous: "monthly", current: "annual" }],
+    });
+  });
+
+  it("reports missing future coverage without inventing payments when periods do not overlap", () => {
+    const previous = snapshot("2026-01-01", [monthlyRow(2026, 1)]);
+    const candidate = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "no-comparable-overlap",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: ["2028-01"],
+      expiredPriorCoverage: ["2026-01"],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+
+  it("blocks comparison when confirmed loan identity or currency differs", () => {
+    const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+    const candidate = {
+      ...snapshot("2028-01-01", [monthlyRow(2028, 1)]),
+      identity: {
+        householdId: "household-synthetic",
+        loanId: "loan-synthetic",
+        loanReference: "part-2",
+        loanPartReference: "1",
+        currencyCode: "NOK",
+      },
+    };
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "identity-conflict",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: [],
+      expiredPriorCoverage: [],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+
+  it("requires a new baseline when the confirmed loan part changes", () => {
+    const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+    const candidate = {
+      ...snapshot("2028-02-01", [monthlyRow(2028, 1)]),
+      identity: {
+        ...previous.identity,
+        loanPartReference: "2",
+      },
+    };
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "identity-conflict",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: [],
+      expiredPriorCoverage: [],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+
+  it("does not classify coverage using an impossible source date", () => {
+    const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
+    const candidate = snapshot("2028-02-30", [monthlyRow(2028, 1)]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
+      status: "identity-unavailable",
+      unchangedPeriods: [],
+      changedPeriods: [],
+      addedFutureCoverage: [],
+      expiredPriorCoverage: [],
+      missingFutureCoverage: [],
+      granularityChanges: [],
+    });
+  });
+});

@@ -1,8 +1,13 @@
-import type { MortgageImportTarget } from "../../src/shared/mortgageBankEvidence.js";
-import { createMortgageEvidenceAcceptanceSummary } from "../../src/app/mortgageBankImportService.js";
+import type {
+  MortgageEvidenceContinuityDecision,
+  MortgageImportTarget,
+} from "../../src/shared/mortgageBankEvidence.js";
+import { isIsoCalendarDate } from "../../src/domain/date/calendarDate.js";
 import { isCurrencyCode } from "../../src/domain/types.js";
+import { validateMortgageScheduleHeaderMapping } from "../../src/domain/import/rogalandMortgageHtml.js";
 import type { LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
+import type { MortgageScheduleHeaderMapping } from "../../src/shared/mortgageBankEvidence.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -56,6 +61,7 @@ function parseAcceptInput(value: unknown): {
   previewId: string;
   acceptPartial: boolean;
   acknowledgeTermDifferences: boolean;
+  continuityDecision?: MortgageEvidenceContinuityDecision;
 } {
   if (!isRecord(value)) throw new Error("Mortgage acceptance request must be an object.");
   const acceptPartial = value["acceptPartial"] ?? false;
@@ -64,11 +70,49 @@ function parseAcceptInput(value: unknown): {
   if (typeof acknowledgeTermDifferences !== "boolean") {
     throw new Error("acknowledgeTermDifferences must be a boolean.");
   }
+  const continuityDecision = parseContinuityDecision(value["continuityDecision"]);
   return {
     previewId: parseNonEmptyString(value["previewId"], "previewId"),
     acceptPartial,
     acknowledgeTermDifferences,
+    ...(continuityDecision === undefined ? {} : { continuityDecision }),
   };
+}
+
+function parseContinuityDecision(value: unknown): MortgageEvidenceContinuityDecision | undefined {
+  if (value === undefined) return undefined;
+  if (!isRecord(value)) throw new Error("continuityDecision must be an object.");
+  if (value["kind"] === "new-baseline" || value["kind"] === "same-loan") {
+    return { kind: value["kind"] };
+  }
+  if (value["kind"] === "replacement") {
+    const effectiveDateIso = parseNonEmptyString(value["effectiveDateIso"], "effectiveDateIso");
+    if (!isIsoCalendarDate(effectiveDateIso)) {
+      throw new Error("effectiveDateIso must be a calendar date.");
+    }
+    return {
+      kind: "replacement",
+      replacedLoanId: parseNonEmptyString(value["replacedLoanId"], "replacedLoanId"),
+      effectiveDateIso,
+    };
+  }
+  if (value["kind"] === "additional-borrowing") {
+    return {
+      kind: "additional-borrowing",
+      relatedLoanId: parseNonEmptyString(value["relatedLoanId"], "relatedLoanId"),
+    };
+  }
+  throw new Error("continuityDecision kind is unsupported.");
+}
+
+function parseLoanIdInput(value: unknown): { loanId: string } {
+  if (!isRecord(value)) throw new Error("Mortgage undo preview request must be an object.");
+  return { loanId: parseNonEmptyString(value["loanId"], "loanId") };
+}
+
+function parseUndoPreviewIdInput(value: unknown): { previewId: string } {
+  if (!isRecord(value)) throw new Error("Mortgage undo confirmation request must be an object.");
+  return { previewId: parseNonEmptyString(value["previewId"], "previewId") };
 }
 
 function parseAttachmentConfirmationInput(value: unknown): {
@@ -83,6 +127,29 @@ function parseAttachmentConfirmationInput(value: unknown): {
   return {
     previewId: parseNonEmptyString(value["previewId"], "previewId"),
     acknowledgeUnavailableIdentity,
+  };
+}
+
+function parseScheduleMappingInput(value: unknown): {
+  previewId: string;
+  sourceIndex: number;
+  variantName: string;
+  mapping: MortgageScheduleHeaderMapping;
+} {
+  if (!isRecord(value)) throw new Error("Mortgage schedule mapping request must be an object.");
+  const sourceIndex = value["sourceIndex"];
+  if (
+    typeof sourceIndex !== "number" ||
+    !Number.isSafeInteger(sourceIndex) ||
+    sourceIndex < 0
+  ) {
+    throw new Error("sourceIndex must be a non-negative safe integer.");
+  }
+  return {
+    previewId: parseNonEmptyString(value["previewId"], "previewId"),
+    sourceIndex,
+    variantName: parseNonEmptyString(value["variantName"], "variantName"),
+    mapping: validateMortgageScheduleHeaderMapping(value["mapping"]),
   };
 }
 
@@ -138,23 +205,63 @@ export function registerMortgageImportChannels({
     );
   });
 
-  ipcMain.handle("mortgageImport:acceptPreview", (event, input: unknown) => {
+  ipcMain.handle("mortgageImport:applyScheduleMapping", async (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    const request = parseScheduleMappingInput(input);
+    return ledgerOperationCoordinator.runExclusive(async () => {
+      const preview = await mortgageBankImportService.applyScheduleMapping(request);
+      runtimeState.ledgerGeneration += 1;
+      return preview;
+    });
+  });
+
+  ipcMain.handle("mortgageImport:acceptPreview", async (event, input: unknown) => {
     assertTrustedRenderer(event);
     const request = parseAcceptInput(input);
-    return ledgerOperationCoordinator.runExclusive(() => {
+    return ledgerOperationCoordinator.runExclusive(async () => {
+      await mortgageBankImportService.revalidatePreview(request.previewId);
       const evidence = mortgageBankImportService.acceptPreview(
         request.previewId,
         request.acceptPartial,
-        request.acknowledgeTermDifferences
+        request.acknowledgeTermDifferences,
+        request.continuityDecision
       );
       runtimeState.ledgerGeneration += 1;
-      return createMortgageEvidenceAcceptanceSummary(evidence);
+      const summary = mortgageBankImportService.listEvidenceSummaries()
+        .find((candidate) => candidate.id === evidence.id);
+      if (summary === undefined) {
+        throw new Error("Mortgage evidence was saved but its summary could not be loaded.");
+      }
+      return summary;
     });
   });
 
   ipcMain.handle("mortgageImport:cancelPreview", (event, previewId: unknown): boolean => {
     assertTrustedRenderer(event);
     return mortgageBankImportService.cancelPreview(
+      parseNonEmptyString(previewId, "previewId")
+    );
+  });
+
+  ipcMain.handle("mortgageImport:previewUndo", (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    const request = parseLoanIdInput(input);
+    return mortgageBankImportService.previewUndo(request.loanId);
+  });
+
+  ipcMain.handle("mortgageImport:confirmUndo", (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    const request = parseUndoPreviewIdInput(input);
+    return ledgerOperationCoordinator.runExclusive(() => {
+      const undo = mortgageBankImportService.confirmUndo(request.previewId);
+      runtimeState.ledgerGeneration += 1;
+      return undo;
+    });
+  });
+
+  ipcMain.handle("mortgageImport:cancelUndoPreview", (event, previewId: unknown): boolean => {
+    assertTrustedRenderer(event);
+    return mortgageBankImportService.cancelUndoPreview(
       parseNonEmptyString(previewId, "previewId")
     );
   });

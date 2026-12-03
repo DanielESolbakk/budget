@@ -251,6 +251,23 @@ describe("renderer budget API resolution", () => {
       target: { kind: "existing", loanId: "preview-loan" },
       requestId: "preview-request",
     })],
+    ["mortgage schedule mapping", (api: BudgetApi) => api.mortgageImport.applyScheduleMapping({
+      previewId: "preview-id",
+      sourceIndex: 0,
+      variantName: "Synthetic layout",
+      mapping: {
+        role: "schedule",
+        periodGrouping: "year-in-each-period",
+        sourceHeaders: ["Period", "Principal", "Interest", "Payment", "Closing balance"],
+        fieldHeaders: {
+          period: "Period",
+          principal: "Principal",
+          interest: "Interest",
+          payment: "Payment",
+          closingBalance: "Closing balance",
+        },
+      },
+    })],
     ["mortgage identity disclosure", (api: BudgetApi) =>
       api.mortgageImport.revealAttachmentIdentity("preview-id")],
     ["mortgage attachment confirmation", (api: BudgetApi) =>
@@ -261,6 +278,17 @@ describe("renderer budget API resolution", () => {
     ["CSV profiles", (api: BudgetApi) => api.import.profiles.list()],
     ["import cancellation", (api: BudgetApi) => api.import.cancelPreview("synthetic-request")],
     ["source-only loan records", (api: BudgetApi) => api.loanRegistry.listSourceOnly()],
+    ["loan change history", (api: BudgetApi) => api.loanRegistry.listChanges("preview-loan")],
+    ["loan change recording", (api: BudgetApi) => api.loanRegistry.recordChange({
+      loanId: "preview-loan",
+      effectiveDateIso: "2028-04-01",
+      change: { kind: "extra-repayment", amountMinor: 10_000 },
+    })],
+    ["loan change correction", (api: BudgetApi) => api.loanRegistry.correctChange({
+      action: "void",
+      loanId: "preview-loan",
+      targetEventId: "preview-change",
+    })],
     ["saved ledger views", (api: BudgetApi) => api.ledger.savedViews.list()],
     ["review history", (api: BudgetApi) => api.review.history.corrections()],
     ["backup catalog", (api: BudgetApi) => api.backup.listSnapshots()],

@@ -297,6 +297,46 @@
   font-size: 0.9rem;
 }
 
+.loan-mortgage-layout-mapping {
+  display: grid;
+  min-width: 0;
+  gap: 0.7rem;
+  margin-block: 0.9rem;
+  border-block-start: 1px solid var(--household-border);
+  padding-block-start: 0.8rem;
+}
+
+.household-workspace .loan-mortgage-layout-mapping h6 {
+  margin: 0;
+}
+
+.loan-mortgage-layout-mapping > label {
+  display: grid;
+  grid-template-columns: minmax(8rem, 0.4fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 0.65rem;
+}
+
+.loan-mortgage-layout-mapping-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 0.65rem;
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.loan-mortgage-layout-mapping-fields legend {
+  margin-bottom: 0.55rem;
+  color: var(--household-muted);
+}
+
+.loan-mortgage-layout-mapping-fields label {
+  display: grid;
+  align-content: start;
+  gap: 0.3rem;
+}
+
 .household-workspace .loan-mortgage-import-review-link {
   display: inline-flex;
   min-height: 44px;
@@ -337,6 +377,101 @@
   padding: 0.45rem 0;
   border-bottom: 1px solid var(--household-border);
   overflow-wrap: anywhere;
+}
+
+.loan-mortgage-refresh-comparison,
+.loan-mortgage-continuity-decision {
+  min-width: 0;
+  margin-top: 0.85rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 0.75rem;
+}
+
+.household-workspace .loan-mortgage-refresh-comparison h6 {
+  margin: 0 0 0.6rem;
+  color: var(--household-ink);
+  font-size: 0.9rem;
+}
+
+.loan-mortgage-accepted-scope {
+  min-width: 0;
+  margin-top: 0.8rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 0.7rem;
+}
+
+.household-workspace .loan-mortgage-accepted-scope h6 {
+  margin: 0 0 0.45rem;
+  color: var(--household-ink);
+  font-size: 0.9rem;
+}
+
+.loan-mortgage-accepted-scope p {
+  margin: 0.35rem 0;
+  overflow-wrap: anywhere;
+}
+
+.loan-mortgage-refresh-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--household-border);
+  border-radius: 6px;
+}
+
+.loan-mortgage-refresh-table-wrap table {
+  width: 100%;
+  min-width: 34rem;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-mortgage-refresh-table-wrap th,
+.loan-mortgage-refresh-table-wrap td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--household-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.loan-mortgage-refresh-table-wrap thead th {
+  color: var(--household-ink);
+  background: var(--panel-soft);
+  font-weight: 700;
+}
+
+.loan-mortgage-refresh-table-wrap tbody tr:last-child > * {
+  border-bottom: 0;
+}
+
+.loan-mortgage-continuity-decision {
+  display: grid;
+  gap: 0.45rem;
+  border: 1px solid var(--household-border);
+  border-radius: 6px;
+  padding: 0.85rem;
+}
+
+.loan-mortgage-continuity-decision > label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.55rem;
+  color: var(--household-ink);
+}
+
+.loan-mortgage-continuity-decision input[type="radio"] {
+  width: auto;
+}
+
+.loan-mortgage-continuity-fields {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.25rem 0 0.5rem 1.65rem;
+}
+
+.loan-mortgage-continuity-fields input,
+.loan-mortgage-continuity-fields select {
+  min-height: 44px;
 }
 
 .loan-mortgage-import-checkpoints {
@@ -457,6 +592,68 @@
 .loan-mortgage-evidence-history > li {
   margin-top: 0.45rem;
   overflow-wrap: anywhere;
+}
+
+.loan-mortgage-evidence-undo {
+  margin-top: 0.75rem;
+}
+
+.loan-mortgage-evidence-undo-review {
+  margin-top: 0.65rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 0.65rem;
+}
+
+.household-workspace .loan-mortgage-evidence-undo-review h5 {
+  margin: 0 0 0.5rem;
+  color: var(--household-ink);
+}
+
+.loan-mortgage-evidence-undo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
+.loan-change-history-panel {
+  min-width: 0;
+  margin-top: 0.85rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 0.85rem;
+}
+
+.household-workspace .loan-change-history-panel h5 {
+  margin: 0 0 0.65rem;
+  color: var(--household-ink);
+  font-size: 1rem;
+}
+
+.loan-change-history {
+  margin: 0 0 0.75rem;
+  padding-left: 1.25rem;
+}
+
+.loan-change-history > li {
+  padding: 0.45rem 0;
+  border-bottom: 1px solid var(--household-border);
+  overflow-wrap: anywhere;
+}
+
+.loan-change-history > li p {
+  margin: 0.2rem 0;
+}
+
+.loan-change-form {
+  display: grid;
+  max-width: 38rem;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
+}
+
+.loan-change-form .loan-field input,
+.loan-change-form .loan-field select {
+  min-height: 44px;
 }
 
 .household-workspace .holding-record {

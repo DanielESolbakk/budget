@@ -195,6 +195,69 @@ export interface LoanBalanceInput {
   amountMinor: number;
 }
 
+export type LoanChangeDetails =
+  | {
+      kind: "rate-change";
+      annualInterestRateBasisPoints: number;
+    }
+  | {
+      kind: "extra-repayment";
+      amountMinor: number;
+    }
+  | {
+      kind: "refinancing";
+      replacementLoanId: string | null;
+      settlementAmountMinor: number | null;
+    }
+  | {
+      kind: "early-payoff";
+      payoffAmountMinor: number | null;
+    };
+
+export interface LoanChangeInput {
+  loanId: string;
+  effectiveDateIso: string;
+  change: LoanChangeDetails;
+}
+
+export interface LoanChangeRecordBase {
+  id: string;
+  loanId: string;
+  householdId: string;
+  recordedAtIso: string;
+}
+
+export type LoanChangeRecord = LoanChangeRecordBase &
+  LoanChangeInput & {
+    correction?: {
+      action: "supersede";
+      targetEventId: string;
+    };
+  };
+
+export interface LoanChangeVoidRecord extends LoanChangeRecordBase {
+  correction: {
+    action: "void";
+    targetEventId: string;
+  };
+}
+
+export type LoanChangeCorrectionInput =
+  | {
+      action: "supersede";
+      loanId: string;
+      targetEventId: string;
+      effectiveDateIso: string;
+      change: LoanChangeDetails;
+    }
+  | {
+      action: "void";
+      loanId: string;
+      targetEventId: string;
+    };
+
+export type LoanChangeHistoryEntry = LoanChangeRecord | LoanChangeVoidRecord;
+
 export interface LoanResponsibilityShareUpdateInput {
   loanId: string;
   responsibilityShareBasisPoints: number;

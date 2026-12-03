@@ -7,6 +7,10 @@ import {
 import { validateLoanResponsibilityShareUpdate, validatePropertyOwnershipShareUpdate } from "../../src/domain/householdShareValidation.js";
 import { validateLoanBalanceInput, validateLoanRecordInput } from "../../src/domain/loanRecordValidation.js";
 import {
+  validateLoanChangeCorrectionInput,
+  validateLoanChangeInput,
+} from "../../src/domain/loanChangeEvents.js";
+import {
   validatePropertyLabelUpdateInput,
   validatePropertyRecordInput,
   validatePropertyValuationCorrectionInput,
@@ -19,6 +23,10 @@ import type {
   HoldingWithValuations,
   LoanBalanceInput,
   LoanBalanceSnapshot,
+  LoanChangeCorrectionInput,
+  LoanChangeHistoryEntry,
+  LoanChangeInput,
+  LoanChangeRecord,
   LoanRecord,
   LoanWithBalances,
   PropertyRecord,
@@ -27,6 +35,11 @@ import type {
   SourceOnlyLoanRecord,
 } from "../../src/domain/types.js";
 import type { LedgerChannelContext } from "./context.js";
+import { parseNonEmptyString } from "./validation.js";
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export function registerRegistriesChannels({
   ipcMain,
@@ -83,6 +96,38 @@ export function registerRegistriesChannels({
       assertTrustedRenderer(event);
       const validated: LoanBalanceInput = validateLoanBalanceInput(input);
       return ledgerOperationCoordinator.runExclusive(() => loanRegistry.appendBalance(validated));
+    }
+  );
+
+  ipcMain.handle("loanRegistry:listChanges", (event, loanId: unknown): LoanChangeHistoryEntry[] => {
+    assertTrustedRenderer(event);
+    return loanRegistry.listChanges(parseNonEmptyString(loanId, "loanId"));
+  });
+
+  ipcMain.handle(
+    "loanRegistry:recordChange",
+    (event, input: unknown): Promise<LoanChangeRecord> => {
+      assertTrustedRenderer(event);
+      const validated: LoanChangeInput = validateLoanChangeInput(input);
+      return ledgerOperationCoordinator.runExclusive(() => loanRegistry.recordChange(validated));
+    }
+  );
+
+  ipcMain.handle(
+    "loanRegistry:correctChange",
+    (event, input: unknown): Promise<LoanChangeHistoryEntry> => {
+      assertTrustedRenderer(event);
+    if (!isRecord(input)) {
+        throw new Error("Loan change correction request must be an object.");
+      }
+    const loanId = parseNonEmptyString(input["loanId"], "loanId");
+      return ledgerOperationCoordinator.runExclusive(() => {
+        const validated: LoanChangeCorrectionInput = validateLoanChangeCorrectionInput(
+          input,
+          loanRegistry.listChanges(loanId)
+        );
+        return loanRegistry.correctChange(validated);
+      });
     }
   );
 

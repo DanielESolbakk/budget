@@ -44,6 +44,10 @@ import type {
   ImportReviewItem,
   LoanBalanceInput,
   LoanBalanceSnapshot,
+  LoanChangeCorrectionInput,
+  LoanChangeHistoryEntry,
+  LoanChangeInput,
+  LoanChangeRecord,
   LoanRecord,
   LoanRecordInput,
   LoanResponsibilityShareUpdateInput,
@@ -88,8 +92,12 @@ import type {
 import type { TransactionCategoryAllocationUpdateResult } from "../domain/ledger/transactionAllocations.js";
 import type {
   MortgageBankImportPreview,
+  MortgageEvidenceContinuityDecision,
   MortgageEvidenceAcceptanceSummary,
+  MortgageEvidenceUndoEvent,
+  MortgageEvidenceUndoPreview,
   MortgageImportTarget,
+  MortgageScheduleHeaderMapping,
 } from "../shared/mortgageBankEvidence.js";
 import type {
   TransactionCategoryEditContext,
@@ -171,6 +179,12 @@ export interface MortgageImportApi {
     target: MortgageImportTarget;
     requestId: string;
   }) => Promise<MortgageBankImportPreview | null>;
+  applyScheduleMapping: (input: {
+    previewId: string;
+    sourceIndex: number;
+    variantName: string;
+    mapping: MortgageScheduleHeaderMapping;
+  }) => Promise<MortgageBankImportPreview>;
   revealAttachmentIdentity: (previewId: string) => Promise<MortgageBankImportPreview>;
   confirmAttachment: (
     previewId: string,
@@ -179,9 +193,13 @@ export interface MortgageImportApi {
   acceptPreview: (
     previewId: string,
     acceptPartial?: boolean,
-    acknowledgeTermDifferences?: boolean
+    acknowledgeTermDifferences?: boolean,
+    continuityDecision?: MortgageEvidenceContinuityDecision
   ) => Promise<MortgageEvidenceAcceptanceSummary>;
   cancelPreview: (previewId: string) => Promise<boolean>;
+  previewUndo: (loanId: string) => Promise<MortgageEvidenceUndoPreview>;
+  confirmUndo: (previewId: string) => Promise<MortgageEvidenceUndoEvent>;
+  cancelUndoPreview: (previewId: string) => Promise<boolean>;
   listEvidenceSummaries: () => Promise<MortgageEvidenceAcceptanceSummary[]>;
 }
 
@@ -311,6 +329,9 @@ export interface LoanRegistryApi {
   create: (input: LoanRecordInput) => Promise<LoanRecord>;
   updateResponsibilityShare: (input: LoanResponsibilityShareUpdateInput) => Promise<LoanRecord>;
   appendBalance: (input: LoanBalanceInput) => Promise<LoanBalanceSnapshot>;
+  listChanges: (loanId: string) => Promise<LoanChangeHistoryEntry[]>;
+  recordChange: (input: LoanChangeInput) => Promise<LoanChangeRecord>;
+  correctChange: (input: LoanChangeCorrectionInput) => Promise<LoanChangeHistoryEntry>;
 }
 
 export interface CategoriesApi {
@@ -487,6 +508,8 @@ const budgetApi: BudgetApi = {
   mortgageImport: {
     previewFiles: (input) =>
       ipcRenderer.invoke("mortgageImport:previewFiles", input),
+    applyScheduleMapping: (input) =>
+      ipcRenderer.invoke("mortgageImport:applyScheduleMapping", input),
     revealAttachmentIdentity: (previewId) =>
       ipcRenderer.invoke("mortgageImport:revealAttachmentIdentity", previewId),
     confirmAttachment: (previewId, acknowledgeUnavailableIdentity = false) =>
@@ -494,14 +517,26 @@ const budgetApi: BudgetApi = {
         previewId,
         acknowledgeUnavailableIdentity,
       }),
-    acceptPreview: (previewId, acceptPartial = false, acknowledgeTermDifferences = false) =>
+    acceptPreview: (
+      previewId,
+      acceptPartial = false,
+      acknowledgeTermDifferences = false,
+      continuityDecision
+    ) =>
       ipcRenderer.invoke("mortgageImport:acceptPreview", {
         previewId,
         acceptPartial,
         acknowledgeTermDifferences,
+        continuityDecision,
       }),
     cancelPreview: (previewId) =>
       ipcRenderer.invoke("mortgageImport:cancelPreview", previewId),
+    previewUndo: (loanId) =>
+      ipcRenderer.invoke("mortgageImport:previewUndo", { loanId }),
+    confirmUndo: (previewId) =>
+      ipcRenderer.invoke("mortgageImport:confirmUndo", { previewId }),
+    cancelUndoPreview: (previewId) =>
+      ipcRenderer.invoke("mortgageImport:cancelUndoPreview", previewId),
     listEvidenceSummaries: () =>
       ipcRenderer.invoke("mortgageImport:listEvidenceSummaries"),
   },
@@ -590,6 +625,12 @@ const budgetApi: BudgetApi = {
       ipcRenderer.invoke("loanRegistry:updateResponsibilityShare", input),
     appendBalance: (input: LoanBalanceInput): Promise<LoanBalanceSnapshot> =>
       ipcRenderer.invoke("loanRegistry:appendBalance", input),
+    listChanges: (loanId: string): Promise<LoanChangeHistoryEntry[]> =>
+      ipcRenderer.invoke("loanRegistry:listChanges", loanId),
+    recordChange: (input: LoanChangeInput): Promise<LoanChangeRecord> =>
+      ipcRenderer.invoke("loanRegistry:recordChange", input),
+    correctChange: (input: LoanChangeCorrectionInput): Promise<LoanChangeHistoryEntry> =>
+      ipcRenderer.invoke("loanRegistry:correctChange", input),
   },
   backup: {
     create: (outputPath: string): Promise<BackupSnapshotFileOutput> =>

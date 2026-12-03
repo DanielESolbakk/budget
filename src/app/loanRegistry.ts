@@ -11,12 +11,21 @@ import {
 import type {
   LoanBalanceInput,
   LoanBalanceSnapshot,
+  LoanChangeCorrectionInput,
+  LoanChangeHistoryEntry,
+  LoanChangeInput,
+  LoanChangeRecord,
+  LoanChangeVoidRecord,
   LoanRecord,
   LoanRecordInput,
   LoanResponsibilityShareUpdateInput,
   LoanWithBalances,
   SourceOnlyLoanRecord,
 } from "../domain/types.js";
+import {
+  validateLoanChangeCorrectionInput,
+  validateLoanChangeInput,
+} from "../domain/loanChangeEvents.js";
 
 export interface LoanRegistryOptions {
   createId?: () => string;
@@ -29,6 +38,9 @@ export interface LoanRegistry {
   listSourceOnly: () => SourceOnlyLoanRecord[];
   updateResponsibilityShare: (input: LoanResponsibilityShareUpdateInput) => LoanRecord;
   appendBalance: (input: LoanBalanceInput) => LoanBalanceSnapshot;
+  listChanges: (loanId: string) => LoanChangeHistoryEntry[];
+  recordChange: (input: LoanChangeInput) => LoanChangeRecord;
+  correctChange: (input: LoanChangeCorrectionInput) => LoanChangeHistoryEntry;
 }
 
 export function createLoanRegistry(
@@ -100,5 +112,75 @@ export function createLoanRegistry(
     return snapshot;
   }
 
-  return { list, create, listSourceOnly, updateResponsibilityShare, appendBalance };
+  function listChanges(loanId: string): LoanChangeHistoryEntry[] {
+    const householdId = currentHouseholdId();
+    const loan = database.listLoanRecords(householdId).find((record) => record.id === loanId);
+    if (loan === undefined) throw new Error(`Loan not found: ${loanId}`);
+    return database.listLoanChangeEvents(householdId, loanId);
+  }
+
+  function recordChange(input: LoanChangeInput): LoanChangeRecord {
+    const householdId = currentHouseholdId();
+    const validated = validateLoanChangeInput(input);
+    const loan = database.listLoanRecords(householdId)
+      .find((record) => record.id === validated.loanId);
+    if (loan === undefined) throw new Error(`Loan not found: ${validated.loanId}`);
+
+    const event: LoanChangeRecord = {
+      ...validated,
+      id: createId(),
+      householdId,
+      recordedAtIso: now().toISOString(),
+    };
+    database.appendLoanChangeEvent(event);
+    return event;
+  }
+
+  function correctChange(input: LoanChangeCorrectionInput): LoanChangeHistoryEntry {
+    const householdId = currentHouseholdId();
+    const validated = validateLoanChangeCorrectionInput(
+      input,
+      database.listLoanChangeEvents(householdId)
+    );
+    const loan = database.listLoanRecords(householdId)
+      .find((record) => record.id === validated.loanId);
+    if (loan === undefined) throw new Error(`Loan not found: ${validated.loanId}`);
+
+    const base = {
+      id: createId(),
+      loanId: validated.loanId,
+      householdId,
+      recordedAtIso: now().toISOString(),
+    };
+    const event: LoanChangeHistoryEntry = validated.action === "void"
+      ? {
+          ...base,
+          correction: {
+            action: "void",
+            targetEventId: validated.targetEventId,
+          },
+        } satisfies LoanChangeVoidRecord
+      : {
+          ...base,
+          effectiveDateIso: validated.effectiveDateIso,
+          change: validated.change,
+          correction: {
+            action: "supersede",
+            targetEventId: validated.targetEventId,
+          },
+        } satisfies LoanChangeRecord;
+    database.appendLoanChangeEvent(event);
+    return event;
+  }
+
+  return {
+    list,
+    create,
+    listSourceOnly,
+    updateResponsibilityShare,
+    appendBalance,
+    listChanges,
+    recordChange,
+    correctChange,
+  };
 }
