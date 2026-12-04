@@ -320,6 +320,103 @@ test("older evidence remains separate from the active dated plan", async ({
     .toContainText("Evidence version 1 will no longer be selected.");
 });
 
+test("contradictory paired source dates cannot replace accepted evidence", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await window.setViewportSize({ width: 390, height: 844 });
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Source date conflict mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const detailsPath = join(
+    fixtures,
+    "rogaland-2026-11-mortgage-details-dated.html"
+  );
+  const schedulePath = join(fixtures, "rogaland-2026-11-mortgage-schedule.html");
+  const conflictingSchedulePath = join(
+    dirname(databasePath),
+    "source-date-conflict-schedule.html"
+  );
+  writeFileSync(
+    conflictingSchedulePath,
+    readFileSync(schedulePath, "utf8").replace(
+      "<dt>Inngående saldo</dt><dd>100 000,00</dd>",
+      "<dt>Utskriftsdato</dt><dd>22.11.2026</dd>" +
+        "<dt>Inngående saldo</dt><dd>100 000,00</dd>"
+    ),
+    "utf8"
+  );
+  const setFiles = async (paths: readonly string[]) => electronApp.evaluate(
+    (_, selectedPaths: readonly string[]) => {
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+    },
+    paths
+  );
+  const loan = loans.loan("Source date conflict mortgage");
+  await loan.getByRole("button", {
+    name: "Import mortgage evidence",
+    exact: true,
+  }).click();
+  const importPanel = window.getByRole("region", {
+    name: "Mortgage evidence import for Source date conflict mortgage",
+    exact: true,
+  });
+  await setFiles([detailsPath, schedulePath]);
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  let preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Source date conflict mortgage",
+    exact: true,
+  });
+  await preview.getByRole("button", {
+    name: "Confirm attachment to Source date conflict mortgage",
+    exact: true,
+  }).click();
+  await preview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  }).click();
+  await expect(preview).toBeHidden();
+
+  await setFiles([detailsPath, conflictingSchedulePath]);
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Source date conflict mortgage",
+    exact: true,
+  });
+  await expect(preview).toContainText(
+    "Source dates conflict. Review the conflicting dates before accepting evidence."
+  );
+  await expect(preview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  })).toBeDisabled();
+  await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
+  const evidenceAfterConflict = await window.evaluate(() => (
+    globalThis as typeof globalThis & { budgetApi: BudgetApi }
+  ).budgetApi.mortgageImport.listEvidenceSummaries());
+  expect(evidenceAfterConflict).toMatchObject([
+    { versionNumber: 1, isActive: true },
+  ]);
+});
+
 test("loan change corrections stay visible and invalidate only affected evidence periods after reload", async ({
   appShell,
   electronApp,
@@ -794,6 +891,143 @@ test("undo review refreshes after a later balance entry and preserves the loan",
     (transaction) => transaction.id === protectedRecords.transactionId
   )).toBe(true);
   expect(protectedAfterUndo.checkpoints.some(
+    (checkpoint) => checkpoint.id === protectedRecords.checkpointId
+  )).toBe(true);
+});
+
+test("undoing a source-only first import preserves the loan and later protected data", async ({
+  appShell,
+  electronApp,
+  window,
+}) => {
+  await window.setViewportSize({ width: 390, height: 844 });
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  await electronApp.evaluate((_, paths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(paths);
+  }, [
+    join(fixtures, "rogaland-2026-11-mortgage-details.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ]);
+  const importPanel = window.getByRole("region", {
+    name: "Mortgage evidence import for an incomplete loan",
+    exact: true,
+  });
+  await window.getByRole("button", {
+    name: "Import as incomplete loan",
+    exact: true,
+  }).click();
+  await importPanel.getByLabel("Loan label", { exact: true })
+    .fill("Source-only undo mortgage");
+  await importPanel.getByLabel("Currency code", { exact: true }).fill("NOK");
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Source-only undo mortgage",
+    exact: true,
+  });
+  await preview.getByRole("button", {
+    name: "Confirm attachment to an incomplete loan",
+    exact: true,
+  }).click();
+  await preview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  }).click();
+  await expect(preview).toBeHidden();
+
+  const protectedRecords = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) {
+      throw new Error("Expected the local account fixture.");
+    }
+    const transaction = await api.import.addManualTransaction({
+      householdId: context.householdId,
+      accountId: account.id,
+      bookedAtIso: "2026-11-20",
+      amountMinor: -110_000,
+      merchantRaw: "Source-only protected payment",
+    });
+    if (!transaction.ok) {
+      throw new Error(`Protected transaction was not added: ${transaction.reason}`);
+    }
+    const checkpoint = await api.accountCoverage.appendCheckpoint({
+      id: "source-only-protected-checkpoint",
+      accountId: account.id,
+      dateIso: "2026-11-20",
+      currencyCode: account.currencyCode,
+      balanceMinor: 9_000_000,
+      source: "Synthetic protected checkpoint",
+      recordedAtIso: "2026-11-21T12:00:00.000Z",
+    });
+    const ledger = await api.ledger.list({ pageSize: 100 });
+    const checkpoints = await api.accountCoverage.listCheckpoints(account.id);
+    return {
+      accountId: account.id,
+      transactionId: transaction.transaction.id,
+      checkpointId: checkpoint.id,
+      bookedTransactions: ledger.totalCount,
+      accountCheckpoints: checkpoints.length,
+    };
+  });
+  const sourceOnly = loans.sourceOnlyLoans;
+  const evidencePanel = sourceOnly.getByRole("region", {
+    name: "Mortgage evidence for Source-only undo mortgage",
+    exact: true,
+  });
+  const reviewUndo = evidencePanel.getByRole("button", {
+    name: "Review mortgage evidence undo",
+    exact: true,
+  });
+  await reviewUndo.focus();
+  await window.keyboard.press("Enter");
+  const undoReview = evidencePanel.getByRole("region", {
+    name: "Mortgage evidence undo review",
+    exact: true,
+  });
+  await expect(undoReview).toContainText(
+    "No prior accepted evidence version will be selected."
+  );
+  await expect(undoReview).toContainText(
+    `Protected records in the household: ${protectedRecords.bookedTransactions} booked transaction${
+      protectedRecords.bookedTransactions === 1 ? "" : "s"
+    } and ${protectedRecords.accountCheckpoints} account checkpoint${
+      protectedRecords.accountCheckpoints === 1 ? "" : "s"
+    }.`
+  );
+  await undoReview.getByRole("button", {
+    name: "Confirm mortgage evidence undo",
+    exact: true,
+  }).click();
+  await expect(evidencePanel.getByRole("status")).toContainText(
+    "No active bank plan is selected"
+  );
+  await expect(sourceOnly).toContainText("Source-only undo mortgage");
+  const persisted = await window.evaluate(async (recordIds) => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const sourceOnlyLoans = await api.loanRegistry.listSourceOnly();
+    return {
+      evidence: await api.mortgageImport.listEvidenceSummaries(),
+      sourceOnlyLoans,
+      transactions: await api.review.list(),
+      checkpoints: await api.accountCoverage.listCheckpoints(recordIds.accountId),
+    };
+  }, protectedRecords);
+  expect(persisted.sourceOnlyLoans).toMatchObject([{
+    label: "Source-only undo mortgage",
+    recordStatus: "source-only",
+  }]);
+  expect(persisted.evidence).toMatchObject([{ isActive: false }]);
+  expect(persisted.transactions.some(
+    (transaction) => transaction.id === protectedRecords.transactionId
+  )).toBe(true);
+  expect(persisted.checkpoints.some(
     (checkpoint) => checkpoint.id === protectedRecords.checkpointId
   )).toBe(true);
 });
