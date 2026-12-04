@@ -1,4 +1,8 @@
-import { closeSync, fstatSync, ftruncateSync, openSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import {
+  closeSync, fsyncSync, fstatSync, ftruncateSync, openSync, realpathSync, renameSync, statSync, unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 import type { LocalLedgerDatabase } from "./backup/localLedgerContracts.js";
 
@@ -67,6 +71,49 @@ function fileIdentity(fd: number): string {
   return `${file.dev}:${file.ino}:${file.size}:${file.mtimeNs}`;
 }
 
+function replaceExistingExport(
+  outputPath: string,
+  expectedFileIdentity: string,
+  databaseFilePath: string | null,
+  contents: string
+): void {
+  function verifiedDestination(): string {
+    const fd = openSync(outputPath, "r");
+    try {
+      assertSafeDestination(fd, outputPath, databaseFilePath);
+      if (fileIdentity(fd) !== expectedFileIdentity) {
+        throw new Error("The destination changed after confirmation. Choose it again before replacing it.");
+      }
+      const target = realpathSync(outputPath);
+      assertSafeDestination(fd, target, databaseFilePath);
+      return target;
+    } finally {
+      closeSync(fd);
+    }
+  }
+
+  const target = verifiedDestination();
+  const temporaryPath = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`);
+  let temporaryExists = false;
+  try {
+    const fd = openSync(temporaryPath, "wx", 0o600);
+    temporaryExists = true;
+    try {
+      writeFileSync(fd, contents, "utf8");
+      fsyncSync(fd);
+    } finally {
+      closeSync(fd);
+    }
+    if (normalizedPath(verifiedDestination()) !== normalizedPath(target)) {
+      throw new Error("The destination changed after confirmation. Choose it again before replacing it.");
+    }
+    renameSync(temporaryPath, target);
+    temporaryExists = false;
+  } finally {
+    if (temporaryExists) unlinkSync(temporaryPath);
+  }
+}
+
 export function exportLoanHistoryToFile(
   ledger: LoanHistoryExportSource,
   outputPath: string,
@@ -100,29 +147,26 @@ export function exportLoanHistoryToFile(
       throw new Error("The active database and its journal files cannot be overwritten.");
     }
   }
+  const contents = `${JSON.stringify(bundle, null, 2)}\n`;
+  if (expectedFileIdentity !== undefined) {
+    replaceExistingExport(outputPath, expectedFileIdentity, ledger.databaseFilePath, contents);
+    return { outputPath, loanCount: loanRecords.length + sourceOnlyLoanRecords.length };
+  }
   let fd: number;
-  if (expectedFileIdentity === undefined) {
+  try {
+    fd = openSync(outputPath, "wx", 0o600);
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+    const existingFd = openSync(outputPath, "r");
     try {
-      fd = openSync(outputPath, "wx", 0o600);
-    } catch (error) {
-      if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
-      const existingFd = openSync(outputPath, "r");
-      try {
-        assertSafeDestination(existingFd, outputPath, ledger.databaseFilePath);
-        return { destinationExists: true, outputPath, fileIdentity: fileIdentity(existingFd) };
-      } finally {
-        closeSync(existingFd);
-      }
+      assertSafeDestination(existingFd, outputPath, ledger.databaseFilePath);
+      return { destinationExists: true, outputPath, fileIdentity: fileIdentity(existingFd) };
+    } finally {
+      closeSync(existingFd);
     }
-  } else {
-    fd = openSync(outputPath, "r+");
   }
   try {
     assertSafeDestination(fd, outputPath, ledger.databaseFilePath);
-    if (expectedFileIdentity !== undefined && fileIdentity(fd) !== expectedFileIdentity) {
-      throw new Error("The destination changed after confirmation. Choose it again before replacing it.");
-    }
-    const contents = `${JSON.stringify(bundle, null, 2)}\n`;
     writeFileSync(fd, contents, "utf8");
     ftruncateSync(fd, Buffer.byteLength(contents));
   } finally {

@@ -263,6 +263,7 @@ test.describe("Keyboard accessibility smoke", () => {
   }) => {
     const backupPath = join(dirname(databasePath), "keyboard-backup.json");
     const exportPath = join(dirname(databasePath), "keyboard-export.csv");
+    const loanExportPath = join(dirname(databasePath), "keyboard-loan-history.json");
     const snapshotPath = join(dirname(databasePath), "keyboard-restore.json");
     const snapshot = buildBackupSnapshot({
       household: {
@@ -323,9 +324,20 @@ test.describe("Keyboard accessibility smoke", () => {
     await window.keyboard.press("Enter");
     await expect(recovery.exportSuccess).toContainText(exportPath);
 
+    const loanExport = window.getByRole("region", { name: "Loan and mortgage history export" });
     await window.keyboard.press("Tab");
-  await expect(recovery.recentSnapshotsSummary).toBeFocused();
-  await window.keyboard.press("Tab");
+    const loanExportPathInput = loanExport.getByLabel("Destination path");
+    await expect(loanExportPathInput).toBeFocused();
+    await loanExportPathInput.fill(loanExportPath);
+    await window.keyboard.press("Tab");
+    await expect(loanExport.getByRole("button", { name: "Choose destination" })).toBeFocused();
+    await window.keyboard.press("Tab");
+    await expect(loanExport.getByRole("button", { name: "Export loan history JSON" })).toBeFocused();
+    await window.keyboard.press("Enter");
+    await expect(loanExport.getByRole("status")).toContainText(loanExportPath);
+    await window.keyboard.press("Tab");
+    await expect(recovery.recentSnapshotsSummary).toBeFocused();
+    await window.keyboard.press("Tab");
     await expect(recovery.restorePathInput).toBeFocused();
     await recovery.restorePathInput.fill(snapshotPath);
     await window.keyboard.press("Tab");

@@ -67,7 +67,7 @@ test("Household records and recovery tools occupy separate destinations", async 
   await expect(dataSafety.getByRole("region", { name: "Property registry" })).toHaveCount(0);
   await expect(dataSafety.getByRole("region", { name: "Loan registry" })).toHaveCount(0);
   await expect(dataSafety.getByRole("region", { name: "Backup" })).toBeVisible();
-  await expect(dataSafety.getByRole("region", { name: "Export" })).toBeVisible();
+  await expect(dataSafety.getByRole("region", { name: "Export", exact: true })).toBeVisible();
   await expect(dataSafety.getByRole("region", { name: "Restore Snapshot" })).toBeVisible();
 });
 
