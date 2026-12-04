@@ -273,6 +273,33 @@ describe("mortgage bank refresh comparison", () => {
     });
   });
 
+  it("does not compare annual totals when their covered intervals are unknown", () => {
+    const previous = snapshot("2028-01-01", [annualRow(2028)]);
+    const candidate = snapshot("2028-10-01", [{
+      ...annualRow(2028),
+      paymentMinor: 3_000,
+    }]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toMatchObject({
+      status: "no-comparable-overlap",
+      changedPeriods: [],
+      unchangedPeriods: [],
+      uncertainAnnualPeriods: ["2028"],
+    });
+  });
+
+  it("compares monthly overlap while reporting an uncertain annual interval", () => {
+    const previous = snapshot("2028-01-01", [annualRow(2028), monthlyRow(2028, 1)]);
+    const candidate = snapshot("2028-10-01", [annualRow(2028), monthlyRow(2028, 1)]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toMatchObject({
+      status: "comparable",
+      changedPeriods: [],
+      unchangedPeriods: ["2028-01"],
+      uncertainAnnualPeriods: ["2028"],
+    });
+  });
+
   it("reports missing future coverage without inventing payments when periods do not overlap", () => {
     const previous = snapshot("2026-01-01", [monthlyRow(2026, 1)]);
     const candidate = snapshot("2028-01-01", [monthlyRow(2028, 1)]);

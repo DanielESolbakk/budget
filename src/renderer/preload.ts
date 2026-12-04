@@ -11,7 +11,7 @@ import type {
   NokValuationReport,
 } from "../shared/dashboard.js";
 import type { ExportCsvSummary } from "../app/exportCsv.js";
-import type { LoanHistoryExportSummary } from "../app/exportLoanHistory.js";
+import type { LoanHistoryExportResult } from "../app/exportLoanHistory.js";
 import type {
   CsvImportPreviewResponse,
   CsvImportResponse,
@@ -166,7 +166,7 @@ export interface SetupApi {
 
 export interface ExportApi {
   writeLedgerCsv: (outputPath: string) => Promise<ExportCsvSummary>;
-  writeLoanHistoryJson: (outputPath: string) => Promise<LoanHistoryExportSummary>;
+  writeLoanHistoryJson: (outputPath: string, expectedFileIdentity?: string) => Promise<LoanHistoryExportResult>;
 }
 
 export interface FileDialogApi {
@@ -432,8 +432,8 @@ const budgetApi: BudgetApi = {
   export: {
     writeLedgerCsv: (outputPath: string): Promise<ExportCsvSummary> =>
       ipcRenderer.invoke("export:writeLedgerCsv", outputPath),
-    writeLoanHistoryJson: (outputPath: string): Promise<LoanHistoryExportSummary> =>
-      ipcRenderer.invoke("export:writeLoanHistoryJson", outputPath),
+    writeLoanHistoryJson: (outputPath: string, expectedFileIdentity?: string): Promise<LoanHistoryExportResult> =>
+      ipcRenderer.invoke("export:writeLoanHistoryJson", outputPath, expectedFileIdentity),
   },
   import: {
     cancelPreview: (requestId: string): Promise<boolean> =>

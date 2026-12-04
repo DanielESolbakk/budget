@@ -131,6 +131,11 @@ function mortgageRefreshRows(
       change: "Missing future coverage",
       details: "A future period in the previous schedule is absent.",
     })),
+    ...(comparison.uncertainAnnualPeriods ?? []).map((period) => ({
+      period,
+      change: "Annual coverage unknown",
+      details: "The covered intervals are unknown, so annual amounts cannot be compared.",
+    })),
     ...comparison.granularityChanges.map(({ year, previous, current }) => ({
       period: String(year),
       change: "Schedule precision changed",

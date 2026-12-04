@@ -686,7 +686,8 @@ test("uses saved currency only after confirming the sanitized Rogaland bank layo
     name: "Accept mortgage evidence",
     exact: true,
   }).click();
-  await expect(importPanel.getByRole("status")).toContainText("Evidence version 1 saved.");
+  await expect(importPanel.getByRole("status").filter({ hasText: "Evidence version 1 saved." }))
+    .toBeVisible();
 });
 
 test("shows and requires review of an unsupported source loan type", async ({
@@ -749,7 +750,8 @@ test("shows and requires review of an unsupported source loan type", async ({
   await acceptPartial.check();
   await expect(acceptButton).toBeEnabled();
   await acceptButton.click();
-  await expect(importPanel.getByRole("status")).toContainText("Evidence version 1 saved.");
+  await expect(importPanel.getByRole("status").filter({ hasText: "Evidence version 1 saved." }))
+    .toBeVisible();
 });
 
 test("an incomplete loan is created only when mortgage evidence is accepted", async ({

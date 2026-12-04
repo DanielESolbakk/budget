@@ -107,6 +107,7 @@ function LoanHistoryExportSection(): React.JSX.Element {
   const [outputPath, setOutputPath] = React.useState("");
   const [state, setState] = React.useState<
     | { status: "idle" | "choosing" | "pending" | "cancelled" }
+    | { status: "confirm-overwrite"; outputPath: string; fileIdentity: string }
     | { status: "success"; outputPath: string; loanCount: number }
     | { status: "error"; message: string }
   >({ status: "idle" });
@@ -127,12 +128,16 @@ function LoanHistoryExportSection(): React.JSX.Element {
     }
   }
 
-  async function exportHistory(): Promise<void> {
+  async function exportHistory(expectedFileIdentity?: string): Promise<void> {
     if (!outputPath.trim() || busy) return;
     setState({ status: "pending" });
     try {
-      const result = await window.budgetApi.export.writeLoanHistoryJson(outputPath.trim());
-      setState({ status: "success", ...result });
+      const result = await window.budgetApi.export.writeLoanHistoryJson(outputPath.trim(), expectedFileIdentity);
+      if ("destinationExists" in result) {
+        setState({ status: "confirm-overwrite", outputPath: result.outputPath, fileIdentity: result.fileIdentity });
+      } else {
+        setState({ status: "success", ...result });
+      }
     } catch (error: unknown) {
       setState({ status: "error", message: error instanceof Error ? error.message : "Unable to export loan history." });
     }
@@ -160,12 +165,21 @@ function LoanHistoryExportSection(): React.JSX.Element {
         <button type="button" className="action-secondary" onClick={() => void chooseDestination()} disabled={busy}>
           {state.status === "choosing" ? "Choosing destination..." : "Choose destination"}
         </button>
-        <button type="button" onClick={() => void exportHistory()} disabled={busy || !outputPath.trim()}>
+        <button type="button" onClick={() => void exportHistory()} disabled={busy || !outputPath.trim() || state.status === "confirm-overwrite"}>
           {state.status === "pending" ? "Exporting..." : "Export loan history JSON"}
         </button>
       </div>
       {state.status === "cancelled" && <p role="status">Export cancelled.</p>}
       {state.status === "pending" && <p role="status">Exporting loan history...</p>}
+      {state.status === "confirm-overwrite" && (
+        <div role="group" aria-label="Replace existing file">
+          <p>Replace the existing file at {state.outputPath}? Its current contents will be lost.</p>
+          <button type="button" onClick={() => void exportHistory(state.fileIdentity)}>Replace existing file</button>
+          <button type="button" className="action-secondary" onClick={() => setState({ status: "cancelled" })}>
+            Cancel replacement
+          </button>
+        </div>
+      )}
       {state.status === "success" && (
         <p role="status">Loan history exported to {state.outputPath} ({state.loanCount} loans).</p>
       )}

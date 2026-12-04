@@ -302,11 +302,16 @@ export function compareMortgageBankRefreshSnapshots(
   const addedFutureCoverage: string[] = [];
   const expiredPriorCoverage: string[] = [];
   const missingFutureCoverage: string[] = [];
+  const uncertainAnnualPeriods: string[] = [];
   const candidateAsOf = candidate.sourceAsOfDateIso;
 
   for (const [period, previousRow] of previousRows) {
     const candidateRow = candidateRows.get(period);
     if (candidateRow !== undefined) {
+      if (previousRow.period.granularity === "annual") {
+        uncertainAnnualPeriods.push(period);
+        continue;
+      }
       const changedFields = COMPARABLE_FIELDS.filter(
         (field) => previousRow[field] !== candidateRow[field]
       );
@@ -361,6 +366,9 @@ export function compareMortgageBankRefreshSnapshots(
     addedFutureCoverage: sort(addedFutureCoverage),
     expiredPriorCoverage: sort(expiredPriorCoverage),
     missingFutureCoverage: sort(missingFutureCoverage),
+    ...(uncertainAnnualPeriods.length === 0 ? {} : {
+      uncertainAnnualPeriods: sort(uncertainAnnualPeriods),
+    }),
     granularityChanges,
   };
 }

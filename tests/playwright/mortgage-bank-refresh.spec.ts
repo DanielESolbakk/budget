@@ -114,6 +114,72 @@ test("refresh preview compares changed periods and requires an explicit continui
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toBeVisible();
 });
 
+test("annual refresh shows unknown coverage instead of a monetary change", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Annual coverage mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const details = join(process.cwd(), "tests", "fixtures", "synthetic",
+    "rogaland-2026-11-mortgage-details-dated.html");
+  const schedule = (principal: string, interest: string, fee: string, payment: string, balance: string) => `
+    <h1>Nedbetalingsplan</h1>
+    <dl><dt>Inngående saldo</dt><dd>100 000,00</dd>
+    <dt>Lånenummer</dt><dd>loan-123</dd><dt>Lånevaluta</dt><dd>NOK</dd></dl>
+    <table><tr><th>Termin</th><th>Avdrag</th><th>Renter</th><th>Gebyr</th>
+    <th>Terminbeløp</th><th>Restgjeld</th></tr>
+    <tr><td>2026</td><td>${principal}</td><td>${interest}</td><td>${fee}</td>
+    <td>${payment}</td><td>${balance}</td></tr></table>`;
+  const baseline = join(dirname(databasePath), "annual-baseline.html");
+  const updated = join(dirname(databasePath), "annual-updated.html");
+  writeFileSync(baseline, schedule("1 000,00", "90,00", "10,00", "1 100,00", "99 000,00"));
+  writeFileSync(updated, schedule("2 000,00", "179,00", "20,00", "2 199,00", "98 000,00"));
+  const selectFiles = async (path: string) => electronApp.evaluate((_, selectedPaths: string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, [details, path]);
+  const loan = loans.loan("Annual coverage mortgage");
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const importPanel = loan.getByRole("region", {
+    name: "Mortgage evidence import for Annual coverage mortgage",
+    exact: true,
+  });
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Annual coverage mortgage",
+    exact: true,
+  });
+  await selectFiles(baseline);
+  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await preview.getByRole("button", {
+    name: "Confirm attachment to Annual coverage mortgage",
+    exact: true,
+  }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+
+  await selectFiles(updated);
+  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const comparison = preview.getByRole("region", { name: "Mortgage refresh comparison", exact: true });
+  await expect(comparison).toContainText("Annual coverage unknown");
+  await expect(comparison).toContainText("annual amounts cannot be compared");
+  await expect(comparison.getByRole("row", { name: /2026 Changed/ })).toHaveCount(0);
+  await expect(preview.getByRole("radio", { name: "Same loan refresh", exact: true })).toBeDisabled();
+  await preview.getByRole("radio", { name: "Start a new evidence baseline", exact: true }).check();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+});
+
 test("a source-only loan change survives reload and exports with its evidence", async ({
   appShell,
   databasePath,
@@ -215,6 +281,22 @@ test("a source-only loan change survives reload and exports with its evidence", 
     ]) })]),
   });
   expect(exported).not.toHaveProperty("transactions");
+  writeFileSync(outputPath, "synthetic existing file", "utf8");
+  await exportSection.getByRole("button", { name: "Export loan history JSON", exact: true }).click();
+  await expect(exportSection.getByRole("group", { name: "Replace existing file" })).toBeVisible();
+  expect(readFileSync(outputPath, "utf8")).toBe("synthetic existing file");
+  await exportSection.getByRole("button", { name: "Cancel replacement", exact: true }).click();
+  expect(readFileSync(outputPath, "utf8")).toBe("synthetic existing file");
+  await exportSection.getByRole("button", { name: "Export loan history JSON", exact: true }).click();
+  await exportSection.getByRole("button", { name: "Replace existing file", exact: true }).click();
+  await expect(exportSection.getByRole("status")).toContainText("Loan history exported");
+  expect(JSON.parse(readFileSync(outputPath, "utf8"))).toMatchObject({ format: "budget-loan-history" });
+
+  await exportSection.getByLabel("Destination path", { exact: true }).fill(databasePath);
+  await exportSection.getByRole("button", { name: "Export loan history JSON", exact: true }).click();
+  await expect(exportSection.getByRole("alert")).toContainText("active database");
+  await appShell.openWorkspace("Loans");
+  await expect(loans.sourceOnlyLoans).toContainText("Source-only mortgage");
 });
 
 test("refresh blocks a different loan part without allowing a same-loan decision", async ({
@@ -651,6 +733,25 @@ test("loan change corrections stay visible and invalidate only affected evidence
   }).click();
   await expect(repeatPreview).toBeHidden();
   await expect(loan).toContainText("Review needed for periods: 2026-11, 2026-12");
+  await loans.addBalance("Change history mortgage", {
+    effectiveDate: "2026-11-21",
+    amount: "99000",
+  });
+  const protectedTransactionId = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) throw new Error("Expected a local account.");
+    const result = await api.import.addManualTransaction({
+      householdId: context.householdId,
+      accountId: account.id,
+      bookedAtIso: "2026-11-20",
+      amountMinor: -110_000,
+      merchantRaw: "Synthetic protected mortgage payment",
+    });
+    if (!result.ok) throw new Error(`Manual transaction was not added: ${result.reason}`);
+    return result.transaction.id;
+  });
   await window.reload();
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Change history mortgage");
@@ -666,6 +767,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
   }).click();
   const undoReview = reloadedLoan.getByRole("region", { name: "Mortgage evidence undo review" });
   await expect(undoReview).toContainText("Later loan change effective 2026-11-15");
+  await expect(undoReview).toContainText("1 actual balance entry will remain unchanged");
   await expect(undoReview.getByRole("button", {
     name: "Confirm mortgage evidence undo",
     exact: true,
@@ -715,6 +817,20 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await expect(reloadedLoan).toContainText("No active bank plan is selected");
   await expect(reloadedChangePanel).toContainText("Rate change 5.25% effective 2026-12-01");
   await expect(reloadedChangePanel).toContainText("Rate change 5% effective 2026-11-15");
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Change history mortgage");
+  const persisted = await window.evaluate(async (transactionId) => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    return {
+      loans: await api.loanRegistry.list(),
+      transaction: (await api.review.list()).find((entry) => entry.id === transactionId),
+    };
+  }, protectedTransactionId);
+  expect(persisted.loans.find((entry) => entry.label === "Change history mortgage")?.balances)
+    .toMatchObject([{ effectiveDateIso: "2026-11-21", amountMinor: 9_900_000 }]);
+  expect(persisted.transaction).toMatchObject({ id: protectedTransactionId, amountMinor: -110_000 });
+  await expect(loans.loan("Change history mortgage")).toContainText("No active bank plan is selected");
 });
 
 test("the loan workspace records every supported effective-dated change type and survives reload", async ({

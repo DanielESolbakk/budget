@@ -13,7 +13,7 @@ import { ensureSchema } from "./ledgerSchema.js";
 import { insertLedgerSnapshot, loadLedgerSnapshotData as readLedgerSnapshot } from "./ledgerSnapshot.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { normalizeHouseholdSetupInput } from "../onboarding/householdSetup.js";
 import {
@@ -708,6 +708,7 @@ export function createLocalLedgerDatabase(
   }
 
   return {
+    databaseFilePath: dbPath === ":memory:" ? null : resolve(dbPath),
     mortgageIdentityFingerprinter,
     listCategories,
     createCategoryRecord,

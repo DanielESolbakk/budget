@@ -66,6 +66,7 @@ export interface LocalLedgerRuntimeMetadata {
 }
 
 export interface LocalLedgerDatabase {
+  readonly databaseFilePath: string | null;
   readonly mortgageIdentityFingerprinter: MortgageIdentityFingerprinter;
   listCategories: (householdId: string) => Category[];
   createCategoryRecord: (category: Category) => void;

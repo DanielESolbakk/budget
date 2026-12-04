@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -19,6 +19,87 @@ import type {
 import type { MortgageBankLayoutMapping } from "../../src/shared/mortgageBankEvidence.js";
 
 describe("mortgage bank refresh recovery", () => {
+  it("requires confirmation before replacing an existing loan-history export", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-overwrite-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    const outputPath = join(directory, "history.json");
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      writeFileSync(outputPath, "existing file", "utf8");
+      const existing = exportLoanHistoryToFile(database, outputPath);
+      expect(existing).toMatchObject({ destinationExists: true });
+      expect(readFileSync(outputPath, "utf8")).toBe("existing file");
+      if (!("destinationExists" in existing)) throw new Error("Expected an overwrite confirmation.");
+      writeFileSync(outputPath, "changed by another operation", "utf8");
+      expect(() => exportLoanHistoryToFile(database, outputPath, existing.fileIdentity))
+        .toThrow(/destination changed/i);
+      expect(readFileSync(outputPath, "utf8")).toBe("changed by another operation");
+      const current = exportLoanHistoryToFile(database, outputPath);
+      if (!("destinationExists" in current)) throw new Error("Expected an overwrite confirmation.");
+      expect(exportLoanHistoryToFile(database, outputPath, current.fileIdentity)).toMatchObject({ loanCount: 0 });
+      expect(JSON.parse(readFileSync(outputPath, "utf8"))).toMatchObject({ format: "budget-loan-history" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("never overwrites the active ledger, including a hard link, even when confirmed", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-ledger-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const aliasPath = join(directory, "ledger-alias.json");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    let databaseClosed = false;
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      linkSync(databasePath, aliasPath);
+      expect(() => exportLoanHistoryToFile(database, databasePath)).toThrow(/database/i);
+      expect(() => exportLoanHistoryToFile(database, aliasPath)).toThrow(/database/i);
+      expect(database.loadRuntimeMetadata()?.household.name).toBe("Synthetic household");
+      database.close();
+      databaseClosed = true;
+      const reopened = createLocalLedgerDatabase({ dbPath: databasePath });
+      try {
+        expect(reopened.loadRuntimeMetadata()?.household.name).toBe("Synthetic household");
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      if (!databaseClosed) database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not create a database journal through an aliased parent directory", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-journal-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const aliasDirectory = join(directory, "alias");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      symlinkSync(directory, aliasDirectory, "junction");
+      expect(() => exportLoanHistoryToFile(database, join(aliasDirectory, "ledger.sqlite-wal")))
+        .toThrow(/database/i);
+      expect(existsSync(`${databasePath}-wal`)).toBe(false);
+    } finally {
+      database.close();
+      if (existsSync(aliasDirectory)) rmdirSync(aliasDirectory);
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("preserves source-only loan changes and corrections through backup and restore", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-source-only-loan-change-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });

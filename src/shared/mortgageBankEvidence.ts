@@ -308,6 +308,7 @@ export interface MortgageBankRefreshComparison {
   readonly addedFutureCoverage: readonly string[];
   readonly expiredPriorCoverage: readonly string[];
   readonly missingFutureCoverage: readonly string[];
+  readonly uncertainAnnualPeriods?: readonly string[];
   readonly granularityChanges: readonly {
     readonly year: number;
     readonly previous: "monthly" | "annual";
