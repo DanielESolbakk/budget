@@ -38,7 +38,7 @@ export class RecoveryPage {
   }
 
   get exportSection() {
-    return this.page.getByRole("region", { name: "Export" });
+    return this.page.getByRole("region", { name: "Export", exact: true });
   }
 
   get exportPathInput() {

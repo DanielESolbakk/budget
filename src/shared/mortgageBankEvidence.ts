@@ -286,7 +286,25 @@ export interface MortgageBankRefreshComparison {
   readonly changedPeriods: readonly {
     readonly period: string;
     readonly fields: readonly string[];
+    readonly currencyCode: string;
+    readonly values: readonly {
+      readonly field: string;
+      readonly previous: number | null;
+      readonly current: number | null;
+    }[];
   }[];
+  readonly detailChanges?: readonly (
+    | {
+        readonly field: "nominalAnnualRateBasisPoints" | "effectiveAnnualRateBasisPoints";
+        readonly previous: number | null;
+        readonly current: number | null;
+      }
+    | {
+        readonly field: "payoffDate";
+        readonly previous: string | null;
+        readonly current: string | null;
+      }
+  )[];
   readonly addedFutureCoverage: readonly string[];
   readonly expiredPriorCoverage: readonly string[];
   readonly missingFutureCoverage: readonly string[];

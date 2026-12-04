@@ -915,6 +915,10 @@ function getMortgageRefreshComparison(
       currencyCode: previousAttached ? previousCurrency : null,
     },
     sourceAsOfDateIso: previous.sourceAsOfDateIso,
+    detailsFields: previousAcceptance.acceptanceScope.documentRoles.includes("details")
+      ? previous.documents.filter((document) => document.role === "details")
+        .flatMap((document) => document.parsedDocument.detailsFields)
+      : [],
     rows: previousRows,
   };
   const candidateSnapshot: MortgageBankRefreshSnapshot = {
@@ -926,6 +930,8 @@ function getMortgageRefreshComparison(
       currencyCode: candidateAttached ? candidateCurrency : null,
     },
     sourceAsOfDateIso,
+    detailsFields: candidateDocuments.filter((document) => document.role === "details")
+      .flatMap((document) => document.parsedDocument.detailsFields),
     rows: candidateRows,
   };
   return {
@@ -1928,7 +1934,8 @@ export function createMortgageBankImportService(
       termComparisons,
       ...(refresh === null ? {} : {
         previousAcceptedVersionId: refresh.previousAcceptedVersionId,
-        continuityDecisionRequired: refresh.continuityDecisionRequired,
+        continuityDecisionRequired:
+          stored.preview.continuityDecisionRequired || refresh.continuityDecisionRequired,
         refreshComparison: refresh.comparison,
       }),
     };

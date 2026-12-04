@@ -27,12 +27,19 @@ test("refresh preview compares changed periods and requires an explicit continui
   const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
   const detailsPath = join(fixtures, "rogaland-2026-11-mortgage-details-dated.html");
   const schedulePath = join(fixtures, "rogaland-2026-11-mortgage-schedule.html");
+  const baselineDetailsPath = join(dirname(databasePath), "baseline-mortgage-details.html");
+  const changedDetailsPath = join(dirname(databasePath), "changed-mortgage-details.html");
+  const details = readFileSync(detailsPath, "utf8").replace(
+    "<dt>Restgjeld</dt>",
+    "<dt>Effektiv rente</dt><dd>5,25 %</dd><dt>Restgjeld</dt>"
+  );
+  writeFileSync(baselineDetailsPath, details, "utf8");
+  writeFileSync(changedDetailsPath, details.replace("5,25 %", "5,45 %")
+    .replace("15.12.2050", "15.12.2051"), "utf8");
   const changedSchedulePath = join(dirname(databasePath), "changed-mortgage-schedule.html");
   const changedSchedule = readFileSync(schedulePath, "utf8")
-    .replace("1 000,00</td><td>90,00", "1 100,00</td><td>90,00")
-    .replace("1 100,00</td><td>99 000,00", "1 200,00</td><td>98 900,00")
     .replace("1 000,00</td><td>89,00", "900,00</td><td>89,00")
-    .replace("1 099,00</td><td>98 000,00", "999,00</td><td>98 000,00");
+    .replace("1 099,00</td><td>98 000,00", "999,00</td><td>98 100,00");
   writeFileSync(changedSchedulePath, changedSchedule, "utf8");
 
   const setMortgageFiles = async (paths: readonly string[]) => electronApp.evaluate(
@@ -63,7 +70,7 @@ test("refresh preview compares changed periods and requires an explicit continui
     });
   };
 
-  await setMortgageFiles([detailsPath, schedulePath]);
+  await setMortgageFiles([baselineDetailsPath, schedulePath]);
   const baselinePreview = await importMortgageFiles();
   await baselinePreview.getByRole("button", {
     name: "Confirm attachment to Refresh mortgage",
@@ -75,7 +82,7 @@ test("refresh preview compares changed periods and requires an explicit continui
   }).click();
   await expect(baselinePreview).toBeHidden();
 
-  await setMortgageFiles([detailsPath, changedSchedulePath]);
+  await setMortgageFiles([changedDetailsPath, changedSchedulePath]);
   const refreshPreview = await importMortgageFiles();
   const comparison = refreshPreview.getByRole("region", {
     name: "Mortgage refresh comparison",
@@ -83,6 +90,12 @@ test("refresh preview compares changed periods and requires an explicit continui
   });
   await expect(comparison).toContainText("2026-11");
   await expect(comparison).toContainText("Changed");
+  await expect(comparison.getByRole("row", { name: /2026-12 Changed/ }))
+    .toContainText(/Principal: NOK\s*1\s*000,00 → NOK\s*900,00/);
+  await expect(comparison.getByRole("row").nth(1)).toContainText("2026-12");
+  await expect(comparison.getByRole("row", { name: /2026-11 Unchanged/ })).toBeVisible();
+  await expect(comparison).toContainText("Effective annual rate: 5.25% → 5.45%");
+  await expect(comparison).toContainText("Payoff date: 2050-12-15 → 2051-12-15");
   const acceptButton = refreshPreview.getByRole("button", {
     name: "Accept mortgage evidence",
     exact: true,
@@ -99,6 +112,109 @@ test("refresh preview compares changed periods and requires an explicit continui
   await history.getByText("Imported mortgage evidence", { exact: true }).click();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 1/ })).toBeVisible();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toBeVisible();
+});
+
+test("a source-only loan change survives reload and exports with its evidence", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, [
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ]);
+  await window.getByRole("button", { name: "Import as incomplete loan", exact: true }).click();
+  const importPanel = window.getByRole("region", {
+    name: "Mortgage evidence import for an incomplete loan",
+    exact: true,
+  });
+  await importPanel.getByLabel("Loan label", { exact: true }).fill("Source-only mortgage");
+  await importPanel.getByLabel("Currency code", { exact: true }).fill("NOK");
+  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Source-only mortgage",
+    exact: true,
+  });
+  await preview.getByRole("button", {
+    name: "Confirm attachment to an incomplete loan",
+    exact: true,
+  }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  const changes = loans.sourceOnlyLoans.getByRole("region", {
+    name: "Real-world loan changes for Source-only mortgage",
+    exact: true,
+  });
+  await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  const form = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
+  await form.getByLabel("Effective date", { exact: true }).fill("2026-12-01");
+  await form.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await form.getByRole("button", { name: "Save loan change", exact: true }).click();
+  await expect(changes).toContainText("Rate change 5.25% effective 2026-12-01");
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await expect(changes).toContainText("Rate change 5.25% effective 2026-12-01");
+  await loans.addLoan({
+    label: "Related mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const relatedLoan = loans.loan("Related mortgage");
+  await relatedLoan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  await relatedLoan.getByRole("region", {
+    name: "Mortgage evidence import for Related mortgage",
+    exact: true,
+  }).getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const relatedPreview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Related mortgage",
+    exact: true,
+  });
+  await relatedPreview.getByRole("button", {
+    name: "Confirm attachment to Related mortgage",
+    exact: true,
+  }).click();
+  await relatedPreview.getByRole("radio", { name: "Additional borrowing" }).check();
+  await relatedPreview.getByLabel("Related existing loan").selectOption({ label: "Source-only mortgage" });
+  await relatedPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(relatedPreview).toBeHidden();
+  const relatedChanges = relatedLoan.getByRole("region", {
+    name: "Real-world loan changes for Related mortgage",
+    exact: true,
+  });
+  await relatedChanges.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  const relatedForm = relatedChanges.getByRole("form", { name: "Add real-world loan change", exact: true });
+  await relatedForm.getByLabel("Effective date", { exact: true }).fill("2026-12-01");
+  await relatedForm.getByLabel("Change type", { exact: true }).selectOption("refinancing");
+  await relatedForm.getByLabel("Replacement loan (optional)").selectOption({ label: "Source-only mortgage" });
+  await relatedForm.getByRole("button", { name: "Save loan change", exact: true }).click();
+  await expect(relatedChanges).toContainText("Refinancing effective 2026-12-01");
+  await appShell.openWorkspace("Data safety");
+  const exportSection = window.getByRole("region", { name: "Loan and mortgage history export" });
+  const outputPath = join(dirname(databasePath), "loan-history.json");
+  await exportSection.getByLabel("Destination path", { exact: true }).fill(outputPath);
+  await exportSection.getByRole("button", { name: "Export loan history JSON", exact: true }).click();
+  await expect(exportSection.getByRole("status")).toContainText("Loan history exported");
+  const exported: unknown = JSON.parse(readFileSync(outputPath, "utf8"));
+  expect(exported).toMatchObject({
+    sourceOnlyLoanRecords: [{ label: "Source-only mortgage" }],
+    loanChangeEvents: expect.arrayContaining([expect.objectContaining({
+      change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+    })]),
+    mortgageEvidenceVersions: expect.arrayContaining([expect.objectContaining({ documents: expect.arrayContaining([
+      expect.objectContaining({ role: "details", parsedDocument: expect.any(Object) }),
+    ]) })]),
+  });
+  expect(exported).not.toHaveProperty("transactions");
 });
 
 test("refresh blocks a different loan part without allowing a same-loan decision", async ({
@@ -240,6 +356,14 @@ test("accepting evidence for another loan keeps the first loan's evidence active
       name: `Confirm attachment to ${label}`,
       exact: true,
     }).click();
+    if (label === "Second mortgage") {
+      await expect(preview.getByRole("button", {
+        name: "Accept mortgage evidence",
+        exact: true,
+      })).toBeDisabled();
+      await preview.getByRole("radio", { name: "Additional borrowing" }).check();
+      await preview.getByLabel("Related existing loan").selectOption({ label: "First mortgage" });
+    }
     await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
     await expect(preview).toBeHidden();
   }

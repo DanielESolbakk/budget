@@ -114,17 +114,20 @@ export function createLoanRegistry(
 
   function listChanges(loanId: string): LoanChangeHistoryEntry[] {
     const householdId = currentHouseholdId();
-    const loan = database.listLoanRecords(householdId).find((record) => record.id === loanId);
-    if (loan === undefined) throw new Error(`Loan not found: ${loanId}`);
+    assertChangeLoanExists(householdId, loanId);
     return database.listLoanChangeEvents(householdId, loanId);
+  }
+
+  function assertChangeLoanExists(householdId: string, loanId: string): void {
+    const exists = database.listLoanRecords(householdId).some((loan) => loan.id === loanId) ||
+      database.listSourceOnlyLoanRecords(householdId).some((loan) => loan.id === loanId);
+    if (!exists) throw new Error(`Loan not found: ${loanId}`);
   }
 
   function recordChange(input: LoanChangeInput): LoanChangeRecord {
     const householdId = currentHouseholdId();
     const validated = validateLoanChangeInput(input);
-    const loan = database.listLoanRecords(householdId)
-      .find((record) => record.id === validated.loanId);
-    if (loan === undefined) throw new Error(`Loan not found: ${validated.loanId}`);
+    assertChangeLoanExists(householdId, validated.loanId);
 
     const event: LoanChangeRecord = {
       ...validated,
@@ -142,9 +145,7 @@ export function createLoanRegistry(
       input,
       database.listLoanChangeEvents(householdId)
     );
-    const loan = database.listLoanRecords(householdId)
-      .find((record) => record.id === validated.loanId);
-    if (loan === undefined) throw new Error(`Loan not found: ${validated.loanId}`);
+    assertChangeLoanExists(householdId, validated.loanId);
 
     const base = {
       id: createId(),

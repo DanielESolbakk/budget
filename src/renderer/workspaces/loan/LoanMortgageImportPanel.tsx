@@ -107,10 +107,14 @@ function mortgageRefreshRows(
       change: "Unchanged",
       details: "All comparable schedule values match.",
     })),
-    ...comparison.changedPeriods.map(({ period, fields }) => ({
+    ...comparison.changedPeriods.map(({ period, values, currencyCode }) => ({
       period,
       change: "Changed",
-      details: fields.map(mortgageRefreshFieldName).join(", "),
+      details: values.map(({ field, previous, current }) =>
+        `${mortgageRefreshFieldName(field)}: ${
+          previous === null ? "unknown" : formatAmount(previous, currencyCode)
+        } → ${current === null ? "unknown" : formatAmount(current, currencyCode)}`
+      ).join("; "),
     })),
     ...comparison.addedFutureCoverage.map((period) => ({
       period,
@@ -134,6 +138,7 @@ function mortgageRefreshRows(
     })),
   ];
   return rows.sort((left, right) =>
+    Number(left.change === "Unchanged") - Number(right.change === "Unchanged") ||
     left.period.localeCompare(right.period) || left.change.localeCompare(right.change)
   );
 }
@@ -1054,6 +1059,7 @@ export function LoanMortgageImportPanel({
   ) && (!hasTermDifferences || acknowledgeTermDifferences) &&
     (!preview.continuityDecisionRequired || continuityDecision !== null) &&
     (continuityKind !== "same-loan" || preview.refreshComparison?.status === "comparable");
+  const availableRelatedLoans = relatedLoans.filter((loan) => loan.id !== loanId);
   const mappingCandidates = preview?.mappingCandidates ?? [];
   const selectedMappingCandidate = mappingCandidates.find((candidate) =>
     scheduleMappingCandidateKey(candidate) === selectedMappingCandidateKey
@@ -1608,6 +1614,24 @@ export function LoanMortgageImportPanel({
                 >
                   <h6>Mortgage refresh comparison</h6>
                   <p role="status">{mortgageRefreshMessage(preview.refreshComparison)}</p>
+                  {preview.refreshComparison.detailChanges !== undefined && (
+                    <ul>
+                      {preview.refreshComparison.detailChanges.map((change) => {
+                        const label = change.field === "payoffDate"
+                          ? "Payoff date"
+                          : change.field === "nominalAnnualRateBasisPoints"
+                            ? "Nominal annual rate"
+                            : "Effective annual rate";
+                        const display = (value: string | number | null): string =>
+                          value === null ? "unknown" : typeof value === "number" ? `${value / 100}%` : value;
+                        return (
+                          <li key={change.field}>
+                            {label}: {display(change.previous)} → {display(change.current)}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                   {refreshRows.length > 0 ? (
                     <div
                       className="loan-mortgage-refresh-table-wrap"
@@ -1667,7 +1691,7 @@ export function LoanMortgageImportPanel({
                   <label>
                     <input
                       checked={continuityKind === "replacement"}
-                      disabled={isWorking || relatedLoans.length === 0}
+                      disabled={isWorking || availableRelatedLoans.length === 0}
                       name={`mortgage-continuity-${preview.previewId}`}
                       onChange={() => setContinuityKind("replacement")}
                       type="radio"
@@ -1686,7 +1710,7 @@ export function LoanMortgageImportPanel({
                         value={replacedLoanId}
                       >
                         <option value="">Choose a loan</option>
-                        {relatedLoans.filter((loan) => loan.id !== loanId).map((loan) => (
+                        {availableRelatedLoans.map((loan) => (
                           <option key={loan.id} value={loan.id}>{loan.label}</option>
                         ))}
                       </select>
@@ -1706,7 +1730,7 @@ export function LoanMortgageImportPanel({
                   <label>
                     <input
                       checked={continuityKind === "additional-borrowing"}
-                      disabled={isWorking || relatedLoans.length === 0}
+                      disabled={isWorking || availableRelatedLoans.length === 0}
                       name={`mortgage-continuity-${preview.previewId}`}
                       onChange={() => setContinuityKind("additional-borrowing")}
                       type="radio"
@@ -1725,7 +1749,7 @@ export function LoanMortgageImportPanel({
                         value={relatedLoanId}
                       >
                         <option value="">Choose a loan</option>
-                        {relatedLoans.filter((loan) => loan.id !== loanId).map((loan) => (
+                        {availableRelatedLoans.map((loan) => (
                           <option key={loan.id} value={loan.id}>{loan.label}</option>
                         ))}
                       </select>
