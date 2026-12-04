@@ -1,4 +1,4 @@
-import { existsSync, linkSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -95,7 +95,10 @@ describe("mortgage bank refresh recovery", () => {
       expect(existsSync(`${databasePath}-wal`)).toBe(false);
     } finally {
       database.close();
-      if (existsSync(aliasDirectory)) rmdirSync(aliasDirectory);
+      if (existsSync(aliasDirectory)) {
+        if (process.platform === "win32") rmdirSync(aliasDirectory);
+        else unlinkSync(aliasDirectory);
+      }
       rmSync(directory, { recursive: true, force: true });
     }
   });
