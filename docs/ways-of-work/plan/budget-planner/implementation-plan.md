@@ -66,6 +66,16 @@ Exit criteria:
 
 ## Workstream Dependencies
 
+### Approved Native Currency Precision Foundation (F1.3)
+
+The owner selected app-wide native-currency precision rather than limiting the mortgage calculator to two-decimal currencies. F1.3 belongs to the shared foundation and includes only the changes to existing workflows required to adopt that foundation, not unrelated workflow enhancements. Establish the F1.3 Feature and concrete, independently scoped implementation Stories with Unit, Integration, and focused Playwright Tests before product implementation. Complete structural validation and semantic readiness checks; issue creation alone is not delivered behavior.
+
+First decide and document an offline, versioned scale contract and the treatment of legacy two-decimal values. Then deliver recovery-safe persistence and backup compatibility, followed by the affected import, entry, calculation, report, and export consumers in dependency order. Each delivery must preserve represented values, transaction identity, existing undo evidence, and local-only operation. A nonrepresentable legacy value remains intact and visibly requires resolution; previously lost source digits are not inferred.
+
+Use synthetic NOK 100.00, JPY 100, and KWD 1.234 cases. At a synthetic rate of NOK 0.07 per JPY, JPY 100 converts to NOK 7.00; at NOK 30 per KWD, KWD 1.234 converts to NOK 37.02. Include legacy JPY 12.34, which cannot be represented exactly as whole yen, plus repeat import, rollback, old-snapshot restoration, safe-integer overflow, unknown currency, and no-network cases. Preserve the existing NOK behavior.
+
+Story #402 depends on the delivered currency contract and applicable recovery-safe runtime seams. The concrete blocker issue and child Test links must be recorded before assignment; do not infer them from this document or assign a partial implementation of the blocked Story.
+
 ### Approved Mortgage Evidence Import (#264)
 
 The existing F9.2 Feature (#264) owns mortgage evidence and repayment scenarios. Its first bank-import slice is Story #539 with Unit #541, Integration #543, and Playwright #544. Later refresh, reconciliation, calculator, and reporting work remains with its separately planned Stories; household forecast consumers stay with their existing owners.

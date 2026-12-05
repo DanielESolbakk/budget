@@ -26,6 +26,12 @@
       "parentKeys": ["E1"]
     },
     {
+      "key": "F1.3",
+      "type": "feature",
+      "title": "Native currency precision and safe legacy recovery",
+      "parentKeys": ["E1"]
+    },
+    {
       "key": "EN1.1",
       "type": "enabler",
       "title": "CI, PR template, and ruleset maintenance",
