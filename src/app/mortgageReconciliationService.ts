@@ -555,7 +555,7 @@ export function createMortgageReconciliationService(
               : coveredAccountIds.length === householdAccounts.length ? "complete" : "partial",
             accountIds: coveredAccountIds,
           });
-          if (candidateLoanId === loanId) {
+          if (candidateLoanId === loanId && sourceValidity !== "superseded") {
             if (dueDate === null) reasons.add("due-date-unknown");
             if (dueDate !== null && !coverageConfirmed) reasons.add("coverage-unknown");
             if (reference === null) reasons.add("reference-unknown");
@@ -834,7 +834,10 @@ export function createMortgageReconciliationService(
       const groupReviewByObligation = new Map(groupReviews.flatMap((review) =>
         review.obligationIds.map((obligationId) => [obligationId, review] as const)
       ));
-      if (selectedObligations.some((obligation) => !matchedIds.has(obligation.obligationId))) {
+      if (selectedObligations.some((obligation) =>
+        sourceByObligation.get(obligation.obligationId)?.sourceValidity !== "superseded" &&
+        !matchedIds.has(obligation.obligationId)
+      )) {
         reasons.add("unresolved-match");
       }
       if (selectedObligations.length === 0 && reasons.size === 0) reasons.add("unsupported-period");

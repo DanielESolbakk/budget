@@ -182,6 +182,20 @@ describe("mortgage reconciliation", () => {
       expect(importer.listEvidenceSummaries().find((entry) => entry.id === version.id)).toMatchObject({
         invalidatedSchedulePeriodKeys: [], retiredSchedulePeriodKeys: [],
       });
+      loans.recordChange({
+        loanId: version.loanId, effectiveDateIso: "2026-01-01", change,
+      });
+      database.saveAccountStatementCoveragePeriod({
+        id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-01",
+        endDateIso: "2026-02-01", currencyCode: "NOK", sourceName: "Synthetic statement",
+        sourceType: "manual", confirmed: true, confirmedAtIso: "2026-04-05T00:00:00.000Z",
+      });
+      const closedReview = reconciliation.previewAutomaticMatches(context);
+      expect(closedReview.cashEvents.map((event) => event.sourceValidity))
+        .toEqual(["superseded", "superseded", "superseded"]);
+      expect(closedReview.matches).toEqual([]);
+      expect.soft(closedReview.reasons).not.toContain("unresolved-match");
+      expect.soft(closedReview.reasons).not.toContain("coverage-unknown");
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
