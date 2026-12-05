@@ -149,7 +149,7 @@ describe("mortgage reconciliation", () => {
         { periodStartIso: "2026-01-01", sourceValidity: "active" },
         { periodStartIso: "2026-02-01", sourceValidity: "invalidated" },
         {
-          periodStartIso: "2026-03-01", sourceValidity: "retired",
+          periodStartIso: "2026-03-01", sourceValidity: "superseded",
           settlement: { status: "needs-review", transactionIds: ["payment-march"] },
         },
       ]);

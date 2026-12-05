@@ -91,7 +91,7 @@ describe("MonthlyTotalsSection mortgage events", () => {
         ...viewContract.snapshot,
         mortgageCashEvents: [{
           ...event,
-          sourceValidity: "retired",
+          sourceValidity: "superseded",
           settlement: { ...event.settlement, status: "needs-review" },
         }],
       },
@@ -100,7 +100,7 @@ describe("MonthlyTotalsSection mortgage events", () => {
       viewContract: retired,
       refreshKey: 0,
     })).replace(/\s/g, " ");
-    expect(retiredMarkup).toContain("Retired after loan closure or replacement");
+    expect(retiredMarkup).toContain("Source superseded or retired");
     expect(retiredMarkup).toContain("Original plan 1 250,00 kr");
     expect(retiredMarkup).toContain("Previously linked");
     expect(retiredMarkup).not.toContain("Scheduled 1 250,00 kr");

@@ -467,7 +467,7 @@ export function createMortgageReconciliationService(
         periodStartIso: string;
         periodEndExclusiveIso: string;
         loanId: string;
-        sourceValidity: "active" | "invalidated" | "retired";
+        sourceValidity: "active" | "invalidated" | "superseded";
       }>();
       const eventCoverageByObligation = new Map<string, MortgageCashEvent["coverage"]>();
       const reasons = new Set<MortgageReconciliationIncompleteReason>();
@@ -537,7 +537,7 @@ export function createMortgageReconciliationService(
           };
           const obligationId = mortgageObligationId(identity);
           const sourceValidity = retired.has(periodKey)
-            ? "retired"
+            ? "superseded"
             : invalidated.has(periodKey) ? "invalidated" : "active";
           if (sourceValidity === "invalidated") {
             if (candidateLoanId === loanId) reasons.add("source-invalidated");

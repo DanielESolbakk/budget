@@ -113,11 +113,10 @@ export function MonthlyTotalsSection({
                   {` · ${mortgageCoverageLabel(event.coverage.status)}`}
                   {` · ${mortgageCashScopeLabel(event.cashScope.status)} cash scope`}
                   {event.sourceValidity === "invalidated" ? " · Source invalidated" : ""}
-                  {event.sourceValidity === "superseded" ? " · Source superseded" : ""}
-                  {event.sourceValidity === "retired" ? " · Retired after loan closure or replacement" : ""}
+                  {event.sourceValidity === "superseded" ? " · Source superseded or retired" : ""}
                 </span>
                 <span className="financial-row-value mortgage-cash-event-values">
-                  {event.sourceValidity === "retired" ? "Original plan" : "Scheduled"}{" "}
+                  {event.sourceValidity === "superseded" ? "Original plan" : "Scheduled"}{" "}
                   {formatCurrencyAmount(event.amountMinor, event.currencyCode)}
                   {event.settlement.bookedTransactions.map((transaction) => {
                     const paymentLabel = event.settlement.status === "needs-review"
