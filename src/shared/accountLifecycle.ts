@@ -69,7 +69,9 @@ export function normalizeAccountInput(input: unknown): AccountInput {
   if (!isCurrencyCode(currencyCode)) {
     throw new AccountInputValidationError(
       "currencyCode",
-      "Enter a three-letter currency code, such as NOK."
+      /^[A-Z]{3}$/.test(currencyCode)
+        ? `Currency ${currencyCode} is not supported. Use a supported code such as NOK.`
+        : "Enter a three-letter currency code, such as NOK."
     );
   }
 

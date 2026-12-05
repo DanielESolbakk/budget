@@ -13,8 +13,9 @@ import {
 import type { SavedLedgerView } from "../../src/domain/ledger/filterTransactions.js";
 import { TransactionAllocationValidationError, type TransactionCategoryAllocationUpdateResult } from "../../src/domain/ledger/transactionAllocations.js";
 import { normalizeMerchantName } from "../../src/domain/merchant/normalizeMerchantName.js";
-import type { ManualEntryInput } from "../../src/domain/types.js";
+import { isCurrencyCode, type ManualEntryInput } from "../../src/domain/types.js";
 import type { TransactionCategoryEditResult } from "../../src/shared/transactionCategoryEdit.js";
+import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import type { LedgerChannelContext } from "./context.js";
 import {
   parseCategoryCreateInput,
@@ -160,6 +161,8 @@ export function registerReviewLedgerChannels({
   ipcMain.handle("importReview:correct", (event, input: unknown) => {
     assertTrustedRenderer(event);
     const request = parseImportReviewCorrectionRequest(input);
+    const currencyCode = request.correction.currencyCode.trim().toUpperCase();
+    if (isCurrencyCode(currencyCode)) assertCurrencyAvailable(currencyCode);
     return ledgerOperationCoordinator.runExclusive(() => {
       const result = applyImportReviewCorrection(
         localLedgerDatabase,

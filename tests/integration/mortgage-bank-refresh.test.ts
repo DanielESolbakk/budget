@@ -164,10 +164,10 @@ describe("mortgage bank refresh recovery", () => {
       };
       oldFormat.metadata.version = "23";
       writeFileSync(snapshotPath, JSON.stringify(oldFormat), "utf8");
-      expect(restoreBackupSnapshot({ snapshotPath }).loanChangeEvents).toEqual([original, correction]);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
       oldFormat.metadata.version = "22";
       writeFileSync(snapshotPath, JSON.stringify(oldFormat), "utf8");
-      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/loan change/i);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
@@ -940,7 +940,7 @@ describe("mortgage bank refresh recovery", () => {
       };
       incompatible.metadata.version = "21";
       writeFileSync(snapshotPath, JSON.stringify(incompatible), "utf8");
-      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/mortgage evidence lifecycle/);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

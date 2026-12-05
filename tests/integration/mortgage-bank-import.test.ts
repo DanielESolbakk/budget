@@ -571,7 +571,7 @@ describe("bounded mortgage HTML file reads", () => {
     }
   });
 
-  it("sanitizes existing database evidence and legacy evidence restored from a snapshot", () => {
+  it("sanitizes stored evidence, rejects legacy snapshots, and restores current evidence", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-storage-sanitization-"));
     const databasePath = join(directory, "ledger.sqlite");
     const backupPath = join(directory, "legacy-backup.json");
@@ -736,8 +736,10 @@ describe("bounded mortgage HTML file reads", () => {
           }
         }
         writeFileSync(legacySnapshotPath, JSON.stringify(legacySnapshot), "utf8");
+        expect(() => restoreBackupSnapshot({ snapshotPath: legacySnapshotPath }))
+          .toThrow(/Unsupported snapshot version/);
         migratedDatabase.replaceLedgerSnapshotData(
-          restoreBackupSnapshot({ snapshotPath: legacySnapshotPath })
+          restoreBackupSnapshot({ snapshotPath: backupPath })
         );
         const restoredVersion = migratedDatabase.listMortgageEvidenceVersions(
           householdId,
@@ -748,7 +750,7 @@ describe("bounded mortgage HTML file reads", () => {
         const localKeyId = migratedDatabase.mortgageIdentityFingerprinter.keyId;
         expect(restoredVersion?.documents[0]?.identityFingerprint?.keyId).toBe(localKeyId);
         expect(restoredVersion?.documents[0]?.parsedDocument.scheduleRows[0]?.sourceYearGroupLabel)
-          .toBeNull();
+          .toBe("2026");
 
         const foreignKeyId = localKeyId === "0000000000000000"
           ? "1111111111111111"

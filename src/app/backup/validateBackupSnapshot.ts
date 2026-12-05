@@ -227,7 +227,7 @@ function validateHistoricalMortgagePaymentDecisions(
 }
 
 function isSupportedSnapshotVersion(value: unknown): value is keyof typeof snapshotCapabilities {
-  return typeof value === "string" && Object.hasOwn(snapshotCapabilities, value);
+  return value === SNAPSHOT_VERSION;
 }
 
 export function validateBackupSnapshot(value: unknown, snapshotPath: string): BackupSnapshot {

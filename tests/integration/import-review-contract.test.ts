@@ -104,7 +104,7 @@ function createReviewLedger(suffix: string) {
 }
 
 describe("import review persistence contract", () => {
-  it("adds nullable PDF source evidence when opening a database with the prior review schema", () => {
+  it("rejects the prior review schema without modifying review evidence", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-import-review-source-migration-"));
     const dbPath = join(directory, "ledger.sqlite");
     const legacyDatabase = new DatabaseSync(dbPath);
@@ -152,23 +152,19 @@ describe("import review persistence contract", () => {
     );
     legacyDatabase.close();
 
-    const ledger = createLocalLedgerDatabase({ dbPath });
     try {
+      expect(() => createLocalLedgerDatabase({ dbPath })).toThrow(/incompatible|unsupported/i);
       const database = new DatabaseSync(dbPath);
-      const columns = database.prepare("PRAGMA table_info(import_review_items)").all() as Array<{ name: string }>;
-      database.close();
-
-      expect(columns.map((column) => column.name)).toContain("source_evidence_json");
-      expect(ledger.listImportReviewItems(HOUSEHOLD.id)).toEqual([
-        expect.objectContaining({
-          id: "legacy-review-row",
-          sourceRowIndex: 4,
-          rawRow: "legacy unresolved row",
-          status: "unresolved",
-        }),
-      ]);
+      try {
+        expect(database.prepare("SELECT id, source_row_index, raw_row, status FROM import_review_items").all())
+          .toEqual([{ id: "legacy-review-row", source_row_index: 4, raw_row: "legacy unresolved row",
+            status: "unresolved" }]);
+        expect(database.prepare("PRAGMA table_info(import_review_items)").all()
+          .some(({ name }) => name === "source_evidence_json")).toBe(false);
+      } finally {
+        database.close();
+      }
     } finally {
-      ledger.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });

@@ -283,7 +283,7 @@ export function validateCsvRow(
   if (currencyCode && !isCurrencyCode(currencyCode.toUpperCase())) {
     errors.push({
       code: "INVALID_CURRENCY_CODE",
-      message: `Currency code "${currencyCode}" must contain three letters.`,
+      message: `Currency code "${currencyCode}" is not supported. Use a supported code such as NOK.`,
       field: CSV_COLUMN_NAMES.currency,
     });
   }

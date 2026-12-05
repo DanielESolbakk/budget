@@ -73,7 +73,7 @@ Use the following locked stack unless superseded by a later ADR:
 
 - Correcting a property valuation appends a superseding or void record that references one active valuation; it never edits or deletes the target snapshot.
 - A superseding record carries the replacement effective date, amount, and currency. A void record retains the target's original date, amount, and currency for audit history.
-- Local persistence and backup snapshots preserve correction links. Existing snapshots without correction metadata remain readable.
+- Local persistence and compatible backup snapshots preserve correction links. Snapshots from the earlier fixed-two-decimal generation are rejected as described below.
 - Correction workflows remain local-only and do not fetch valuation data, quotes, or exchange rates.
 
 ### Mortgage Evidence Import
@@ -85,6 +85,14 @@ Use the following locked stack unless superseded by a later ADR:
 - Existing manual corrections and household choices are preserved. Disputed fields are shown with both values and provenance and are not overwritten without explicit resolution.
 - The versioned household backup snapshot is the related local export for this slice and preserves evidence and stable obligations through backup/restore. Ledger CSV remains transaction-only; no separate per-loan export is in scope.
 - Mortgage HTML parsing uses deterministic file and structure limits as input-safety guardrails. They are not benchmark-derived responsiveness claims; timed mortgage benchmarks, runner-profile gates, and platform-specific performance claims are outside the current Story scope.
+
+### Native Currency Precision
+
+- The clean-slate representation stores amounts as safe integers in the minor units of their currency. The offline ISO 4217 List One release dated 2026-09-17 defines supported numeric scales; its SHA-256 is `33139B438657D1CEE116BA737807EA71D19D6DE4B90F799A09C56F0CC6A1B0FF`. The owner reports permission from SIX to use the supplied list; the verification was not independently inspected. Unknown currencies and entries without numeric scales are rejected.
+- Scale data is updated offline through review, never fetched at runtime. A changed or removed scale requires an explicit representation-version and compatibility decision before persisted amounts can be interpreted under it.
+- New databases use a dedicated SQLite application identifier and generation marker. Existing unmarked, unsupported, corrupt, and incomplete files are rejected before schema or seed writes. First creation, concurrent access, SQLite WAL state, and interrupted initialization must not cause existing data to be overwritten.
+- Snapshot version 27 is the native-scale boundary. Versions 1 through 26 and unsupported versions are rejected before pre-restore backup creation or ledger replacement. Restore remains atomic and preserves identity, provenance, and recovery history. Older application versions do not check the new marker, so safe downgrade cannot be guaranteed.
+- Until native-scale entry, import, reporting, and export consumers are delivered and verified together, desktop startup and ingress reject changed-scale and unsupported data explicitly. The storage and backup services remain testable with synthetic changed-scale amounts, and supported two-decimal workflows remain available.
 
 ## Testing Implications
 

@@ -36,6 +36,7 @@ import type {
 } from "../../src/domain/types.js";
 import type { LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
+import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -81,6 +82,7 @@ export function registerRegistriesChannels({
     assertTrustedRenderer(event);
     const propertyIds = propertyRegistry.list().map((property) => property.id);
     const validated = validateLoanRecordInput(input, propertyIds);
+    assertStoredCurrenciesAvailable(validated);
     return ledgerOperationCoordinator.runExclusive(() => loanRegistry.create(validated));
   });
 
@@ -95,6 +97,7 @@ export function registerRegistriesChannels({
     (event, input: unknown): Promise<LoanBalanceSnapshot> => {
       assertTrustedRenderer(event);
       const validated: LoanBalanceInput = validateLoanBalanceInput(input);
+      assertStoredCurrenciesAvailable(validated);
       return ledgerOperationCoordinator.runExclusive(() => loanRegistry.appendBalance(validated));
     }
   );
@@ -109,6 +112,7 @@ export function registerRegistriesChannels({
     (event, input: unknown): Promise<LoanChangeRecord> => {
       assertTrustedRenderer(event);
       const validated: LoanChangeInput = validateLoanChangeInput(input);
+      assertStoredCurrenciesAvailable(validated);
       return ledgerOperationCoordinator.runExclusive(() => loanRegistry.recordChange(validated));
     }
   );
@@ -126,6 +130,7 @@ export function registerRegistriesChannels({
           input,
           loanRegistry.listChanges(loanId)
         );
+        assertStoredCurrenciesAvailable(validated);
         return loanRegistry.correctChange(validated);
       });
     }
@@ -134,12 +139,14 @@ export function registerRegistriesChannels({
   ipcMain.handle("holdingRegistry:create", (event, input: unknown): Promise<HoldingRecord> => {
     assertTrustedRenderer(event);
     const validated = validateHoldingRecordInput(input);
+    assertStoredCurrenciesAvailable(validated);
     return ledgerOperationCoordinator.runExclusive(() => holdingRegistry.create(validated));
   });
 
   ipcMain.handle("holdingRegistry:correctHolding", (event, input: unknown): Promise<HoldingRecord> => {
     assertTrustedRenderer(event);
     const validated = validateHoldingCorrectionInput(input);
+    assertStoredCurrenciesAvailable(validated);
     return ledgerOperationCoordinator.runExclusive(() => holdingRegistry.correctHolding(validated));
   });
 
@@ -148,6 +155,7 @@ export function registerRegistriesChannels({
     (event, input: unknown): Promise<HoldingValuationSnapshot> => {
       assertTrustedRenderer(event);
       const validated = validateHoldingValuationCorrectionInput(input);
+      assertStoredCurrenciesAvailable(validated);
       return ledgerOperationCoordinator.runExclusive(() => holdingRegistry.correctValuation(validated));
     }
   );
@@ -157,6 +165,7 @@ export function registerRegistriesChannels({
     (event, input: unknown): Promise<HoldingValuationSnapshot> => {
       assertTrustedRenderer(event);
       const validated: HoldingValuationInput = validateHoldingValuationInput(input);
+      assertStoredCurrenciesAvailable(validated);
       return ledgerOperationCoordinator.runExclusive(() => holdingRegistry.appendValuation(validated));
     }
   );
@@ -187,6 +196,7 @@ export function registerRegistriesChannels({
     (event, input: unknown): Promise<PropertyValuationSnapshot> => {
       assertTrustedRenderer(event);
       const validated = validatePropertyValuationInput(input);
+      assertStoredCurrenciesAvailable(validated);
       return ledgerOperationCoordinator.runExclusive(() => propertyRegistry.appendValuation(validated));
     }
   );
@@ -196,6 +206,7 @@ export function registerRegistriesChannels({
     (event, input: unknown): Promise<PropertyValuationSnapshot> => {
       assertTrustedRenderer(event);
       const validated = validatePropertyValuationCorrectionInput(input);
+      assertStoredCurrenciesAvailable(validated);
       return ledgerOperationCoordinator.runExclusive(() => propertyRegistry.appendCorrection(validated));
     }
   );

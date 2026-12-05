@@ -611,7 +611,7 @@ describe("ledger recovery runtime contracts", () => {
     }
   });
 
-  it("clears existing learned rules when restoring a version-1 snapshot", () => {
+  it("preserves existing learned rules when rejecting a version-1 snapshot", () => {
     const tempDir = mkdtempSync(join(tmpdir(), "budget-rules-v1-restore-"));
     const dbPath = join(tempDir, "ledger.sqlite");
     const snapshotPath = join(tempDir, "legacy-snapshot.json");
@@ -630,10 +630,8 @@ describe("ledger recovery runtime contracts", () => {
       delete (legacySnapshot as unknown as { merchantCategoryRules?: unknown }).merchantCategoryRules;
       writeFileSync(snapshotPath, JSON.stringify(legacySnapshot), "utf8");
 
-      const restored = restoreBackupSnapshot({ snapshotPath });
-      database.replaceLedgerSnapshotData(restored);
-
-      expect(database.loadLedgerSnapshotData().merchantCategoryRules).toEqual([]);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
+      expect(database.loadLedgerSnapshotData().merchantCategoryRules).toEqual(initialState.merchantCategoryRules);
       database.close();
     } finally {
       rmSync(tempDir, { recursive: true, force: true });

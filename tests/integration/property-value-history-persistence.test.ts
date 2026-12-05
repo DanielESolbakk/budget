@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -154,7 +154,7 @@ describe("property value history persistence", () => {
     }
   });
 
-  it("migrates version-3 snapshots without property collections to empty history", () => {
+  it("rejects version-3 snapshots without property collections", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-property-legacy-snapshot-"));
     const snapshotPath = join(directory, "legacy.json");
 
@@ -173,16 +173,13 @@ describe("property value history persistence", () => {
       delete snapshot["propertyValuations"];
       writeFileSync(snapshotPath, JSON.stringify(snapshot), "utf8");
 
-      const restored = restoreBackupSnapshot({ snapshotPath });
-
-      expect(restored.properties).toEqual([]);
-      expect(restored.propertyValuations).toEqual([]);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
-  it("restores version-4 valuation snapshots without correction metadata", () => {
+  it("rejects version-4 valuation snapshots without correction metadata", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-property-version-four-"));
     const snapshotPath = join(directory, "version-four.json");
     const property = {
@@ -215,10 +212,7 @@ describe("property value history persistence", () => {
       metadata["version"] = "4";
       writeFileSync(snapshotPath, JSON.stringify(snapshot), "utf8");
 
-      const restored = restoreBackupSnapshot({ snapshotPath });
-
-      expect(restored.properties).toEqual([{ ...property, ownershipShareBasisPoints: 10_000 }]);
-      expect(restored.propertyValuations).toEqual([valuation]);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
@@ -495,7 +489,7 @@ describe("property value history persistence", () => {
     });
   });
 
-  it("migrates an existing valuation table to store correction metadata", () => {
+  it("rejects an incomplete valuation table without modifying it", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-property-correction-migration-"));
     const dbPath = join(directory, "ledger.sqlite");
     let idIndex = 0;
@@ -504,7 +498,8 @@ describe("property value history persistence", () => {
       "2026-09-01T09:00:00.000Z",
       "2026-10-02T09:00:00.000Z",
     ];
-    let ledger = openLedger(dbPath);
+    const ledger = openLedger(dbPath);
+    let ledgerOpen = true;
 
     try {
       const registry = createPropertyRegistry(ledger, {
@@ -512,13 +507,14 @@ describe("property value history persistence", () => {
         now: () => new Date(recordedTimes[timestampIndex++]!),
       });
       const property = registry.create({ label: "Home" });
-      const valuation = registry.appendValuation({
+      registry.appendValuation({
         propertyId: property.id,
         effectiveDateIso: "2026-10-01",
         amountMinor: 500_000_000,
         currencyCode: "NOK",
       });
       ledger.close();
+      ledgerOpen = false;
 
       const legacyDatabase = new DatabaseSync(dbPath);
       try {
@@ -527,10 +523,11 @@ describe("property value history persistence", () => {
         legacyDatabase.close();
       }
 
-      ledger = openLedger(dbPath);
-      expect(createPropertyRegistry(ledger).list()[0]?.valuations).toEqual([valuation]);
+      const original = readFileSync(dbPath);
+      expect(() => openLedger(dbPath)).toThrow(/incompatible|unsupported/i);
+      expect(readFileSync(dbPath)).toEqual(original);
     } finally {
-      ledger.close();
+      if (ledgerOpen) ledger.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });

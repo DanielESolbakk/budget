@@ -387,7 +387,7 @@ describe("loan registry persistence and backup", () => {
       }
     });
 
-  it("treats version-five snapshots without loans as an empty loan registry", () => {
+  it("rejects version-five snapshots without loan collections", () => {
       const directory = mkdtempSync(join(tmpdir(), "budget-loan-legacy-snapshot-"));
       const snapshotPath = join(directory, "version-five.json");
 
@@ -406,10 +406,7 @@ describe("loan registry persistence and backup", () => {
         delete snapshot["loanBalanceSnapshots"];
         writeFileSync(snapshotPath, JSON.stringify(snapshot), "utf8");
 
-        const restored = restoreBackupSnapshot({ snapshotPath });
-
-        expect(restored.loanRecords).toEqual([]);
-        expect(restored.loanBalanceSnapshots).toEqual([]);
+        expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }

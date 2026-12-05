@@ -5,6 +5,7 @@ import type {
 } from "../../src/shared/mortgageBankEvidence.js";
 import { isIsoCalendarDate } from "../../src/domain/date/calendarDate.js";
 import { isCurrencyCode } from "../../src/domain/types.js";
+import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import { validateMortgageScheduleHeaderMapping } from "../../src/domain/import/rogalandMortgageHtml.js";
 import type { LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
@@ -33,6 +34,7 @@ function parseTarget(value: unknown): MortgageImportTarget {
     if (!isCurrencyCode(currencyCode)) {
       throw new Error("currencyCode must be a three-letter currency code.");
     }
+    assertCurrencyAvailable(currencyCode);
     const propertyId = value["propertyId"];
     if (propertyId !== undefined && (typeof propertyId !== "string" || propertyId.trim() === "")) {
       throw new Error("propertyId must be a non-empty string when provided.");

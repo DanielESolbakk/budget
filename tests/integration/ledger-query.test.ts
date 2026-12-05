@@ -215,7 +215,7 @@ describe("SQLite ledger queries", () => {
     });
   });
 
-  it("upgrades historical bookings to an indexed numeric value without rewriting their text", () => {
+  it("rejects historical bookings without rewriting their text", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-booking-upgrade-"));
     const dbPath = join(directory, "ledger.sqlite");
     const legacy = new DatabaseSync(dbPath);
@@ -229,39 +229,24 @@ describe("SQLite ledger queries", () => {
       INSERT INTO transactions VALUES ('offset', 'hh-ledger-query', 'z-account-checking', '1969-12-31T23:00:00-01:00', -200, 'Rema 1000', NULL, NULL);
     `);
     legacy.close();
-    let ledger: ReturnType<typeof createLocalLedgerDatabase> | undefined;
     let inspection: DatabaseSync | undefined;
     try {
-      ledger = createLocalLedgerDatabase({ dbPath });
-      expect(ledger.queryTransactions(HOUSEHOLD.id, {
-        bookedFromIso: "1970-01-01T00:00:00Z", bookedToIso: "1970-01-01T00:00:00.000Z",
-      }).transactions.map(({ id }) => id).sort()).toEqual(["bare", "offset"]);
+      expect(() => createLocalLedgerDatabase({ dbPath })).toThrow(/incompatible|unsupported/i);
       inspection = new DatabaseSync(dbPath);
-      expect(inspection.prepare("SELECT id, booked_at_iso, booked_at_millis FROM transactions ORDER BY id").all())
+      expect(inspection.prepare("SELECT id, booked_at_iso FROM transactions ORDER BY id").all())
         .toEqual([
-          { id: "bare", booked_at_iso: "1970-01-01", booked_at_millis: 0 },
-          { id: "offset", booked_at_iso: "1969-12-31T23:00:00-01:00", booked_at_millis: 0 },
+          { id: "bare", booked_at_iso: "1970-01-01" },
+          { id: "offset", booked_at_iso: "1969-12-31T23:00:00-01:00" },
         ]);
-      inspection.exec(`
-        INSERT INTO transactions (id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw)
-        VALUES ('older-application', 'hh-ledger-query', 'z-account-checking', '1970-01-02', -100, 'Kiwi');
-      `);
-      inspection.close();
-      inspection = undefined;
-      ledger.close();
-      ledger = createLocalLedgerDatabase({ dbPath });
-      expect(ledger.queryTransactions(HOUSEHOLD.id, { bookedFromIso: "1970-01-01", bookedToIso: "1970-01-01" }).totalCount)
-        .toBe(2);
-      expect(ledger.queryTransactions(HOUSEHOLD.id, { bookedFromIso: "1970-01-02", bookedToIso: "1970-01-02" }).transactions)
-        .toMatchObject([{ id: "older-application", bookedAtIso: "1970-01-02" }]);
+      expect(inspection.prepare("PRAGMA table_info(transactions)").all()
+        .some(({ name }) => name === "booked_at_millis")).toBe(false);
     } finally {
       inspection?.close();
-      ledger?.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
-  it("rolls back a booking upgrade with unparseable historical data and releases the database", () => {
+  it("rejects unparseable historical data and releases the database", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-booking-upgrade-invalid-"));
     const dbPath = join(directory, "ledger.sqlite");
     const legacy = new DatabaseSync(dbPath);
@@ -280,7 +265,7 @@ describe("SQLite ledger queries", () => {
       expect(() => {
         const unexpectedLedger = createLocalLedgerDatabase({ dbPath });
         unexpectedLedger.close();
-      }).toThrow("Invalid transaction booking date");
+      }).toThrow(/incompatible|unsupported/i);
       inspection = new DatabaseSync(dbPath);
       const columns = inspection.prepare("PRAGMA table_info(transactions)").all();
       expect(columns.some(({ name }) => name === "booked_at_millis")).toBe(false);

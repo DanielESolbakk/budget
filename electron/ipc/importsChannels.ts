@@ -23,10 +23,13 @@ import {
 import type { ImportPreflightProgress } from "../../src/app/import/importPreflight.js";
 import { digestImportBytes, ImportPreviewError } from "../../src/app/import/importPreviewRegistry.js";
 import type { CsvImportProfile } from "../../src/domain/import/csvImportProfile.js";
+import { CSV_COLUMN_NAMES, normalizeCsvRow } from "../../src/domain/import/csvRowMapper.js";
 import { classifyDuplicateCandidates } from "../../src/domain/import/filterPreviouslyImportedTransactions.js";
 import type { ImportJobHistoryEntry } from "../../src/domain/import/importJobHistory.js";
 import { decodeCsvBytes, parseRogalandCsvText } from "../../src/domain/import/parseCsvText.js";
 import { defaultParserAdapterRegistry } from "../../src/domain/import/parserAdapterRegistry.js";
+import { isCurrencyCode } from "../../src/domain/types.js";
+import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import type { LedgerChannelContext } from "./context.js";
 import {
   csvPreviewFailure,
@@ -177,6 +180,11 @@ export function registerImportsChannels({
 
         const csvText = decodeCsvBytes(csvBytes);
         const rows = parseRogalandCsvText(csvText);
+        for (const row of rows) {
+          const currencyCode = (normalizeCsvRow(row, request.columnMapping)[CSV_COLUMN_NAMES.currency] ?? "")
+            .trim().toUpperCase();
+          if (isCurrencyCode(currencyCode)) assertCurrencyAvailable(currencyCode);
+        }
         reportProgress("Validating rows", 0, rows.length);
         const preview = await previewCsvRowsWithProgress(rows, {
           householdId: request.householdId,

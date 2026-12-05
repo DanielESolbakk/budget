@@ -25,6 +25,14 @@ describe("import reconciliation", () => {
     expect(errors.map(({ code }) => code)).toContain("INVALID_CURRENCY_CODE");
   });
 
+  it("explains that a three-letter currency without a supported scale is unsupported", () => {
+    const errors = validateCsvRow(csvRow({ Valuta: "XAU" }));
+    expect(errors).toContainEqual(expect.objectContaining({
+      code: "INVALID_CURRENCY_CODE",
+      message: expect.stringMatching(/unsupported|not supported/i),
+    }));
+  });
+
   it("compares this job's source and persisted totals by currency and direction", () => {
     let persistedTransactions: Transaction[] = [];
     const response = runCsvImportWorkflow(

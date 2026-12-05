@@ -142,7 +142,7 @@ describe("import job / parser adapter contract", () => {
       }
     });
 
-    it("migrates a legacy import job table and preserves new provenance fields", () => {
+    it("rejects a legacy import job table without altering its schema", () => {
       const tempDirectory = mkdtempSync(join(tmpdir(), "budget-import-migration-"));
       const dbPath = join(tempDirectory, "legacy.sqlite");
       const legacyDatabase = new DatabaseSync(dbPath);
@@ -161,43 +161,18 @@ describe("import job / parser adapter contract", () => {
       `);
       legacyDatabase.close();
 
-      const ledger = createLocalLedgerDatabase({
-        dbPath,
-        seedData: {
-          household: {
-            id: "hh-legacy",
-            name: "Legacy Household",
-            createdAtIso: "2026-01-01T00:00:00Z",
-          },
-          accounts: [],
-          transactions: [],
-          importJobs: [],
-          monthlyCategoryTargets: [],
-        },
-      });
-
       try {
-        ledger.appendImportJob({
-          id: "job-legacy-migration",
-          householdId: "hh-legacy",
-          sourceType: "pdf",
-          sourceName: FIXTURE_PATH,
-          adapterId: ROGALAND_ADAPTER_ID,
-          candidateCount: 2,
-          validationFailureCount: 0,
-          startedAtIso: "2026-05-31T12:00:00Z",
-          finishedAtIso: "2026-05-31T12:00:00Z",
-        });
-
-        expect(ledger.loadLedgerSnapshotData().importJobs[0]).toEqual(
-          expect.objectContaining({
-            adapterId: ROGALAND_ADAPTER_ID,
-            candidateCount: 2,
-            validationFailureCount: 0,
-          })
-        );
+        expect(() => createLocalLedgerDatabase({ dbPath })).toThrow(/incompatible|unsupported/i);
+        const inspection = new DatabaseSync(dbPath);
+        try {
+          expect(inspection.prepare("PRAGMA table_info(import_jobs)").all().map(row => row.name))
+            .toEqual(["id", "household_id", "source_type", "source_name", "started_at_iso", "finished_at_iso"]);
+          expect(inspection.prepare("SELECT id, name FROM households").all())
+            .toEqual([{ id: "hh-legacy", name: "Legacy Household" }]);
+        } finally {
+          inspection.close();
+        }
       } finally {
-        ledger.close();
         rmSync(tempDirectory, { recursive: true, force: true });
       }
     });

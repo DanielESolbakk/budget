@@ -78,7 +78,7 @@ describe("reporting period preference persistence", () => {
     }
   });
 
-  it("restores a saved preference while legacy snapshots default to calendar months", () => {
+  it("restores a saved preference while rejecting legacy snapshots", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-reporting-backup-"));
     const dbPath = join(directory, "ledger.sqlite");
     const snapshotPath = join(directory, "snapshot.json");
@@ -110,8 +110,8 @@ describe("reporting period preference persistence", () => {
       legacy.metadata.version = "10";
       delete legacy.reportingPeriodRule;
       writeFileSync(legacySnapshotPath, JSON.stringify(legacy), "utf8");
-      expect(restoreBackupSnapshot({ snapshotPath: legacySnapshotPath }).reportingPeriodRule)
-        .toEqual({ type: "calendar-month" });
+      expect(() => restoreBackupSnapshot({ snapshotPath: legacySnapshotPath }))
+        .toThrow(/Unsupported snapshot version/);
     } finally {
       ledger.close();
       rmSync(directory, { recursive: true, force: true });
