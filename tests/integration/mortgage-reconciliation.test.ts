@@ -32,12 +32,13 @@ const scheduleHtml = `
 
 describe("mortgage reconciliation", () => {
   it.each([
-    { change: { kind: "early-payoff" as const, payoffAmountMinor: null }, legacy: false },
-    { change: { kind: "early-payoff" as const, payoffAmountMinor: null }, legacy: true },
-    { change: { kind: "refinancing" as const, replacementLoanId: null, settlementAmountMinor: null }, legacy: false },
-    { change: { kind: "refinancing" as const, replacementLoanId: null, settlementAmountMinor: null }, legacy: true },
-  ])("retires future obligations after $change.kind while preserving earlier links (legacy: $legacy)", async ({
-    change, legacy,
+    { change: { kind: "early-payoff" as const, payoffAmountMinor: null }, legacy: false, unmarked: false },
+    { change: { kind: "early-payoff" as const, payoffAmountMinor: null }, legacy: false, unmarked: true },
+    { change: { kind: "early-payoff" as const, payoffAmountMinor: null }, legacy: true, unmarked: false },
+    { change: { kind: "refinancing" as const, replacementLoanId: null, settlementAmountMinor: null }, legacy: false, unmarked: false },
+    { change: { kind: "refinancing" as const, replacementLoanId: null, settlementAmountMinor: null }, legacy: true, unmarked: false },
+  ])("retires future obligations after $change.kind while preserving earlier links (legacy: $legacy, unmarked: $unmarked)", async ({
+    change, legacy, unmarked,
   }) => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-closure-"));
     const schedulePath = join(directory, "schedule.html");
@@ -92,7 +93,7 @@ describe("mortgage reconciliation", () => {
         createId: () => `change-${++nextChangeId}`,
         now: () => new Date(changeTime),
       });
-      const preexistingChange = legacy ? null : loans.recordChange({
+      const preexistingChange = loans.recordChange({
         loanId: version.loanId, effectiveDateIso: "2026-04-15",
         change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
       });
@@ -101,16 +102,18 @@ describe("mortgage reconciliation", () => {
         .find((match) => match.transactionId === "payment-a");
       if (januaryProposal === undefined) throw new Error("Expected a January payment proposal.");
       let januaryDecision = reconciliation.confirmAutomaticMatch({ ...context, proposal: januaryProposal });
-      if (legacy) {
+      if (legacy || unmarked) {
         const history = database.listMortgageEvidenceLifecycleEvents("household-a", version.loanId);
         const acceptance = history.find((event) => event.kind === "accept" && event.versionId === version.id);
         const row = database.listMortgageEvidenceVersions("household-a", version.loanId)[0]
           ?.documents.find((document) => document.role === "schedule")?.parsedDocument.scheduleRows[0];
         if (acceptance === undefined || row === undefined) throw new Error("Expected accepted schedule evidence.");
-        const obligationRevision = createHash("sha256").update(JSON.stringify({
-          versionId: version.id, acceptance, history, changes: [], row, accountId: "account-a",
+        const legacyRevision = createHash("sha256").update(JSON.stringify({
+          versionId: version.id, acceptance, history,
+          changes: database.listLoanChangeEvents("household-a", version.loanId), row, accountId: "account-a",
           coverage: database.listAccountStatementCoveragePeriods("account-a"), sourceValidity: "active",
         })).digest("hex");
+        const obligationRevision = legacy ? legacyRevision : januaryDecision.obligationRevision.replace(/^v2:/, "");
         januaryDecision = { ...januaryDecision, obligationRevision };
         const rawDecision = new DatabaseSync(join(directory, "ledger.sqlite"));
         try {
@@ -269,9 +272,7 @@ describe("mortgage reconciliation", () => {
       const correction = loans.correctChange({
         action: "void", loanId: version.loanId, targetEventId: recorded.id,
       });
-      expect(loans.listChanges(version.loanId)).toEqual([
-        recorded, correction, ...(preexistingChange === null ? [] : [preexistingChange]),
-      ]);
+      expect(loans.listChanges(version.loanId)).toEqual([recorded, correction, preexistingChange]);
       expect(reconciliation.previewAutomaticMatches(context).associations)
         .toContainEqual(expect.objectContaining({ transactionId: "payment-a", status: "linked" }));
       const raw = new DatabaseSync(join(directory, "ledger.sqlite"));

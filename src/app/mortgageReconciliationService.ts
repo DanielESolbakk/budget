@@ -84,6 +84,9 @@ function revision(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+const maxLegacyRevisionCandidates = 256;
+const obligationRevisionPrefix = "v2:";
+
 function obligationRevision(value: unknown): string {
   // Backup serialization reorders object keys, so persisted revisions must not depend on their order.
   const json = JSON.stringify(value, (_key, nestedValue: unknown) =>
@@ -93,7 +96,7 @@ function obligationRevision(value: unknown): string {
       ))
       : nestedValue
   );
-  return createHash("sha256").update(json).digest("hex");
+  return `${obligationRevisionPrefix}${createHash("sha256").update(json).digest("hex")}`;
 }
 
 function sameProposal(
@@ -484,6 +487,7 @@ export function createMortgageReconciliationService(
       }>();
       const eventCoverageByObligation = new Map<string, MortgageCashEvent["coverage"]>();
       const reasons = new Set<MortgageReconciliationIncompleteReason>();
+      let legacySearchAttempts = 0;
 
       for (const candidateLoanId of loanIds) {
         const history = allHistory.filter((event) => event.loanId === candidateLoanId);
@@ -615,21 +619,83 @@ export function createMortgageReconciliationService(
             loanId: candidateLoanId,
             sourceValidity,
             matchesPriorRevision: (priorRevision) => {
-              // Older decisions hashed full histories; only discard suffixes proven unrelated to this period.
-              for (let historyEnd = history.length; historyEnd >= 0; historyEnd--) {
-                if (historyEnd < history.length) {
-                  const removed = history[historyEnd];
-                  if (removed?.kind !== "period-reconciled" || removed.schedulePeriodKey === periodKey) break;
+              if (priorRevision === periodRevision.slice(obligationRevisionPrefix.length)) return true;
+              if (priorRevision.startsWith(obligationRevisionPrefix)) return false;
+              const removable = [
+                ...history.flatMap((event, index) =>
+                  event.kind === "period-reconciled" && event.schedulePeriodKey !== periodKey
+                    ? [{ kind: "history" as const, index }] : []
+                ),
+                ...changes.flatMap((_change, index) =>
+                  isLaterChange(index) ? [{ kind: "change" as const, index }] : []
+                ),
+              ];
+              const removed = new Set<number>();
+              const matchesCandidate = (): boolean => {
+                const removedHistory = new Set<number>();
+                const removedChanges = new Set<number>();
+                for (const index of removed) {
+                  const event = removable[index]!;
+                  (event.kind === "history" ? removedHistory : removedChanges).add(event.index);
                 }
-                for (let changesEnd = changes.length; changesEnd >= 0; changesEnd--) {
-                  if (changesEnd < changes.length && !isLaterChange(changesEnd)) break;
-                  const previousEvidence = {
-                    ...revisionEvidence,
-                    history: history.slice(0, historyEnd),
-                    changes: changes.slice(0, changesEnd),
-                  };
-                  if (revision(previousEvidence) === priorRevision) return true;
+                return revision({
+                  ...revisionEvidence,
+                  history: history.filter((_event, index) => !removedHistory.has(index)),
+                  changes: changes.filter((_event, index) => !removedChanges.has(index)),
+                }) === priorRevision;
+              };
+              if (matchesCandidate()) return true;
+              removable.forEach((_event, index) => removed.add(index));
+              if (removable.length > 0 && matchesCandidate()) return true;
+              removed.clear();
+              const historyPositions = new Map<number, number>();
+              const changePositions = new Map<number, number>();
+              removable.forEach((event, index) =>
+                (event.kind === "history" ? historyPositions : changePositions).set(event.index, index)
+              );
+              const suffix = (length: number, positions: Map<number, number>): number[] => {
+                const result: number[] = [];
+                for (let index = length - 1; index >= 0; index--) {
+                  const position = positions.get(index);
+                  if (position === undefined) break;
+                  result.push(position);
                 }
+                return result;
+              };
+              const historySuffix = suffix(history.length, historyPositions);
+              const changeSuffix = suffix(changes.length, changePositions);
+              const searchCandidate = (): boolean => {
+                legacySearchAttempts++;
+                return matchesCandidate();
+              };
+              let suffixAttempts = 0;
+              for (let count = 1; count <= historySuffix.length + changeSuffix.length &&
+                suffixAttempts < 64 && legacySearchAttempts < maxLegacyRevisionCandidates; count++) {
+                for (let historyCount = Math.max(0, count - changeSuffix.length);
+                  historyCount <= Math.min(count, historySuffix.length) &&
+                    suffixAttempts < 64 && legacySearchAttempts < maxLegacyRevisionCandidates; historyCount++) {
+                  for (const index of historySuffix.slice(0, historyCount)) removed.add(index);
+                  for (const index of changeSuffix.slice(0, count - historyCount)) removed.add(index);
+                  suffixAttempts++;
+                  if (searchCandidate()) return true;
+                  removed.clear();
+                }
+              }
+              const search = (start: number, remaining: number): boolean => {
+                if (legacySearchAttempts >= maxLegacyRevisionCandidates) return false;
+                if (remaining === 0) return searchCandidate();
+                for (let index = start; index <= removable.length - remaining; index++) {
+                  removed.add(index);
+                  if (search(index + 1, remaining - 1)) return true;
+                  removed.delete(index);
+                  if (legacySearchAttempts >= maxLegacyRevisionCandidates) return false;
+                }
+                return false;
+              };
+              // Legacy hashes reveal no event ordering; compare only exact candidates within a bounded search.
+              for (let count = 1;
+                count < removable.length && legacySearchAttempts < maxLegacyRevisionCandidates; count++) {
+                if (search(0, count)) return true;
               }
               return false;
             },
