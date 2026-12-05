@@ -189,7 +189,10 @@ export function getMortgageUndoConflicts(
       predecessor,
       predecessorAcceptance,
       effectiveChanges,
-      replacementEffectiveDateIsos
+      replacementEffectiveDateIsos,
+      history.filter((event): event is MortgageEvidencePeriodReconciliationEvent =>
+        event.kind === "period-reconciled"
+      )
     );
     if (periodKeys.length > 0) conflicts.push({ kind: "predecessor-invalid", periodKeys });
   }
