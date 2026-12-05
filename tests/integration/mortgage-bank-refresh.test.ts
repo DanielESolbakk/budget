@@ -683,8 +683,17 @@ describe("mortgage bank refresh recovery", () => {
           },
         }));
 
+      const predecessorUndo = service.previewUndo("loan-original");
+      expect(predecessorUndo.conflicts).toEqual([]);
+      service.confirmUndo(predecessorUndo.previewId);
+      expect(service.listEvidenceSummaries()
+        .find((summary) => summary.loanId === "loan-original" && summary.isActive))
+        .toMatchObject({
+          versionNumber: 1,
+          retiredSchedulePeriodKeys: ["2026-12"],
+          monthlyObligationIdentities: [{ loanId: "loan-original", year: 2026, month: 11 }],
+        });
       const staleOriginalUndo = service.previewUndo("loan-original");
-      expect(staleOriginalUndo.conflicts).toEqual([]);
       service.confirmUndo(service.previewUndo("loan-replacement").previewId);
       expect(service.listEvidenceSummaries()
         .find((summary) => summary.loanId === "loan-original" && summary.isActive)
