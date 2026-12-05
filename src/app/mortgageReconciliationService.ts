@@ -84,6 +84,18 @@ function revision(value: unknown): string {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
 
+function obligationRevision(value: unknown): string {
+  // Backup serialization reorders object keys, so persisted revisions must not depend on their order.
+  const json = JSON.stringify(value, (_key, nestedValue: unknown) =>
+    nestedValue !== null && typeof nestedValue === "object" && !Array.isArray(nestedValue)
+      ? Object.fromEntries(Object.entries(nestedValue).sort(([left], [right]) =>
+        left < right ? -1 : left > right ? 1 : 0
+      ))
+      : nestedValue
+  );
+  return createHash("sha256").update(json).digest("hex");
+}
+
 function sameProposal(
   left: Omit<MortgageManualMatchPreview, "previouslyRejected"> | undefined,
   right: Omit<MortgageManualMatchPreview, "previouslyRejected">
@@ -468,6 +480,7 @@ export function createMortgageReconciliationService(
         periodEndExclusiveIso: string;
         loanId: string;
         sourceValidity: "active" | "invalidated" | "superseded";
+        matchesPriorRevision: (priorRevision: string) => boolean;
       }>();
       const eventCoverageByObligation = new Map<string, MortgageCashEvent["coverage"]>();
       const reasons = new Set<MortgageReconciliationIncompleteReason>();
@@ -485,6 +498,7 @@ export function createMortgageReconciliationService(
           continue;
         }
         const changes = database.listLoanChangeEvents(householdId, candidateLoanId);
+        const changesById = new Map(changes.map((change) => [change.id, change]));
         const invalidated = new Set(getInvalidatedMortgageSchedulePeriodKeys(
           version, acceptance, getEffectiveLoanChangeRecords(changes),
           candidateLoanId === loanId
@@ -539,6 +553,27 @@ export function createMortgageReconciliationService(
           const sourceValidity = retired.has(periodKey)
             ? "superseded"
             : invalidated.has(periodKey) ? "invalidated" : "active";
+          const isLaterChange = (index: number): boolean => {
+            let change = changes[index];
+            const seen = new Set<string>();
+            while (change !== undefined && !seen.has(change.id)) {
+              seen.add(change.id);
+              if ("effectiveDateIso" in change && change.effectiveDateIso < periodEndExclusiveIso) return false;
+              if (change.correction === undefined) return "effectiveDateIso" in change;
+              change = changesById.get(change.correction.targetEventId);
+            }
+            return false;
+          };
+          const revisionEvidence = {
+            versionId: version.id, acceptance, history, changes, row, accountId, coverage, sourceValidity,
+          };
+          const periodRevision = obligationRevision({
+            ...revisionEvidence,
+            history: history.filter((event) =>
+              event.kind !== "period-reconciled" || event.schedulePeriodKey === periodKey
+            ),
+            changes: changes.filter((_change, index) => !isLaterChange(index)),
+          });
           if (sourceValidity === "invalidated") {
             if (candidateLoanId === loanId) reasons.add("source-invalidated");
             else reasons.add("competing-source-unknown");
@@ -569,9 +604,7 @@ export function createMortgageReconciliationService(
             dueDate: dueDate === null ? { kind: "unknown" } : { kind: "lender", dateIso: dueDate },
             loanReferenceFingerprint: reference,
             statementCoverageConfirmed: coverageConfirmed,
-            revision: revision({
-              versionId: version.id, acceptance, history, changes, row, accountId, coverage, sourceValidity,
-            }),
+            revision: periodRevision,
           };
           cashObligations.push(cashObligation);
           if (sourceValidity === "active") obligations.push(cashObligation);
@@ -581,6 +614,25 @@ export function createMortgageReconciliationService(
             periodEndExclusiveIso,
             loanId: candidateLoanId,
             sourceValidity,
+            matchesPriorRevision: (priorRevision) => {
+              // Older decisions hashed full histories; only discard suffixes proven unrelated to this period.
+              for (let historyEnd = history.length; historyEnd >= 0; historyEnd--) {
+                if (historyEnd < history.length) {
+                  const removed = history[historyEnd];
+                  if (removed?.kind !== "period-reconciled" || removed.schedulePeriodKey === periodKey) break;
+                }
+                for (let changesEnd = changes.length; changesEnd >= 0; changesEnd--) {
+                  if (changesEnd < changes.length && !isLaterChange(changesEnd)) break;
+                  const previousEvidence = {
+                    ...revisionEvidence,
+                    history: history.slice(0, historyEnd),
+                    changes: changes.slice(0, changesEnd),
+                  };
+                  if (revision(previousEvidence) === priorRevision) return true;
+                }
+              }
+              return false;
+            },
           });
         }
       }
@@ -748,9 +800,10 @@ export function createMortgageReconciliationService(
           const booked = bookedById.get(decision.transactionId);
           const source = sourceByObligation.get(decision.obligationId);
           const unchanged = decision.action !== "reverse" && source?.sourceValidity === "active" &&
-            obligation?.revision === decision.obligationRevision &&
             transaction?.revision === decision.transactionRevision &&
-            source?.sourceVersionId === decision.sourceVersionId;
+            source.sourceVersionId === decision.sourceVersionId &&
+            (obligation?.revision === decision.obligationRevision ||
+              source.matchesPriorRevision(decision.obligationRevision));
           if (unchanged) matchedIds.add(decision.obligationId);
           const pair = JSON.stringify([decision.obligationId, decision.transactionId]);
           const reviewProposal = unchanged || decision.action === "reverse" ? null : reviewByPair.get(pair) ?? null;

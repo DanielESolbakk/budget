@@ -186,6 +186,26 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(review).toContainText("Second synthetic lender payment");
   await review.getByRole("button", { name: "Confirm payment link", exact: true }).click();
   await expect(review).toContainText("Confirmed link");
+  const changes = loan.getByRole("region", {
+    name: "Real-world loan changes for Payment review mortgage", exact: true,
+  });
+  await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  const changeForm = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
+  await changeForm.getByLabel("Effective date", { exact: true }).fill("2026-02-15");
+  await changeForm.getByLabel("Change type", { exact: true }).selectOption("early-payoff");
+  await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
+  await expect(changes).toContainText("Early payoff effective 2026-02-15");
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(review).toContainText("Confirmed link");
+  await expect(review).not.toContainText("needs review");
+  await changes.getByRole("button", {
+    name: "Correct early payoff effective 2026-02-15", exact: true,
+  }).click();
+  const correction = changes.getByRole("form", { name: "Correct real-world loan change", exact: true });
+  await correction.getByLabel("Correction action", { exact: true }).selectOption("void");
+  await correction.getByRole("button", { name: "Append correction", exact: true }).click();
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(review).not.toContainText("needs review");
   const refreshPath = join(dirname(databasePath), "synthetic-refreshed-schedule.html");
   writeFileSync(refreshPath, schedule.replace("15.01.2026", "16.01.2026")
     .replace("29.01.2026", "30.01.2026"), "utf8");
