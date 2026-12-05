@@ -33,8 +33,8 @@
 
 - [ ] Feature: Planning and governance artifacts
 - [ ] Feature: ADR and glossary
-- [ ] Feature F1.3: Native currency precision and safe legacy recovery; create concrete implementation Stories and layer-specific Tests before assignment
-- [ ] Link the delivered currency prerequisite to mortgage schedule Story #402 after its implementation owner is established
+- [ ] Feature F1.3 (#634): Native currency precision foundation; complete planning and layer-specific validation before assignment
+- [ ] Deliver the currency prerequisite blocking mortgage schedule Story #402
 - [ ] Enabler: CI, PR template, and ruleset maintenance
 - [ ] Test: Governance validation and documentation checks
 

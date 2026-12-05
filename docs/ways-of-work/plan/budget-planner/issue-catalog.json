@@ -28,7 +28,7 @@
     {
       "key": "F1.3",
       "type": "feature",
-      "title": "Native currency precision and safe legacy recovery",
+      "title": "Native currency precision foundation",
       "parentKeys": ["E1"]
     },
     {

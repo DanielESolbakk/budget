@@ -14,7 +14,7 @@ Budget Planner is a local-first desktop budget application for one household use
 - Monthly dashboards, budget targets, and simple forecasting
 - Mortgage repayment scenarios and local Rogaland bank-evidence import, beginning with F9.2 (#264), Story #539, and Tests #541, #543, and #544
 - Local backup and export
-- F1.3 native-currency precision across financial workflows with safe legacy recovery
+- F1.3 native-currency precision across financial workflows with clean-slate storage
 - Activity automation, beginning with a local category catalog and create,
   rename, and safe merge workflows; see [Activity automation plan](activity-automation-plan.md).
 
@@ -45,7 +45,7 @@ Budget Planner is a local-first desktop budget application for one household use
 | Public repo accidental data leakage | High | Use sanitized fixtures, public-repo rules, and gitignored local-only paths |
 | Forecast scope creep | Medium | Keep first release to simple forward projections only |
 | Untrusted mortgage HTML or projected/actual confusion | High | Parse saved pages inertly, preserve unknowns and provenance, and keep bank projections separate from ledger and actual balances |
-| Currency-scale reinterpretation changes historical values or duplicate identity | High | Version the contract, preserve legacy precision and recovery evidence, and test upgrades, restore, reimport and explicit nonrepresentable-value handling |
+| Old fixed-scale data is silently reinterpreted or new-scale consumers disagree | High | Reject incompatible old formats without modifying files; version new storage and test backup, repeat imports and all downstream consumers |
 
 ## Work Item Hierarchy
 
@@ -53,7 +53,7 @@ Budget Planner is a local-first desktop budget application for one household use
 graph TD
     A[Epic: Foundations and LLM Delivery Scaffolding] --> A1[Feature: Planning and Governance Artifacts]
     A --> A2[Feature: Core Architecture Decisions]
-    A --> A3[Feature F1.3: Native currency precision and safe legacy recovery]
+    A --> A3[Feature F1.3: Native currency precision foundation]
 
     B[Epic: Transaction Ingestion and Normalization] --> B1[Feature: Text, CSV, and PDF Import]
     B --> B2[Feature: Import Review and Correction]
@@ -83,7 +83,7 @@ graph TD
 
 - Feature: Planning and governance artifacts
 - Feature: ADR, glossary, and repo conventions
-- Feature F1.3: Native currency precision and safe legacy recovery
+- Feature F1.3: Native currency precision foundation
 - Enabler: CI, PR template, and ruleset alignment
 - Test: Governance validation and doc lint coverage
 
