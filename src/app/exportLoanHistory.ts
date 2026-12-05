@@ -4,6 +4,7 @@ import {
 } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import type { LocalLedgerDatabase } from "./backup/localLedgerContracts.js";
 
 type LoanHistoryExportSource = Pick<LocalLedgerDatabase,
@@ -45,6 +46,23 @@ function protectedPaths(databaseFilePath: string | null): string[] {
 function normalizedPath(value: string): string {
   const absolute = resolve(value);
   return process.platform === "win32" ? absolute.toLowerCase() : absolute;
+}
+
+function withLedgerReplacementLock<T>(databaseFilePath: string | null, operation: () => T): T {
+  if (databaseFilePath === null) return operation();
+  const lockDatabase = new DatabaseSync(databaseFilePath);
+  let transactionStarted = false;
+  try {
+    lockDatabase.exec("BEGIN IMMEDIATE");
+    transactionStarted = true;
+    return operation();
+  } finally {
+    try {
+      if (transactionStarted) lockDatabase.exec("ROLLBACK");
+    } finally {
+      lockDatabase.close();
+    }
+  }
 }
 
 function assertSafeDestination(fd: number, outputPath: string, databaseFilePath: string | null): void {
@@ -149,7 +167,9 @@ export function exportLoanHistoryToFile(
   }
   const contents = `${JSON.stringify(bundle, null, 2)}\n`;
   if (expectedFileIdentity !== undefined) {
-    replaceExistingExport(outputPath, expectedFileIdentity, ledger.databaseFilePath, contents);
+    withLedgerReplacementLock(ledger.databaseFilePath, () =>
+      replaceExistingExport(outputPath, expectedFileIdentity, ledger.databaseFilePath, contents)
+    );
     return { outputPath, loanCount: loanRecords.length + sourceOnlyLoanRecords.length };
   }
   let fd: number;

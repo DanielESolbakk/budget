@@ -1,6 +1,7 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
@@ -73,6 +74,36 @@ describe("loan history export replacement", () => {
       fault.changeDestination = "";
       database.close();
       rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not replace an export while another ledger connection holds the write lock", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-concurrent-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const outputPath = join(directory, "history.json");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    const competingProcess = new DatabaseSync(databasePath);
+    let lockAcquired = false;
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      writeFileSync(outputPath, "previous complete export", "utf8");
+      const confirmation = exportLoanHistoryToFile(database, outputPath);
+      if (!("destinationExists" in confirmation)) throw new Error("Expected an overwrite confirmation.");
+      competingProcess.exec("BEGIN IMMEDIATE");
+      lockAcquired = true;
+      expect(() => exportLoanHistoryToFile(database, outputPath, confirmation.fileIdentity))
+        .toThrow(/locked|busy/i);
+      expect(readFileSync(outputPath, "utf8")).toBe("previous complete export");
+    } finally {
+      try {
+        if (lockAcquired) competingProcess.exec("ROLLBACK");
+      } finally {
+        competingProcess.close();
+        database.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
     }
   });
 });
