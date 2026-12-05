@@ -23,12 +23,13 @@ vi.mock("node:crypto", async (importOriginal) => {
 
 describe("mortgage reconciliation revision work", () => {
   it.each([
-    { legacy: false, priorHistory: false, multiple: false, maxHashes: 50 },
-    { legacy: true, priorHistory: false, multiple: false, maxHashes: 300 },
-    { legacy: true, priorHistory: true, multiple: false, maxHashes: 300 },
-    { legacy: true, priorHistory: false, multiple: true, maxHashes: 400 },
-  ])("keeps revision work bounded (legacy: $legacy, prior history: $priorHistory, multiple: $multiple)", async ({
-    legacy, priorHistory, multiple, maxHashes,
+    { legacy: false, v2: false, priorHistory: false, multiple: false, maxHashes: 50 },
+    { legacy: false, v2: true, priorHistory: false, multiple: false, maxHashes: 50 },
+    { legacy: true, v2: false, priorHistory: false, multiple: false, maxHashes: 300 },
+    { legacy: true, v2: false, priorHistory: true, multiple: false, maxHashes: 300 },
+    { legacy: true, v2: false, priorHistory: false, multiple: true, maxHashes: 400 },
+  ])("keeps revision work bounded (legacy: $legacy, v2: $v2, prior history: $priorHistory, multiple: $multiple)", async ({
+    legacy, v2, priorHistory, multiple, maxHashes,
   }) => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-revision-work-"));
     const schedulePath = join(directory, "schedule.html");
@@ -107,7 +108,7 @@ describe("mortgage reconciliation revision work", () => {
       if (proposals.length !== 4) throw new Error("Expected four payment proposals.");
       const decisions = (multiple ? proposals : proposals.slice(0, 1))
         .map((proposal) => reconciliation.confirmAutomaticMatch({ ...context, proposal }));
-      if (legacy) {
+      if (legacy || v2) {
         const history = database.listMortgageEvidenceLifecycleEvents("household-a", version.loanId);
         const acceptance = history.find((event) => event.kind === "accept" && event.versionId === version.id);
         const rows = database.listMortgageEvidenceVersions("household-a", version.loanId)[0]
@@ -121,11 +122,21 @@ describe("mortgage reconciliation revision work", () => {
               `${entry.period.year}-${String(entry.period.month).padStart(2, "0")}-01` === decision.periodStartIso
             );
             if (row === undefined) throw new Error("Expected the decision's schedule row.");
-            const obligationRevision = createHash("sha256").update(JSON.stringify({
+            const evidence = {
               versionId: version.id, acceptance, history,
               changes: database.listLoanChangeEvents("household-a", version.loanId), row, accountId: "account-a",
               coverage: database.listAccountStatementCoveragePeriods("account-a"), sourceValidity: "active",
-            })).digest("hex");
+            };
+            const serialized = v2
+              ? JSON.stringify(evidence, (_key, value: unknown) =>
+                value !== null && typeof value === "object" && !Array.isArray(value)
+                  ? Object.fromEntries(Object.entries(value).sort(([left], [right]) =>
+                    left < right ? -1 : left > right ? 1 : 0
+                  ))
+                  : value
+              )
+              : JSON.stringify(evidence);
+            const obligationRevision = `${v2 ? "v2:" : ""}${createHash("sha256").update(serialized).digest("hex")}`;
             raw.prepare("UPDATE mortgage_payment_decisions SET decision_json = ? WHERE id = ?")
               .run(JSON.stringify({ ...decision, obligationRevision }), decision.id);
           }
@@ -141,6 +152,10 @@ describe("mortgage reconciliation revision work", () => {
       }));
       expect(hashWork.count).toBeLessThan(50);
       database.saveAccountStatementCoveragePeriod({ ...coverage, endDateIso: "2026-06-05" });
+      const expectedStatus = legacy || v2 ? "needs-review" : "linked";
+      expect(reconciliation.previewAutomaticMatches(context).associations.map((association) => association.status))
+        .toEqual(multiple ? Array(4).fill(expectedStatus) : [expectedStatus]);
+      database.saveAccountStatementCoveragePeriod({ ...coverage, confirmed: false });
       hashWork.count = 0;
       const result = reconciliation.previewAutomaticMatches(context);
       expect(result.associations).toContainEqual(expect.objectContaining({
@@ -255,7 +270,10 @@ describe("mortgage reconciliation revision work", () => {
       hashWork.count = 0;
       const result = reconciliation.previewAutomaticMatches(context);
       expect(result.associations).toHaveLength(paymentCount);
-      expect(result.associations.every((association) => association.status === "needs-review")).toBe(true);
+      expect(result.associations.filter((association) => association.status === "linked"))
+        .toMatchObject([{ transactionId: deferred.transactionId }]);
+      expect(result.associations.filter((association) => association.status === "needs-review"))
+        .toHaveLength(paymentCount - 1);
       expect(hashWork.count).toBeLessThan(paymentCount * 3 + 300);
     } finally {
       database.close();

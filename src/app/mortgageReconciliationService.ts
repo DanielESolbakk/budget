@@ -15,7 +15,7 @@ import {
   type MortgageAutomaticMatchTransaction,
 } from "../domain/import/mortgagePaymentMatching.js";
 import { getMortgageScheduleDueDate } from "../domain/import/rogalandMortgageHtml.js";
-import type { AccountStatementCoveragePeriod } from "../domain/types.js";
+import type { AccountStatementCoveragePeriod, PendingTransactionObservation } from "../domain/types.js";
 import { isIsoCalendarDate } from "../domain/date/calendarDate.js";
 import {
   getActiveMortgageHistoricalPaymentDecisions,
@@ -37,7 +37,11 @@ import {
   type MortgageReconciliationPreview,
   type MortgagePaymentReversalCandidate,
 } from "../shared/mortgageCashEvents.js";
-import type { MortgageEvidencePeriodReconciliationEvent } from "../shared/mortgageBankEvidence.js";
+import type {
+  MortgageEvidenceAcceptanceEvent,
+  MortgageEvidencePeriodReconciliationEvent,
+  MortgageEvidenceVersion,
+} from "../shared/mortgageBankEvidence.js";
 import type { LocalLedgerDatabase } from "./backup/localLedgerContracts.js";
 
 interface AutomaticMortgageMatchDecisionInput {
@@ -69,6 +73,7 @@ export type MortgageReconciliationDatabase = Pick<LocalLedgerDatabase,
   | "getAccountsForHousehold"
   | "getTransactionById"
   | "getTransactionsForAccount"
+  | "listPendingTransactionObservations"
   | "listAccountStatementCoveragePeriods"
   | "listLoanChangeEvents"
   | "listLoanRecords"
@@ -85,9 +90,10 @@ function revision(value: unknown): string {
 }
 
 const maxLegacyRevisionCandidates = 256;
-const obligationRevisionPrefix = "v2:";
+const obligationRevisionPrefix = "v3:";
+const previousObligationRevisionPrefix = "v2:";
 
-function obligationRevision(value: unknown): string {
+function obligationRevision(value: unknown, prefix = obligationRevisionPrefix): string {
   // Backup serialization reorders object keys, so persisted revisions must not depend on their order.
   const json = JSON.stringify(value, (_key, nestedValue: unknown) =>
     nestedValue !== null && typeof nestedValue === "object" && !Array.isArray(nestedValue)
@@ -96,7 +102,7 @@ function obligationRevision(value: unknown): string {
       ))
       : nestedValue
   );
-  return `${obligationRevisionPrefix}${createHash("sha256").update(json).digest("hex")}`;
+  return `${prefix}${createHash("sha256").update(json).digest("hex")}`;
 }
 
 function sameProposal(
@@ -128,8 +134,16 @@ function hasConfirmedWindow(
   currencyCode: string,
   dueDateIso: string
 ): boolean {
+  return confirmedWindowDays(periods, currencyCode, dueDateIso).every(Boolean);
+}
+
+function confirmedWindowDays(
+  periods: readonly AccountStatementCoveragePeriod[],
+  currencyCode: string,
+  dueDateIso: string
+): boolean[] {
   return Array.from({ length: 7 }, (_, index) => dateOffset(dueDateIso, index - 3))
-    .every((dateIso) => periods.some((period) =>
+    .map((dateIso) => periods.some((period) =>
       period.confirmed && period.currencyCode === currencyCode &&
       period.startDateIso <= dateIso && dateIso <= period.endDateIso
     ));
@@ -318,7 +332,7 @@ export function createMortgageReconciliationService(
           .find((decision) => decision.obligationId === original.obligationId &&
             decision.transactionId === original.transactionId);
         if (latest?.id !== decisionId ||
-            (latest.action !== "confirm" && latest.action !== "reconfirm")) {
+            (latest.action !== "confirm" && latest.action !== "reconfirm" && latest.action !== "reverse")) {
           throw new Error("Mortgage payment association changed; review it again.");
         }
       });
@@ -473,6 +487,7 @@ export function createMortgageReconciliationService(
       ]));
       const coverage = coverageByAccount.get(accountId) ?? [];
       const transactions = database.getTransactionsForAccount(accountId);
+      const pendingObservations = database.listPendingTransactionObservations(householdId);
       const allHistory = database.listMortgageEvidenceLifecycleEvents(householdId);
       const replacementDates = getActiveMortgageReplacementEffectiveDates(allHistory, loanId);
       const obligations: MortgageAutomaticMatchObligation[] = [];
@@ -483,6 +498,8 @@ export function createMortgageReconciliationService(
         periodEndExclusiveIso: string;
         loanId: string;
         sourceValidity: "active" | "invalidated" | "superseded";
+        sourceUndone: boolean;
+        plannedComponents: MortgageCashEvent["plannedComponents"];
         matchesPriorRevision: (priorRevision: string) => boolean;
       }>();
       const eventCoverageByObligation = new Map<string, MortgageCashEvent["coverage"]>();
@@ -492,17 +509,64 @@ export function createMortgageReconciliationService(
       for (const candidateLoanId of loanIds) {
         const history = allHistory.filter((event) => event.loanId === candidateLoanId);
         const state = getMortgageEvidenceLifecycleState(history, candidateLoanId);
-        const acceptance = history.find((event) =>
+        const activeAcceptance = history.find((event): event is MortgageEvidenceAcceptanceEvent =>
           event.kind === "accept" && event.id === state.activeAcceptanceEventId
         );
-        const version = database.listMortgageEvidenceVersions(householdId, candidateLoanId)
+        const versions = database.listMortgageEvidenceVersions(householdId, candidateLoanId);
+        const activeVersion = versions
           .find((entry) => entry.id === state.selectedVersionId);
-        if (acceptance?.kind !== "accept" || version === undefined) {
+        const noActivePlan = state.activeAcceptanceEventId === null && state.selectedVersionId === null;
+        if (activeAcceptance === undefined || activeVersion === undefined) {
           if (candidateLoanId === loanId) reasons.add("source-inactive");
-          continue;
+          if (!noActivePlan) continue;
         }
+        const sources: Array<{
+          acceptance: MortgageEvidenceAcceptanceEvent;
+          version: MortgageEvidenceVersion;
+          beforePeriod: string | null;
+          sourceUndone: boolean;
+        }> = [];
+        let acceptance: MortgageEvidenceAcceptanceEvent | undefined = activeAcceptance;
+        let version: MortgageEvidenceVersion | undefined = activeVersion;
+        let beforePeriod: string | null = null;
+        const visited = new Set<string>();
+        while (acceptance !== undefined && version !== undefined && !visited.has(acceptance.id)) {
+          visited.add(acceptance.id);
+          sources.push({ acceptance, version, beforePeriod, sourceUndone: false });
+          const schedule = version.documents.find((entry) => entry.role === "schedule");
+          const rows = schedule?.parsedDocument.scheduleRows ?? [];
+          const acceptedKeys = acceptance.acceptanceScope.schedulePeriodKeys;
+          const keys = rows.map(mortgageSchedulePeriodKey).filter((key): key is string => key !== null);
+          if (rows.length === 0 || keys.length !== rows.length || rows.some((row) =>
+            row.period.granularity !== "monthly"
+          ) || keys.some((key) => !acceptedKeys.includes(key)
+          ) || !acceptance.acceptanceScope.documentRoles.includes("schedule") ||
+              (acceptance.continuityDecision.kind !== "same-loan" &&
+                acceptance.continuityDecision.kind !== "new-baseline")) break;
+          const earliest = keys.sort()[0]!;
+          if (beforePeriod === null || earliest < beforePeriod) beforePeriod = earliest;
+          const previousAcceptanceId: string | null = acceptance.previousAcceptanceEventId;
+          const previousVersionId: string | null = acceptance.previousVersionId;
+          acceptance = history.find((event): event is MortgageEvidenceAcceptanceEvent =>
+            event.kind === "accept" && event.id === previousAcceptanceId && event.versionId === previousVersionId
+          );
+          version = versions.find((entry) => entry.id === previousVersionId);
+        }
+        const undoneIds = new Set(state.undoneAcceptanceEventIds);
+        const versionsById = new Map(versions.map((entry) => [entry.id, entry]));
+        const undoneSources = history.flatMap((event) => {
+          if (event.kind !== "accept" || !undoneIds.has(event.id)) return [];
+          const undoneVersion = versionsById.get(event.versionId);
+          return undoneVersion === undefined ? [] : [{
+            acceptance: event, version: undoneVersion, beforePeriod: null, sourceUndone: true,
+          }];
+        }).sort((left, right) => right.version.versionNumber - left.version.versionNumber);
+        sources.push(...undoneSources);
         const changes = database.listLoanChangeEvents(householdId, candidateLoanId);
         const changesById = new Map(changes.map((change) => [change.id, change]));
+        const representedPeriodKeys = new Set<string>();
+        const activeAnnualYears = new Set<number>();
+        for (const { acceptance, version, beforePeriod, sourceUndone } of sources) {
         const invalidated = new Set(getInvalidatedMortgageSchedulePeriodKeys(
           version, acceptance, getEffectiveLoanChangeRecords(changes),
           candidateLoanId === loanId
@@ -520,7 +584,7 @@ export function createMortgageReconciliationService(
         ));
         const document = version.documents.find((entry) => entry.role === "schedule");
         if (document === undefined || !acceptance.acceptanceScope.documentRoles.includes("schedule")) {
-          if (candidateLoanId === loanId) reasons.add("source-inactive");
+          if (candidateLoanId === loanId && !sourceUndone) reasons.add("source-inactive");
           continue;
         }
         const fingerprint = document.identityFingerprint;
@@ -531,10 +595,19 @@ export function createMortgageReconciliationService(
         for (const row of document.parsedDocument.scheduleRows) {
           const periodKey = mortgageSchedulePeriodKey(row);
           if (periodKey === null || !acceptance.acceptanceScope.schedulePeriodKeys.includes(periodKey)) continue;
+          if (beforePeriod !== null && periodKey >= beforePeriod) continue;
+          if (representedPeriodKeys.has(periodKey) ||
+              (sourceUndone && row.period.granularity === "monthly" && activeAnnualYears.has(row.period.year))) {
+            continue;
+          }
+          representedPeriodKeys.add(periodKey);
+          if (!sourceUndone && row.period.granularity === "annual") activeAnnualYears.add(row.period.year);
           if (row.period.granularity !== "monthly" || row.paymentMinor === null ||
               row.paymentMinor <= 0 || (fingerprint?.partReferences?.length ?? 0) > 0) {
-            if (candidateLoanId === loanId) reasons.add("unsupported-period");
-            else reasons.add("competing-source-unknown");
+            if (!sourceUndone) {
+              if (candidateLoanId === loanId) reasons.add("unsupported-period");
+              else reasons.add("competing-source-unknown");
+            }
             continue;
           }
           const year = row.period.year;
@@ -545,8 +618,10 @@ export function createMortgageReconciliationService(
             : `${String(year).padStart(4, "0")}-${String(month + 1).padStart(2, "0")}-01`;
           const currencyCode = document.parsedDocument.identityEvidence.currencyCode;
           if (currencyCode === null) {
-            if (candidateLoanId === loanId) reasons.add("currency-unknown");
-            else reasons.add("competing-source-unknown");
+            if (!sourceUndone) {
+              if (candidateLoanId === loanId) reasons.add("currency-unknown");
+              else reasons.add("competing-source-unknown");
+            }
             continue;
           }
           const dueDate = getMortgageScheduleDueDate(row);
@@ -556,7 +631,7 @@ export function createMortgageReconciliationService(
           const obligationId = mortgageObligationId(identity);
           const sourceValidity = retired.has(periodKey)
             ? "superseded"
-            : invalidated.has(periodKey) ? "invalidated" : "active";
+            : sourceUndone || invalidated.has(periodKey) ? "invalidated" : "active";
           const isLaterChange = (index: number): boolean => {
             let change = changes[index];
             const seen = new Set<string>();
@@ -571,14 +646,34 @@ export function createMortgageReconciliationService(
           const revisionEvidence = {
             versionId: version.id, acceptance, history, changes, row, accountId, coverage, sourceValidity,
           };
-          const periodRevision = obligationRevision({
+          const periodRevisionEvidence = {
             ...revisionEvidence,
             history: history.filter((event) =>
               event.kind !== "period-reconciled" || event.schedulePeriodKey === periodKey
             ),
             changes: changes.filter((_change, index) => !isLaterChange(index)),
+          };
+          const acceptanceAffectsPeriod = (event: MortgageEvidenceAcceptanceEvent): boolean =>
+            !event.acceptanceScope.documentRoles.includes("schedule") ||
+            event.acceptanceScope.schedulePeriodKeys.length === 0 ||
+            event.acceptanceScope.schedulePeriodKeys.some((key) =>
+              key === periodKey || key === String(year)
+            );
+          const periodRevision = obligationRevision({
+            ...periodRevisionEvidence,
+            history: periodRevisionEvidence.history.filter((event) => {
+              if (event.kind === "accept") return acceptanceAffectsPeriod(event);
+              if (event.kind === "undo") {
+                const target = history.find((candidate): candidate is MortgageEvidenceAcceptanceEvent =>
+                  candidate.kind === "accept" && candidate.id === event.targetAcceptanceEventId
+                );
+                return target === undefined || acceptanceAffectsPeriod(target);
+              }
+              return true;
+            }),
+            coverage: dueDate === null ? [] : confirmedWindowDays(coverage, currencyCode, dueDate),
           });
-          if (sourceValidity === "invalidated") {
+          if (sourceValidity === "invalidated" && !sourceUndone) {
             if (candidateLoanId === loanId) reasons.add("source-invalidated");
             else reasons.add("competing-source-unknown");
           }
@@ -594,7 +689,7 @@ export function createMortgageReconciliationService(
               : coveredAccountIds.length === householdAccounts.length ? "complete" : "partial",
             accountIds: coveredAccountIds,
           });
-          if (candidateLoanId === loanId && sourceValidity !== "superseded") {
+          if (candidateLoanId === loanId && sourceValidity !== "superseded" && !sourceUndone) {
             if (dueDate === null) reasons.add("due-date-unknown");
             if (dueDate !== null && !coverageConfirmed) reasons.add("coverage-unknown");
             if (reference === null) reasons.add("reference-unknown");
@@ -618,9 +713,23 @@ export function createMortgageReconciliationService(
             periodEndExclusiveIso,
             loanId: candidateLoanId,
             sourceValidity,
+            sourceUndone,
+            plannedComponents: {
+              principalMinor: row.principalMinor,
+              interestMinor: row.interestMinor,
+              feeMinor: row.feeMinor,
+            },
             matchesPriorRevision: (priorRevision) => {
-              if (priorRevision === periodRevision.slice(obligationRevisionPrefix.length)) return true;
               if (priorRevision.startsWith(obligationRevisionPrefix)) return false;
+              const isVersionedV2 = priorRevision.startsWith(previousObligationRevisionPrefix);
+              if (!isVersionedV2) {
+                if (legacySearchAttempts >= maxLegacyRevisionCandidates) return false;
+                legacySearchAttempts++;
+              }
+              const previousRevision = obligationRevision(periodRevisionEvidence, previousObligationRevisionPrefix);
+              if (priorRevision === previousRevision ||
+                  priorRevision === previousRevision.slice(previousObligationRevisionPrefix.length)) return true;
+              if (isVersionedV2) return false;
               if (legacySearchAttempts >= maxLegacyRevisionCandidates) return false;
               const removable = [
                 ...history.flatMap((event, index) =>
@@ -700,6 +809,73 @@ export function createMortgageReconciliationService(
             },
           });
         }
+        }
+      }
+
+      const pendingCandidatesById = new Map<string, PendingTransactionObservation>();
+      const obligationIdsByPendingId = new Map<string, Set<string>>();
+      const pendingIdsByObligationId = new Map<string, Set<string>>();
+      for (const obligation of obligations) {
+        if (obligation.dueDate.kind !== "lender" || obligation.loanReferenceFingerprint === null ||
+            !obligation.statementCoverageConfirmed || obligation.amountMinor <= 0 ||
+            (obligation.debitAccountId !== null && obligation.debitAccountId !== accountId)) continue;
+        const earliestDate = dateOffset(obligation.dueDate.dateIso, -3);
+        const latestDate = dateOffset(obligation.dueDate.dateIso, 3);
+        for (const observation of pendingObservations) {
+          if (observation.householdId !== householdId || observation.accountId !== accountId ||
+              observation.reconciledTransactionId !== undefined ||
+              (observation.sourceType !== "csv" && observation.sourceType !== "pdf") ||
+              observation.currencyCode !== obligation.currencyCode || observation.amountMinor >= 0 ||
+              -observation.amountMinor !== obligation.amountMinor ||
+              !isIsoCalendarDate(observation.transactionDateIso) ||
+              observation.transactionDateIso < earliestDate || observation.transactionDateIso > latestDate) {
+            continue;
+          }
+          const sourceReference = observation.sourceReference?.trim();
+          if (!sourceReference) continue;
+          const reference = {
+            keyId: database.mortgageIdentityFingerprinter.keyId,
+            digest: database.mortgageIdentityFingerprinter.fingerprint(sourceReference),
+          };
+          if (reference.keyId !== obligation.loanReferenceFingerprint.keyId ||
+              reference.digest !== obligation.loanReferenceFingerprint.digest) continue;
+
+          pendingCandidatesById.set(observation.id, observation);
+          const matchingObligations = obligationIdsByPendingId.get(observation.id) ?? new Set<string>();
+          matchingObligations.add(obligation.obligationId);
+          obligationIdsByPendingId.set(observation.id, matchingObligations);
+          const matchingObservations = pendingIdsByObligationId.get(obligation.obligationId) ?? new Set<string>();
+          matchingObservations.add(observation.id);
+          pendingIdsByObligationId.set(obligation.obligationId, matchingObservations);
+        }
+      }
+      const pendingByObligationId = new Map<string, {
+        observation: PendingTransactionObservation;
+        revision: string;
+      }>();
+      for (const [obligationId, pendingIds] of pendingIdsByObligationId) {
+        if (pendingIds.size !== 1) continue;
+        const pendingId = pendingIds.values().next().value as string | undefined;
+        const observation = pendingId === undefined ? undefined : pendingCandidatesById.get(pendingId);
+        if (pendingId === undefined || observation === undefined ||
+            obligationIdsByPendingId.get(pendingId)?.size !== 1) continue;
+        const sourceReference = observation.sourceReference?.trim();
+        if (!sourceReference) continue;
+        pendingByObligationId.set(obligationId, {
+          observation,
+          revision: revision({
+            id: observation.id,
+            householdId: observation.householdId,
+            accountId: observation.accountId,
+            transactionDateIso: observation.transactionDateIso,
+            amountMinor: observation.amountMinor,
+            currencyCode: observation.currencyCode ?? null,
+            sourceType: observation.sourceType,
+            sourceReferenceFingerprint: database.mortgageIdentityFingerprinter.fingerprint(sourceReference),
+            status: observation.status,
+            sourceStatus: observation.sourceStatus,
+          }),
+        });
       }
 
       const matchingTransactions: MortgageAutomaticMatchTransaction[] = transactions
@@ -785,6 +961,7 @@ export function createMortgageReconciliationService(
         transactionsByDate.set(key, bucket);
       }
       const manualCandidates: MortgageManualMatchPreview[] = [];
+      const obligationsWithBookedCandidates = new Set(matches.map((match) => match.obligationId));
       const manualReviewByPair = new Map<string, MortgageManualMatchPreview>();
       let manualCandidateHasNext = false;
       for (const obligation of obligations) {
@@ -811,6 +988,7 @@ export function createMortgageReconciliationService(
                 (reference.keyId !== paymentReference.keyId || reference.digest !== paymentReference.digest)) {
               continue;
             }
+            if (activeDecision === undefined) obligationsWithBookedCandidates.add(obligation.obligationId);
             candidateCount += 1;
             if (candidateCount > 50) {
               reasons.add("too-many-candidates");
@@ -929,7 +1107,47 @@ export function createMortgageReconciliationService(
             },
           };
         });
-      const groupReviews = findMortgagePaymentGroupReviews(obligations, matchingTransactions, state)
+      const activeGroupReviews = findMortgagePaymentGroupReviews(obligations, matchingTransactions, state);
+      const activeGroupObligations = new Set(activeGroupReviews.flatMap((review) => review.obligationIds));
+      const activeGroupTransactions = new Set(activeGroupReviews.flatMap((review) => review.transactionIds));
+      const activeCandidateObligations = new Set([
+        ...matches.map((match) => match.obligationId),
+        ...manualCandidates.map((candidate) => candidate.obligationId),
+      ]);
+      const activeCandidateTransactions = new Set([
+        ...matches.map((match) => match.transactionId),
+        ...manualCandidates.map((candidate) => candidate.transactionId),
+      ]);
+      const hasCompetingActiveCandidate = (obligationIds: readonly string[], transactionIds: readonly string[]): boolean =>
+        obligations.some((obligation) => {
+          if (obligationIds.includes(obligation.obligationId) ||
+              unavailableObligations.has(obligation.obligationId)) return false;
+          const start = obligation.dueDate.kind === "lender"
+            ? dateOffset(obligation.dueDate.dateIso, -3) : dateOffset(obligation.periodStartIso, -3);
+          const end = obligation.dueDate.kind === "lender"
+            ? dateOffset(obligation.dueDate.dateIso, 3) : dateOffset(obligation.periodEndExclusiveIso, 2);
+          return transactionIds.some((id) => {
+            const transaction = transactionById.get(id);
+            if (transaction === undefined || transaction.householdId !== obligation.householdId ||
+                (obligation.debitAccountId !== null && obligation.debitAccountId !== transaction.accountId) ||
+                transaction.currencyCode !== obligation.currencyCode || -transaction.amountMinor !== obligation.amountMinor ||
+                transaction.bookedDateIso < start || transaction.bookedDateIso > end ||
+                rejectedPairs.has(JSON.stringify([obligation.obligationId, id]))) return false;
+            const reference = obligation.loanReferenceFingerprint;
+            const paymentReference = transaction.loanReferenceFingerprint;
+            return reference === null || paymentReference === null ||
+              (reference.keyId === paymentReference.keyId && reference.digest === paymentReference.digest);
+          });
+        });
+      const historicalGroupReviews = cashObligations.length === obligations.length ? [] :
+        findMortgagePaymentGroupReviews(cashObligations, matchingTransactions, state)
+          .filter((review) =>
+            review.obligationIds.some((id) => sourceByObligation.get(id)?.sourceValidity !== "active") &&
+            review.obligationIds.every((id) => !activeGroupObligations.has(id) && !activeCandidateObligations.has(id)) &&
+            review.transactionIds.every((id) => !activeGroupTransactions.has(id) && !activeCandidateTransactions.has(id)) &&
+            !hasCompetingActiveCandidate(review.obligationIds, review.transactionIds)
+          );
+      const groupReviews = [...activeGroupReviews, ...historicalGroupReviews]
         .filter((review) => review.obligationIds.some((obligationId) =>
           sourceByObligation.get(obligationId)?.loanId === loanId
         ))
@@ -954,6 +1172,7 @@ export function createMortgageReconciliationService(
       ));
       if (selectedObligations.some((obligation) =>
         sourceByObligation.get(obligation.obligationId)?.sourceValidity !== "superseded" &&
+        !sourceByObligation.get(obligation.obligationId)?.sourceUndone &&
         !matchedIds.has(obligation.obligationId)
       )) {
         reasons.add("unresolved-match");
@@ -968,6 +1187,7 @@ export function createMortgageReconciliationService(
         const decision = activeByObligation.get(obligation.obligationId);
         const association = decision === undefined ? undefined : associationByObligation.get(decision.id);
         const groupReview = groupReviewByObligation.get(obligation.obligationId);
+        const pending = pendingByObligationId.get(obligation.obligationId);
         const obligationDecisions = decisions.filter((entry) =>
           entry.obligationId === obligation.obligationId && entry.loanId === loanId &&
           entry.action !== "reject"
@@ -985,6 +1205,7 @@ export function createMortgageReconciliationService(
               reversalOfDecisionId: entry.reversalOfDecisionId,
               transactionId: entry.reversalTransactionId,
               transactionRevision: entry.reversalTransactionRevision,
+              isCurrentAssociation: decision?.id === entry.id,
               bookedTransaction: transaction === undefined ? null : {
                 bookedAtIso: transaction.bookedAtIso,
                 amountMinor: transaction.amountMinor,
@@ -999,7 +1220,12 @@ export function createMortgageReconciliationService(
         ]))];
         const decisionIds = obligationDecisions.map((entry) => entry.id);
         const settlementStatus = association === undefined
-          ? reversals.length > 0 ? "needs-review" as const : groupReview?.status ?? "unmatched" as const
+          ? reversals.length > 0
+            ? "needs-review" as const
+            : groupReview?.status ??
+              (pending === undefined || obligationsWithBookedCandidates.has(obligation.obligationId)
+                ? "unmatched" as const
+                : "pending" as const)
           : association.status === "linked" ? "booked" as const : "needs-review" as const;
         const bookedTransaction = association?.bookedTransaction ?? null;
         const bookedAmountMinor = association?.status === "linked" &&
@@ -1018,6 +1244,7 @@ export function createMortgageReconciliationService(
             bookedAtIso: transaction.bookedAtIso,
             amountMinor: transaction.amountMinor,
             currencyCode: transaction.currencyCode ?? null,
+            isCurrentAssociation: association?.status === "linked" && decision?.transactionId === transactionId,
           }];
         });
         return {
@@ -1029,10 +1256,15 @@ export function createMortgageReconciliationService(
           obligationId: obligation.obligationId,
           sourceVersionId: source.sourceVersionId,
           sourceValidityRevision: obligation.revision,
-          settlementRevision: revision({ decision: decision ?? null, association: association ?? null }),
+          settlementRevision: revision({
+            decision: decision ?? null,
+            association: association ?? null,
+            pendingObservationRevision: pending?.revision ?? null,
+          }),
           precision: "month",
           currencyCode: obligation.currencyCode,
           amountMinor: obligation.amountMinor,
+          plannedComponents: source.plannedComponents,
           cashScope: {
             householdId: obligation.householdId,
             accountIds: decision === undefined ? [] : [decision.accountId],

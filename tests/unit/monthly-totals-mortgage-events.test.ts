@@ -41,6 +41,7 @@ describe("MonthlyTotalsSection mortgage events", () => {
           precision: "month",
           currencyCode: "NOK",
           amountMinor: 125000,
+          plannedComponents: { principalMinor: 100000, interestMinor: 24000, feeMinor: 1000 },
           cashScope: {
             householdId: "household-a",
             accountIds: ["account-a"],
@@ -65,6 +66,7 @@ describe("MonthlyTotalsSection mortgage events", () => {
               bookedAtIso: "2026-02-02",
               amountMinor: -125000,
               currencyCode: "NOK",
+              isCurrentAssociation: true,
             }],
             reversals: [],
           },
@@ -80,11 +82,85 @@ describe("MonthlyTotalsSection mortgage events", () => {
     expect(markup).toContain("Scheduled mortgage obligations");
     expect(markup).toContain("1 250,00 kr");
     expect(markup).toContain("Booked −1 250,00 kr on 2026-02-02");
+    expect(markup).toContain("Planned principal 1 000,00 kr");
+    expect(markup).toContain("Planned interest 240,00 kr");
+    expect(markup).toContain("Planned fee 10,00 kr");
     expect(markup).toContain("Partial statement coverage");
     expect(markup).toContain("Scheduled obligations are separate from recorded transaction totals.");
     expect(markup).toContain("0,00 kr");
 
     const event = viewContract.snapshot.mortgageCashEvents[0]!;
+    const unknownComponents: ReadyDashboardViewContract = {
+      ...viewContract,
+      snapshot: {
+        ...viewContract.snapshot,
+        mortgageCashEvents: [{
+          ...event,
+          plannedComponents: { principalMinor: null, interestMinor: null, feeMinor: null },
+        }],
+      },
+    };
+    const unknownMarkup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: unknownComponents,
+      refreshKey: 0,
+    }));
+    expect(unknownMarkup).not.toContain("Planned principal");
+    expect(unknownMarkup).not.toContain("Planned interest");
+    expect(unknownMarkup).not.toContain("Planned fee");
+
+    const pending: ReadyDashboardViewContract = {
+      ...viewContract,
+      snapshot: {
+        ...viewContract.snapshot,
+        mortgageCashEvents: [{
+          ...event,
+          settlement: {
+            ...event.settlement,
+            status: "pending",
+            transactionIds: [],
+            decisionIds: [],
+            bookedAmountMinor: null,
+            bookedTransactions: [],
+            remainingAmountMinor: null,
+            differenceMinor: null,
+          },
+        }],
+      },
+    };
+    const pendingMarkup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: pending,
+      refreshKey: 0,
+    }));
+    expect(pendingMarkup).toContain("Pending bank observation (not booked)");
+    expect(pendingMarkup).not.toContain("Booked −1");
+
+    const relinked: ReadyDashboardViewContract = {
+      ...viewContract,
+      snapshot: {
+        ...viewContract.snapshot,
+        mortgageCashEvents: [{
+          ...event,
+          settlement: {
+            ...event.settlement,
+            bookedTransactions: [
+              { ...event.settlement.bookedTransactions[0]!, isCurrentAssociation: false },
+              {
+                transactionId: "transaction-b", bookedAtIso: "2026-02-03",
+                amountMinor: -125000, currencyCode: "NOK",
+                isCurrentAssociation: true,
+              },
+            ],
+          },
+        }],
+      },
+    };
+    const relinkedMarkup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: relinked,
+      refreshKey: 0,
+    })).replace(/\s/g, " ");
+    expect(relinkedMarkup).toContain("Previously linked −1 250,00 kr on 2026-02-02");
+    expect(relinkedMarkup).toContain("Booked −1 250,00 kr on 2026-02-03");
+
     const retired: ReadyDashboardViewContract = {
       ...viewContract,
       snapshot: {
@@ -104,6 +180,21 @@ describe("MonthlyTotalsSection mortgage events", () => {
     expect(retiredMarkup).toContain("Original plan 1 250,00 kr");
     expect(retiredMarkup).toContain("Previously linked");
     expect(retiredMarkup).not.toContain("Scheduled 1 250,00 kr");
+
+    const invalidated: ReadyDashboardViewContract = {
+      ...retired,
+      snapshot: {
+        ...retired.snapshot,
+        mortgageCashEvents: [{ ...retired.snapshot.mortgageCashEvents[0]!, sourceValidity: "invalidated" }],
+      },
+    };
+    const invalidatedMarkup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: invalidated,
+      refreshKey: 0,
+    })).replace(/\s/g, " ");
+    expect(invalidatedMarkup).toContain("Source invalidated");
+    expect(invalidatedMarkup).toContain("Original plan 1 250,00 kr");
+    expect(invalidatedMarkup).not.toContain("Scheduled 1 250,00 kr");
 
     const needsReview: ReadyDashboardViewContract = {
       ...viewContract,
@@ -141,6 +232,7 @@ describe("MonthlyTotalsSection mortgage events", () => {
               reversalOfDecisionId: "decision-a",
               transactionId: "refund-a",
               transactionRevision: "refund-revision",
+              isCurrentAssociation: true,
               bookedTransaction: {
                 bookedAtIso: "2026-02-02",
                 amountMinor: 125000,
@@ -155,6 +247,7 @@ describe("MonthlyTotalsSection mortgage events", () => {
                 bookedAtIso: "2026-02-02",
                 amountMinor: 125000,
                 currencyCode: "NOK",
+                isCurrentAssociation: false,
               },
             ],
           },
@@ -168,6 +261,29 @@ describe("MonthlyTotalsSection mortgage events", () => {
     expect(reversedMarkup).toContain("Explicit reversal linked");
     expect(reversedMarkup).toContain("Synthetic mortgage refund");
     expect(reversedMarkup).toContain("on 2026-02-02, 1 250,00 kr");
+    expect(reversedMarkup).not.toContain("Previously linked 1 250,00 kr on 2026-02-02");
+    expect(reversedMarkup).toContain("Previously linked −1 250,00 kr on 2026-02-02");
     expect(reversedMarkup).not.toContain("Booked −1 250,00 kr on 2026-02-02");
+
+    const historicalReversal: ReadyDashboardViewContract = {
+      ...reversed,
+      snapshot: {
+        ...reversed.snapshot,
+        mortgageCashEvents: reversed.snapshot.mortgageCashEvents.map((cashEvent) => ({
+          ...cashEvent,
+          settlement: {
+            ...cashEvent.settlement,
+            reversals: cashEvent.settlement.reversals.map((reversal) => ({
+              ...reversal, isCurrentAssociation: false,
+            })),
+          },
+        })),
+      },
+    };
+    const historicalMarkup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: historicalReversal, refreshKey: 0,
+    })).replace(/\s/g, " ");
+    expect(historicalMarkup).toContain("Previously linked reversal: Synthetic mortgage refund");
+    expect(historicalMarkup).not.toContain("Explicit reversal linked: Synthetic mortgage refund");
   });
 });
