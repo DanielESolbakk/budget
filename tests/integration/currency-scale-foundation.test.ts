@@ -1,15 +1,102 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { Socket as DatagramSocket } from "node:dgram";
+import dns from "node:dns";
+import { Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { pathToFileURL } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 
 describe("currency-scale database boundary", () => {
+  it("reopens the previous amounts and undo history after a failed version 27 restore", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-currency-restore-failure-"));
+    const dbPath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
+    const transaction = {
+      id: "yen-tx", householdId: "hh", accountId: "yen", bookedAtIso: "2026-05-01",
+      amountMinor: -100, merchantRaw: "Synthetic JPY", currencyCode: "JPY",
+      sourceType: "csv" as const, sourceReference: "row-1", importJobId: "yen-job",
+    };
+    const seedData = {
+      household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
+      accounts: [{ id: "yen", householdId: "hh", name: "Yen", currencyCode: "JPY" }],
+      transactions: [transaction],
+      importJobs: [{
+        id: "yen-job", householdId: "hh", sourceType: "csv" as const,
+        sourceName: "synthetic.csv", startedAtIso: "2026-05-03T00:00:00Z",
+        provenance: { sourceIdentity: "synthetic-yen", accountId: "yen" },
+      }],
+      monthlyCategoryTargets: [],
+      recoveryHistory: {
+        merchantCorrections: [], transactionCategoryEdits: [], sameMerchantPropagations: [],
+        importOperations: [{
+          importJobId: "yen-job", accountId: "yen", candidateCount: 1, importedCount: 1,
+          duplicateCount: 0, undoAvailable: true, undoRemovedCount: 0, undoRetainedCount: 0,
+          transactionBaselines: [{
+            transactionId: transaction.id,
+            serializedTransaction: JSON.stringify({ ...transaction, categoryId: null, categoryAllocations: null }),
+          }],
+        }],
+      },
+    };
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      throw new Error("Unexpected network request");
+    });
+    const connect = vi.spyOn(Socket.prototype, "connect").mockImplementation(() => {
+      throw new Error("Unexpected network connection");
+    });
+    const send = vi.spyOn(DatagramSocket.prototype, "send").mockImplementation(() => {
+      throw new Error("Unexpected datagram");
+    });
+    const lookup = vi.spyOn(dns, "lookup").mockImplementation(() => {
+      throw new Error("Unexpected DNS lookup");
+    });
+    const resolveDns = vi.spyOn(dns, "resolve").mockImplementation(() => {
+      throw new Error("Unexpected DNS resolution");
+    });
+    let ledger: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      const database = createLocalLedgerDatabase({ dbPath, seedData });
+      ledger = database;
+      const before = database.loadLedgerSnapshotData();
+      expect(before.recoveryHistory?.importOperations).toHaveLength(1);
+      createBackupSnapshot({ ...before, outputPath: snapshotPath });
+      const restored = restoreBackupSnapshot({ snapshotPath });
+      const injector = new DatabaseSync(dbPath);
+      try {
+        injector.exec(`
+          CREATE TRIGGER fail_restore_transaction BEFORE INSERT ON transactions
+          BEGIN SELECT RAISE(ABORT, 'synthetic restore failure'); END
+        `);
+      } finally {
+        injector.close();
+      }
+      expect(() => database.replaceLedgerSnapshotData(restored)).toThrow("synthetic restore failure");
+      database.close();
+      ledger = undefined;
+      ledger = createLocalLedgerDatabase({ dbPath });
+      expect(ledger.loadLedgerSnapshotData()).toEqual(before);
+      expect(fetch).not.toHaveBeenCalled();
+      expect(connect).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      expect(lookup).not.toHaveBeenCalled();
+      expect(resolveDns).not.toHaveBeenCalled();
+    } finally {
+      ledger?.close();
+      fetch.mockRestore();
+      connect.mockRestore();
+      send.mockRestore();
+      lookup.mockRestore();
+      resolveDns.mockRestore();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reopens and restores exact native amounts, provenance and undo history", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-currency-roundtrip-"));
     const sourcePath = join(directory, "source.sqlite");
@@ -179,7 +266,7 @@ describe("currency-scale database boundary", () => {
       })));
       for (const child of children) child.stdin.end("start");
       const outputs = await Promise.all(results);
-      expect(outputs.filter(output => output.includes("created"))).not.toHaveLength(0);
+      expect(outputs).toEqual(expect.arrayContaining([expect.stringContaining("created")]));
       for (const output of outputs) {
         expect(output).toMatch(/created|rejected:.*(incompatible|locked|busy)/i);
       }

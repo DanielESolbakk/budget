@@ -226,6 +226,31 @@ describe("Electron channel registration and live ledger wiring", () => {
     expect(invoke("backup:listSnapshots")).toEqual([]);
   });
 
+  it("rejects an unsupported-currency snapshot without replacing the ledger", async () => {
+    createHousehold();
+    const database = createLocalLedgerDatabase({ dbPath });
+    try {
+      const metadata = database.loadRuntimeMetadata();
+      if (metadata === null || metadata.accounts[0] === undefined) throw new Error("Expected a synthetic account.");
+      database.appendTransactions([{
+        id: "protected-tx", householdId: metadata.household.id, accountId: metadata.accounts[0].id,
+        bookedAtIso: "2026-05-01", amountMinor: -10000, merchantRaw: "Synthetic NOK", currencyCode: "NOK",
+      }]);
+      const original = database.loadLedgerSnapshotData();
+      const snapshot = buildBackupSnapshot(original);
+      const snapshotPath = join(directory, "unsupported-currency.json");
+      writeFileSync(snapshotPath, JSON.stringify({
+        ...snapshot, accounts: snapshot.accounts.map(account => ({ ...account, currencyCode: "XAU" })),
+      }));
+      await expect(invoke("backup:restore", { snapshotPath })).rejects.toThrow(/invalid snapshot accounts/i);
+      expect(database.loadLedgerSnapshotData()).toEqual(original);
+      expect(database.listBackupSnapshots()).toEqual([]);
+      expect(invoke("account:getCurrent")).toMatchObject({ householdName: "Synthetic home" });
+    } finally {
+      database.close();
+    }
+  });
+
   it("rejects a changed-scale database before starting the desktop runtime", async () => {
     harness.appEvents.get("window-all-closed")?.();
     const changedScalePath = join(directory, "yen-ledger.sqlite");
@@ -331,6 +356,20 @@ describe("Electron channel registration and live ledger wiring", () => {
     await expect(Promise.resolve(invoke("import:csvPreview", { filePath: csvPath })))
       .rejects.toThrow(/currency.*unavailable/i);
     expect(await invoke("transaction:list")).toMatchObject({ transactions: [] });
+  });
+
+  it("blocks an unsupported CSV currency before any ledger or import-history write", async () => {
+    createHousehold();
+    const csvPath = join(directory, "unsupported-currency.csv");
+    writeFileSync(csvPath,
+      "Utført dato;Beskrivelse;Beløp inn;Beløp ut;Valuta\n" +
+      "20.05.2026;SYNTHETIC VALID;;12.50;NOK\n" +
+      "19.05.2026;SYNTHETIC UNSUPPORTED;;100;XAU\n");
+    await expect(Promise.resolve(invoke("import:csvPreview", { filePath: csvPath })))
+      .rejects.toThrow(/unsupported.*XAU/i);
+    expect(await invoke("transaction:list")).toMatchObject({ transactions: [] });
+    expect(invoke("import:history:list")).toEqual([]);
+    expect(invoke("importReview:list")).toEqual([]);
   });
 
   it("blocks changed-scale import review corrections without resolving the item", async () => {

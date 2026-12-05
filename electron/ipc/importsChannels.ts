@@ -28,7 +28,6 @@ import { classifyDuplicateCandidates } from "../../src/domain/import/filterPrevi
 import type { ImportJobHistoryEntry } from "../../src/domain/import/importJobHistory.js";
 import { decodeCsvBytes, parseRogalandCsvText } from "../../src/domain/import/parseCsvText.js";
 import { defaultParserAdapterRegistry } from "../../src/domain/import/parserAdapterRegistry.js";
-import { isCurrencyCode } from "../../src/domain/types.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import type { LedgerChannelContext } from "./context.js";
 import {
@@ -183,7 +182,7 @@ export function registerImportsChannels({
         for (const row of rows) {
           const currencyCode = (normalizeCsvRow(row, request.columnMapping)[CSV_COLUMN_NAMES.currency] ?? "")
             .trim().toUpperCase();
-          if (isCurrencyCode(currencyCode)) assertCurrencyAvailable(currencyCode);
+          if (/^[A-Z]{3}$/.test(currencyCode)) assertCurrencyAvailable(currencyCode);
         }
         reportProgress("Validating rows", 0, rows.length);
         const preview = await previewCsvRowsWithProgress(rows, {

@@ -113,6 +113,7 @@ function openReservedLedger(dbPath: string, reservation: number | undefined): Da
       if (reservedFile.dev !== openedPath.dev || reservedFile.ino !== openedPath.ino) {
         throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
       }
+      db.exec("PRAGMA busy_timeout = 5000");
     }
     return db;
   } catch (error) {
@@ -463,6 +464,7 @@ export function createLocalLedgerDatabase(
       db.exec("ROLLBACK");
       throw error;
     }
+    if (isNewLedger) db.exec("PRAGMA busy_timeout = 0");
   } catch (error) {
     db.close();
     throw error;
