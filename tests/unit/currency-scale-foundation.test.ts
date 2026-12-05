@@ -40,25 +40,28 @@ describe("currency-scale snapshot boundary", () => {
       metadata: { version: "27" },
     });
 
-    snapshot.metadata.version = "28";
-    expect(() => validateBackupSnapshot(snapshot, "synthetic-v28.json")).toThrow(
+    const unsupportedSnapshot = { ...snapshot, metadata: { ...snapshot.metadata, version: "28" } };
+    expect(() => validateBackupSnapshot(unsupportedSnapshot, "synthetic-v28.json")).toThrow(
       /unsupported snapshot version/i
     );
   });
 
-  it("rejects a fixed-two-decimal version 26 snapshot before interpreting it", () => {
-    const snapshot = buildBackupSnapshot({
-      household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
-      accounts: [{ id: "acc", householdId: "hh", name: "Current", currencyCode: "NOK" }],
-      transactions: [],
-      importJobs: [],
-      monthlyCategoryTargets: [],
-      createdAtIso: "2026-05-01T00:00:00Z",
-    });
-    snapshot.metadata.version = "26";
+  it.each(["1", "26"] as const)(
+    "rejects a fixed-two-decimal version %s snapshot before interpreting it",
+    (version) => {
+      const snapshot = buildBackupSnapshot({
+        household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
+        accounts: [{ id: "acc", householdId: "hh", name: "Current", currencyCode: "NOK" }],
+        transactions: [],
+        importJobs: [],
+        monthlyCategoryTargets: [],
+        createdAtIso: "2026-05-01T00:00:00Z",
+      });
+      snapshot.metadata.version = version;
 
-    expect(() => validateBackupSnapshot(snapshot, "synthetic.json")).toThrow(
-      /unsupported snapshot version/i
-    );
-  });
+      expect(() => validateBackupSnapshot(snapshot, "synthetic.json")).toThrow(
+        /unsupported snapshot version/i
+      );
+    }
+  );
 });
