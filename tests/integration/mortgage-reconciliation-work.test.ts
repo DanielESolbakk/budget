@@ -154,4 +154,112 @@ describe("mortgage reconciliation revision work", () => {
       rmSync(directory, { recursive: true, force: true });
     }
   });
+
+  it("bounds all legacy hash work across many payment associations", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-many-links-"));
+    const schedulePath = join(directory, "schedule.html");
+    const months = [
+      "Januar", "Februar", "Mars", "April", "Mai", "Juni",
+      "Juli", "August", "September", "Oktober", "November", "Desember",
+    ];
+    const paymentCount = 130;
+    const payments = Array.from({ length: paymentCount }, (_, index) => {
+      const year = 2026 + Math.floor(index / 12);
+      const month = index % 12 + 1;
+      return {
+        id: `payment-${index}`, householdId: "household-a", accountId: "account-a",
+        bookedAtIso: `${year}-${String(month).padStart(2, "0")}-15`,
+        amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Synthetic lender",
+        sourceReference: "loan-123", sourceType: "manual" as const,
+      };
+    });
+    const rows = payments.map((payment, index) => {
+      const [year, month] = payment.bookedAtIso.split("-");
+      return `<tr><td>${months[index % 12]} ${year}</td><td>15.${month}.${year}</td>
+        <td>1 000,00</td><td>90,00</td><td>10,00</td><td>1 100,00</td>
+        <td>${1000000 - (index + 1) * 1000},00</td></tr>`;
+    }).join("");
+    writeFileSync(schedulePath, `
+      <h1>Nedbetalingsplan</h1>
+      <dl><dt>Utskriftsdato</dt><dd>02.12.2026</dd><dt>Inngående saldo</dt><dd>1000000,00</dd>
+        <dt>Lånenummer</dt><dd>loan-123</dd><dt>Lånevaluta</dt><dd>NOK</dd></dl>
+      <table><tr><th>Termin</th><th>Forfallsdato</th><th>Avdrag</th><th>Renter</th>
+        <th>Gebyr</th><th>Terminbeløp</th><th>Restgjeld</th></tr>${rows}</table>`, "utf8");
+    const database = createLocalLedgerDatabase({
+      dbPath: join(directory, "ledger.sqlite"),
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: payments, importJobs: [], monthlyCategoryTargets: [],
+      },
+    });
+    try {
+      const coverage = {
+        id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-01",
+        endDateIso: "2037-01-31", currencyCode: "NOK", sourceName: "Synthetic statement",
+        sourceType: "manual" as const, confirmed: true, confirmedAtIso: "2026-12-05T00:00:00.000Z",
+      };
+      database.saveAccountStatementCoveragePeriod(coverage);
+      const importer = createMortgageBankImportService(database);
+      const preview = await importer.previewFiles({
+        filePaths: [schedulePath],
+        target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const version = importer.acceptPreview(preview.previewId, true);
+      const reconciliation = createMortgageReconciliationService(database);
+      const context = { householdId: "household-a", loanId: version.loanId, accountId: "account-a" };
+      const currentPreview = reconciliation.previewAutomaticMatches(context);
+      const proposals = currentPreview.matches;
+      expect(currentPreview.cashEvents).toHaveLength(paymentCount);
+      expect(proposals).toHaveLength(paymentCount);
+      const history = database.listMortgageEvidenceLifecycleEvents("household-a", version.loanId);
+      const acceptance = history.find((event) => event.kind === "accept" && event.versionId === version.id);
+      const scheduleRows = database.listMortgageEvidenceVersions("household-a", version.loanId)[0]
+        ?.documents.find((document) => document.role === "schedule")?.parsedDocument.scheduleRows;
+      if (acceptance === undefined || scheduleRows === undefined) throw new Error("Expected schedule evidence.");
+      for (const [index, proposal] of proposals.entries()) {
+        const row = scheduleRows.find((entry) => entry.period.granularity === "monthly" &&
+          `${entry.period.year}-${String(entry.period.month).padStart(2, "0")}-01` === proposal.periodStartIso);
+        if (row === undefined) throw new Error("Expected the decision's schedule row.");
+        const obligationRevision = createHash("sha256").update(JSON.stringify({
+          versionId: version.id, acceptance, history, changes: [], row, accountId: "account-a",
+          coverage: database.listAccountStatementCoveragePeriods("account-a"), sourceValidity: "active",
+        })).digest("hex");
+        database.appendMortgagePaymentDecision({
+          id: `decision-${index}`, ...context, loanPartId: null,
+          obligationId: proposal.obligationId, sourceVersionId: version.id, transactionId: proposal.transactionId,
+          obligationRevision, transactionRevision: proposal.transactionRevision,
+          periodStartIso: proposal.periodStartIso, periodEndExclusiveIso: proposal.periodEndExclusiveIso,
+          action: "confirm", recordedAtIso: "2026-12-05T00:00:00.000Z",
+        }, () => {});
+      }
+      let nextChange = 0;
+      const loans = createLoanRegistry(database, { createId: () => `change-${++nextChange}` });
+      for (let index = 0; index < 30; index++) {
+        loans.recordChange({
+          loanId: version.loanId, effectiveDateIso: "2037-02-01",
+          change: { kind: "rate-change", annualInterestRateBasisPoints: 500 + index },
+        });
+      }
+      const unchanged = reconciliation.previewAutomaticMatches(context);
+      expect(unchanged.associations.some((association) => association.status === "linked")).toBe(true);
+      const deferred = unchanged.associations.find((association) => association.status === "needs-review");
+      if (deferred?.reviewProposal === null || deferred?.reviewProposal === undefined) {
+        throw new Error("Expected an explicitly reviewable link after exhausting the legacy budget.");
+      }
+      reconciliation.reconfirmPayment({ ...context, decisionId: deferred.decisionId, proposal: deferred.reviewProposal });
+      expect(reconciliation.previewAutomaticMatches(context).associations)
+        .toContainEqual(expect.objectContaining({ transactionId: deferred.transactionId, status: "linked" }));
+      database.saveAccountStatementCoveragePeriod({ ...coverage, endDateIso: "2037-02-01" });
+      hashWork.count = 0;
+      const result = reconciliation.previewAutomaticMatches(context);
+      expect(result.associations).toHaveLength(paymentCount);
+      expect(result.associations.every((association) => association.status === "needs-review")).toBe(true);
+      expect(hashWork.count).toBeLessThan(paymentCount * 3 + 300);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
 });

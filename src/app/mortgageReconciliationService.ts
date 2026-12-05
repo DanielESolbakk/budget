@@ -621,6 +621,7 @@ export function createMortgageReconciliationService(
             matchesPriorRevision: (priorRevision) => {
               if (priorRevision === periodRevision.slice(obligationRevisionPrefix.length)) return true;
               if (priorRevision.startsWith(obligationRevisionPrefix)) return false;
+              if (legacySearchAttempts >= maxLegacyRevisionCandidates) return false;
               const removable = [
                 ...history.flatMap((event, index) =>
                   event.kind === "period-reconciled" && event.schedulePeriodKey !== periodKey
@@ -632,6 +633,8 @@ export function createMortgageReconciliationService(
               ];
               const removed = new Set<number>();
               const matchesCandidate = (): boolean => {
+                if (legacySearchAttempts >= maxLegacyRevisionCandidates) return false;
+                legacySearchAttempts++;
                 const removedHistory = new Set<number>();
                 const removedChanges = new Set<number>();
                 for (const index of removed) {
@@ -664,10 +667,6 @@ export function createMortgageReconciliationService(
               };
               const historySuffix = suffix(history.length, historyPositions);
               const changeSuffix = suffix(changes.length, changePositions);
-              const searchCandidate = (): boolean => {
-                legacySearchAttempts++;
-                return matchesCandidate();
-              };
               let suffixAttempts = 0;
               for (let count = 1; count <= historySuffix.length + changeSuffix.length &&
                 suffixAttempts < 64 && legacySearchAttempts < maxLegacyRevisionCandidates; count++) {
@@ -677,13 +676,13 @@ export function createMortgageReconciliationService(
                   for (const index of historySuffix.slice(0, historyCount)) removed.add(index);
                   for (const index of changeSuffix.slice(0, count - historyCount)) removed.add(index);
                   suffixAttempts++;
-                  if (searchCandidate()) return true;
+                  if (matchesCandidate()) return true;
                   removed.clear();
                 }
               }
               const search = (start: number, remaining: number): boolean => {
                 if (legacySearchAttempts >= maxLegacyRevisionCandidates) return false;
-                if (remaining === 0) return searchCandidate();
+                if (remaining === 0) return matchesCandidate();
                 for (let index = start; index <= removable.length - remaining; index++) {
                   removed.add(index);
                   if (search(index + 1, remaining - 1)) return true;
