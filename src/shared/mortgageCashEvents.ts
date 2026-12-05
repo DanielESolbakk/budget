@@ -30,7 +30,7 @@ export interface MortgageCashEvent extends MortgageObligationIdentity {
     | { readonly kind: "lender"; readonly dateIso: string; readonly sourceVersionId: string }
     | { readonly kind: "derived"; readonly dateIso: string; readonly assumption: string }
     | { readonly kind: "unknown" };
-  readonly sourceValidity: "active" | "superseded" | "invalidated" | "unknown";
+  readonly sourceValidity: "active" | "superseded" | "invalidated" | "retired" | "unknown";
   readonly settlement: {
     readonly status: "unknown" | "unmatched" | "pending" | "booked" | "split-review" |
       "combined-review" | "needs-review";

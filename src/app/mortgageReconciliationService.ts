@@ -3,6 +3,7 @@ import { getEffectiveLoanChangeRecords } from "../domain/loanChangeEvents.js";
 import {
   getActiveMortgageReplacementEffectiveDates,
   getInvalidatedMortgageSchedulePeriodKeys,
+  getRetiredMortgageSchedulePeriodKeys,
   getMortgageEvidenceLifecycleState,
   mortgageSchedulePeriodKey,
 } from "../domain/import/mortgageEvidenceLifecycle.js";
@@ -466,7 +467,7 @@ export function createMortgageReconciliationService(
         periodStartIso: string;
         periodEndExclusiveIso: string;
         loanId: string;
-        sourceValidity: "active" | "invalidated";
+        sourceValidity: "active" | "invalidated" | "retired";
       }>();
       const eventCoverageByObligation = new Map<string, MortgageCashEvent["coverage"]>();
       const reasons = new Set<MortgageReconciliationIncompleteReason>();
@@ -492,6 +493,12 @@ export function createMortgageReconciliationService(
           history.filter((event): event is MortgageEvidencePeriodReconciliationEvent =>
             event.kind === "period-reconciled"
           )
+        ));
+        const retired = new Set(getRetiredMortgageSchedulePeriodKeys(
+          version, acceptance, getEffectiveLoanChangeRecords(changes),
+          candidateLoanId === loanId
+            ? replacementDates
+            : getActiveMortgageReplacementEffectiveDates(allHistory, candidateLoanId)
         ));
         const document = version.documents.find((entry) => entry.role === "schedule");
         if (document === undefined || !acceptance.acceptanceScope.documentRoles.includes("schedule")) {
@@ -529,7 +536,9 @@ export function createMortgageReconciliationService(
             householdId, loanId: candidateLoanId, loanPartId: null, periodStartIso, periodEndExclusiveIso,
           };
           const obligationId = mortgageObligationId(identity);
-          const sourceValidity = invalidated.has(periodKey) ? "invalidated" : "active";
+          const sourceValidity = retired.has(periodKey)
+            ? "retired"
+            : invalidated.has(periodKey) ? "invalidated" : "active";
           if (sourceValidity === "invalidated") {
             if (candidateLoanId === loanId) reasons.add("source-invalidated");
             else reasons.add("competing-source-unknown");

@@ -114,9 +114,11 @@ export function MonthlyTotalsSection({
                   {` · ${mortgageCashScopeLabel(event.cashScope.status)} cash scope`}
                   {event.sourceValidity === "invalidated" ? " · Source invalidated" : ""}
                   {event.sourceValidity === "superseded" ? " · Source superseded" : ""}
+                  {event.sourceValidity === "retired" ? " · Retired after loan closure or replacement" : ""}
                 </span>
                 <span className="financial-row-value mortgage-cash-event-values">
-                  Scheduled {formatCurrencyAmount(event.amountMinor, event.currencyCode)}
+                  {event.sourceValidity === "retired" ? "Original plan" : "Scheduled"}{" "}
+                  {formatCurrencyAmount(event.amountMinor, event.currencyCode)}
                   {event.settlement.bookedTransactions.map((transaction) => {
                     const paymentLabel = event.settlement.status === "needs-review"
                       ? "Previously linked"

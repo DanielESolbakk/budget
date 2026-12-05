@@ -11,6 +11,11 @@ import { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
+import {
+  getInvalidatedMortgageSchedulePeriodKeys,
+  getMortgageSchedulePeriodReconciliationCandidates,
+  getRetiredMortgageSchedulePeriodKeys,
+} from "../../src/domain/import/mortgageEvidenceLifecycle.js";
 
 const scheduleHtml = `
   <h1>Nedbetalingsplan</h1>
@@ -25,6 +30,164 @@ const scheduleHtml = `
 `;
 
 describe("mortgage reconciliation", () => {
+  it.each([
+    { kind: "early-payoff" as const, payoffAmountMinor: null },
+    { kind: "refinancing" as const, replacementLoanId: null, settlementAmountMinor: null },
+  ])("retires future obligations after a recorded $kind without erasing booked cash", async (change) => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-closure-"));
+    const schedulePath = join(directory, "schedule.html");
+    const schedule = scheduleHtml.replace("15.01.2026", "02.03.2026").replace("</table>", `
+      <tr><td>Februar 2026</td><td>28.02.2026</td><td>1 000,00</td>
+        <td>89,00</td><td>10,00</td><td>1 099,00</td><td>98 000,00</td></tr>
+      <tr><td>Mars 2026</td><td>29.03.2026</td><td>1 000,00</td>
+        <td>88,00</td><td>10,00</td><td>1 098,00</td><td>97 000,00</td></tr>
+      </table>`);
+    writeFileSync(schedulePath, schedule, "utf8");
+    const database = createLocalLedgerDatabase({
+      dbPath: join(directory, "ledger.sqlite"),
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: [{
+          id: "payment-a", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }, {
+          id: "payment-march", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-03-29", amountMinor: -109800, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }],
+        importJobs: [], monthlyCategoryTargets: [],
+      },
+    });
+    try {
+      database.saveAccountStatementCoveragePeriod({
+        id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-01",
+        endDateIso: "2026-04-04", currencyCode: "NOK", sourceName: "Synthetic statement",
+        sourceType: "manual", confirmed: true, confirmedAtIso: "2026-04-05T00:00:00.000Z",
+      });
+      const importer = createMortgageBankImportService(database, {
+        now: () => new Date("2026-04-04T00:00:00.000Z"),
+      });
+      const preview = await importer.previewFiles({
+        filePaths: [schedulePath],
+        target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const version = importer.acceptPreview(preview.previewId, true);
+      const reconciliation = createMortgageReconciliationService(database);
+      const context = { householdId: "household-a", loanId: version.loanId, accountId: "account-a" };
+      const proposal = reconciliation.previewAutomaticMatches(context).matches
+        .find((match) => match.transactionId === "payment-march");
+      if (proposal === undefined) throw new Error("Expected a March payment proposal.");
+      const decision = reconciliation.confirmAutomaticMatch({ ...context, proposal });
+      let nextChangeId = 0;
+      const loans = createLoanRegistry(database, {
+        createId: () => `change-${++nextChangeId}`,
+        now: () => new Date("2026-04-05T00:00:00.000Z"),
+      });
+      const recorded = loans.recordChange({
+        loanId: version.loanId, effectiveDateIso: "2026-02-15", change,
+      });
+      const acceptance = database.listMortgageEvidenceLifecycleEvents("household-a", version.loanId)
+        .find((event) => event.kind === "accept" && event.versionId === version.id);
+      if (acceptance?.kind !== "accept") throw new Error("Expected an accepted bank plan.");
+      const legacyCandidate = {
+        schedulePeriodKey: "2026-02",
+        sourceVersionId: version.id,
+        changeRevision: JSON.stringify({
+          sourceVersionId: version.id, acceptanceEventId: acceptance.id, schedulePeriodKey: "2026-02",
+          changes: [{ id: recorded.id, effectiveDateIso: recorded.effectiveDateIso }],
+          replacementEffectiveDateIsos: [],
+        }),
+      };
+      const loanRevision = database.getMortgageEvidenceRevision(version.loanId, "household-a");
+      if (loanRevision === null) throw new Error("Expected a mortgage evidence revision.");
+      database.appendMortgageEvidencePeriodReconciliationEvent({
+        kind: "period-reconciled", id: "legacy-review", householdId: "household-a",
+        loanId: version.loanId, ...legacyCandidate, recordedAtIso: "2026-04-06T00:00:00.000Z",
+      }, loanRevision, () => {});
+      const summary = importer.listEvidenceSummaries().find((entry) => entry.id === version.id);
+      expect(summary).toMatchObject({
+        invalidatedSchedulePeriodKeys: ["2026-02"],
+        retiredSchedulePeriodKeys: ["2026-03"],
+        reconciliationCandidates: [],
+        monthlyObligationIdentities: [{ loanId: version.loanId, year: 2026, month: 1 }],
+      });
+      expect(() => importer.reconcileInvalidatedPeriod({
+        loanId: version.loanId, ...legacyCandidate,
+      })).toThrow(/changed or is not eligible/i);
+      const annualVersion = {
+        ...version,
+        documents: version.documents.map((document) => ({
+          ...document,
+          parsedDocument: {
+            ...document.parsedDocument,
+            scheduleRows: document.parsedDocument.scheduleRows.map((row, index) => ({
+              ...row, period: { granularity: "annual" as const, year: 2025 + index },
+            })),
+          },
+        })),
+      };
+      const annualAcceptance = {
+        ...acceptance,
+        acceptanceScope: { ...acceptance.acceptanceScope, schedulePeriodKeys: ["2025", "2026", "2027"] },
+      };
+      for (const [changes, replacements] of [
+        [[recorded], []],
+        [[], ["2026-02-15"]],
+      ] as const) {
+        expect(getInvalidatedMortgageSchedulePeriodKeys(annualVersion, annualAcceptance, changes, replacements))
+          .toEqual(["2026"]);
+        expect(getRetiredMortgageSchedulePeriodKeys(annualVersion, annualAcceptance, changes, replacements))
+          .toEqual(["2027"]);
+        expect(getMortgageSchedulePeriodReconciliationCandidates(
+          annualVersion, annualAcceptance, changes, replacements
+        )).toEqual([]);
+      }
+      expect(reconciliation.previewAutomaticMatches(context).cashEvents).toMatchObject([
+        { periodStartIso: "2026-01-01", sourceValidity: "active" },
+        { periodStartIso: "2026-02-01", sourceValidity: "invalidated" },
+        {
+          periodStartIso: "2026-03-01", sourceValidity: "retired",
+          settlement: { status: "needs-review", transactionIds: ["payment-march"] },
+        },
+      ]);
+      expect(database.listMortgagePaymentDecisions("household-a")).toEqual([decision]);
+      expect(reconciliation.previewAutomaticMatches(context).matches)
+        .not.toEqual(expect.arrayContaining([expect.objectContaining({ transactionId: "payment-march" })]));
+      expect(database.getTransactionById("payment-a")).toMatchObject({
+        bookedAtIso: "2026-01-29", amountMinor: -110000,
+      });
+      const snapshotPath = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      const restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      try {
+        restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+        expect(createMortgageBankImportService(restored).listEvidenceSummaries()
+          .find((entry) => entry.id === version.id)).toMatchObject({
+          invalidatedSchedulePeriodKeys: ["2026-02"], retiredSchedulePeriodKeys: ["2026-03"],
+        });
+        expect(restored.listMortgagePaymentDecisions("household-a")).toEqual([decision]);
+        expect(restored.getTransactionById("payment-march")).toMatchObject({
+          bookedAtIso: "2026-03-29", amountMinor: -109800,
+        });
+      } finally {
+        restored.close();
+      }
+      const correction = loans.correctChange({
+        action: "void", loanId: version.loanId, targetEventId: recorded.id,
+      });
+      expect(loans.listChanges(version.loanId)).toEqual([recorded, correction]);
+      expect(importer.listEvidenceSummaries().find((entry) => entry.id === version.id)).toMatchObject({
+        invalidatedSchedulePeriodKeys: [], retiredSchedulePeriodKeys: [],
+      });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("classifies an older booked debit to a loan without inventing a bank period", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-historical-"));
     const databasePath = join(directory, "ledger.sqlite");

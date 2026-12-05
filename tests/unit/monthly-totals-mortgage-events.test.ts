@@ -85,6 +85,26 @@ describe("MonthlyTotalsSection mortgage events", () => {
     expect(markup).toContain("0,00 kr");
 
     const event = viewContract.snapshot.mortgageCashEvents[0]!;
+    const retired: ReadyDashboardViewContract = {
+      ...viewContract,
+      snapshot: {
+        ...viewContract.snapshot,
+        mortgageCashEvents: [{
+          ...event,
+          sourceValidity: "retired",
+          settlement: { ...event.settlement, status: "needs-review" },
+        }],
+      },
+    };
+    const retiredMarkup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: retired,
+      refreshKey: 0,
+    })).replace(/\s/g, " ");
+    expect(retiredMarkup).toContain("Retired after loan closure or replacement");
+    expect(retiredMarkup).toContain("Original plan 1 250,00 kr");
+    expect(retiredMarkup).toContain("Previously linked");
+    expect(retiredMarkup).not.toContain("Scheduled 1 250,00 kr");
+
     const needsReview: ReadyDashboardViewContract = {
       ...viewContract,
       snapshot: {

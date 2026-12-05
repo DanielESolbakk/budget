@@ -71,12 +71,14 @@ function getMortgageSchedulePeriodInvalidations(
   schedulePeriodKey: string;
   changeRevision: string;
   canReconcile: boolean;
+  retired: boolean;
 }> {
   const acceptedPeriodKeys = new Set(acceptance.acceptanceScope.schedulePeriodKeys);
   const invalidations = new Map<string, {
     schedulePeriodKey: string;
     changeRevision: string;
     canReconcile: boolean;
+    retired: boolean;
   }>();
   const scheduleRows = version.documents
     .filter((document) => document.role === "schedule")
@@ -105,10 +107,20 @@ function getMortgageSchedulePeriodInvalidations(
       replacementEffectiveDateIsos: affectingReplacementDates,
     });
     const sourceDate = version.sourceAsOfDateIso;
-    const canReconcile = sourceDate !== null &&
+    const closureDates = [
+      ...affectingChanges
+        .filter((change) => change.change.kind === "early-payoff" || change.change.kind === "refinancing")
+        .map((change) => change.effectiveDateIso),
+      ...affectingReplacementDates,
+    ];
+    const periodStartIso = row.period.granularity === "monthly"
+      ? `${schedulePeriodKey}-01`
+      : `${schedulePeriodKey}-01-01`;
+    const retired = closureDates.some((date) => date <= periodStartIso);
+    const canReconcile = closureDates.length === 0 && sourceDate !== null &&
       affectingChanges.every((change) => sourceDate > change.effectiveDateIso) &&
       affectingReplacementDates.every((date) => sourceDate > date);
-    invalidations.set(schedulePeriodKey, { schedulePeriodKey, changeRevision, canReconcile });
+    invalidations.set(schedulePeriodKey, { schedulePeriodKey, changeRevision, canReconcile, retired });
   }
   return [...invalidations.values()].sort((left, right) =>
     left.schedulePeriodKey.localeCompare(right.schedulePeriodKey)
@@ -156,8 +168,21 @@ export function getInvalidatedMortgageSchedulePeriodKeys(
   return getMortgageSchedulePeriodInvalidations(
     version, acceptance, changes, replacementEffectiveDateIsos
   ).filter((invalidation) =>
-    !isMortgageSchedulePeriodReconciled(invalidation, version, reconciliations)
+    !invalidation.retired &&
+    (!invalidation.canReconcile || !isMortgageSchedulePeriodReconciled(invalidation, version, reconciliations))
   ).map((invalidation) => invalidation.schedulePeriodKey);
+}
+
+export function getRetiredMortgageSchedulePeriodKeys(
+  version: MortgageEvidenceVersion,
+  acceptance: MortgageEvidenceAcceptanceEvent,
+  changes: ReadonlyArray<ReturnType<typeof getEffectiveLoanChangeRecords>[number]>,
+  replacementEffectiveDateIsos: readonly string[] = []
+): string[] {
+  return getMortgageSchedulePeriodInvalidations(
+    version, acceptance, changes, replacementEffectiveDateIsos
+  ).filter((invalidation) => invalidation.retired)
+    .map((invalidation) => invalidation.schedulePeriodKey);
 }
 
 export function getMortgageUndoConflicts(
