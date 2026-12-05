@@ -1,8 +1,10 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { exportCsv, exportCsvToFile, exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
+import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
 import { buildCsvOutput } from "../../src/domain/export/buildCsvRows.js";
 import { loadRogalandBookedTransactions } from "../helpers/loadRogalandBookedTransactions.js";
 
@@ -99,6 +101,28 @@ describe("export no-network verification", () => {
       expect(result.rowCount).toBeGreaterThan(0);
       expect(fetchCalled).toBe(false);
     } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  it("exports loan history without network access", () => {
+    const tempDir = mkdtempSync(join(tmpdir(), "budget-loan-history-no-network-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(tempDir, "ledger.sqlite") });
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
+      throw new Error("Network access is not allowed in this test.");
+    });
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      expect(exportLoanHistoryToFile(database, join(tempDir, "loan-history.json")))
+        .toMatchObject({ loanCount: 0 });
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      fetch.mockRestore();
+      database.close();
       rmSync(tempDir, { recursive: true, force: true });
     }
   });

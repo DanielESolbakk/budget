@@ -705,7 +705,7 @@ describe("Electron channel registration and live ledger wiring", () => {
     const filesBefore = readdirSync(directory).sort();
     harness.dialogs.mockResolvedValue({ canceled: true, filePaths: [], filePath: "" });
     for (const channel of [
-      "dialog:chooseCsvExportPath", "dialog:chooseImportStatementPath",
+      "dialog:chooseCsvExportPath", "dialog:chooseLoanHistoryExportPath", "dialog:chooseImportStatementPath",
       "dialog:chooseBackupOutputPath", "dialog:chooseRestoreSnapshotPath",
       "exchangeRate:importFromFile",
     ]) {

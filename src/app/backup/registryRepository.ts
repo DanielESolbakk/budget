@@ -1060,7 +1060,9 @@ export function createRegistryRepository(
     try {
       const loan = db.prepare(`
         SELECT 1 FROM loan_records WHERE id = ? AND household_id = ?
-      `).get(event.loanId, event.householdId);
+        UNION ALL
+        SELECT 1 FROM source_only_loan_records WHERE id = ? AND household_id = ?
+      `).get(event.loanId, event.householdId, event.loanId, event.householdId);
       if (loan === undefined) {
         throw new Error(`Loan not found for loan change event: ${event.loanId}`);
       }

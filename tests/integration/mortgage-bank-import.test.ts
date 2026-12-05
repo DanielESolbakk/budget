@@ -988,10 +988,21 @@ describe("bounded mortgage HTML file reads", () => {
           {
             period: "2026-01",
             fields: ["principalMinor", "paymentMinor", "projectedClosingBalanceMinor"],
+            currencyCode: "NOK",
+            values: [
+              { field: "principalMinor", previous: 100_000, current: 110_000 },
+              { field: "paymentMinor", previous: 110_000, current: 120_000 },
+              { field: "projectedClosingBalanceMinor", previous: 9_900_000, current: 9_890_000 },
+            ],
           },
           {
             period: "2026-02",
             fields: ["principalMinor", "paymentMinor"],
+            currencyCode: "NOK",
+            values: [
+              { field: "principalMinor", previous: 100_000, current: 90_000 },
+              { field: "paymentMinor", previous: 109_900, current: 99_900 },
+            ],
           },
         ],
         addedFutureCoverage: [],

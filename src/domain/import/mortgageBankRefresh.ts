@@ -1,5 +1,6 @@
 import type {
   MortgageBankRefreshComparison,
+  MortgageDetailFieldEvidence,
   MortgageEvidenceDocumentVersion,
   MortgageScheduleRowEvidence,
 } from "../../shared/mortgageBankEvidence.js";
@@ -88,6 +89,7 @@ export interface MortgageBankRefreshSnapshot {
     readonly currencyCode: string | null;
   };
   readonly sourceAsOfDateIso: string | null;
+  readonly detailsFields: readonly MortgageDetailFieldEvidence[];
   readonly rows: readonly MortgageBankRefreshRow[];
 }
 
@@ -155,6 +157,34 @@ function periodEndIso(period: ComparablePeriod): string {
 
 function isUsableIdentity(value: string | null): value is string {
   return value !== null && normalizeIdentityValue(value) !== "";
+}
+
+function compareDetails(
+  previous: readonly MortgageDetailFieldEvidence[],
+  candidate: readonly MortgageDetailFieldEvidence[]
+): NonNullable<MortgageBankRefreshComparison["detailChanges"]> {
+  const changes: NonNullable<MortgageBankRefreshComparison["detailChanges"]>[number][] = [];
+  for (const field of ["nominalAnnualRateBasisPoints", "effectiveAnnualRateBasisPoints"] as const) {
+    const value = (fields: readonly MortgageDetailFieldEvidence[]): number | null => {
+      const values = new Set(fields.flatMap((entry) =>
+        entry.field === field ? [entry.valueBasisPoints] : []
+      ));
+      return values.size === 1 ? [...values][0] ?? null : null;
+    };
+    const oldValue = value(previous);
+    const newValue = value(candidate);
+    if (oldValue !== newValue) changes.push({ field, previous: oldValue, current: newValue });
+  }
+  const payoff = (fields: readonly MortgageDetailFieldEvidence[]): string | null => {
+    const values = new Set(fields.flatMap((entry) => entry.field === "payoffDate" ? [entry.dateIso] : []));
+    return values.size === 1 ? [...values][0] ?? null : null;
+  };
+  const oldPayoff = payoff(previous);
+  const newPayoff = payoff(candidate);
+  if (oldPayoff !== newPayoff) {
+    changes.push({ field: "payoffDate", previous: oldPayoff, current: newPayoff });
+  }
+  return changes;
 }
 
 function emptyComparison(
@@ -272,18 +302,32 @@ export function compareMortgageBankRefreshSnapshots(
   const addedFutureCoverage: string[] = [];
   const expiredPriorCoverage: string[] = [];
   const missingFutureCoverage: string[] = [];
+  const uncertainAnnualPeriods: string[] = [];
   const candidateAsOf = candidate.sourceAsOfDateIso;
 
   for (const [period, previousRow] of previousRows) {
     const candidateRow = candidateRows.get(period);
     if (candidateRow !== undefined) {
+      if (previousRow.period.granularity === "annual") {
+        uncertainAnnualPeriods.push(period);
+        continue;
+      }
       const changedFields = COMPARABLE_FIELDS.filter(
         (field) => previousRow[field] !== candidateRow[field]
       );
       if (changedFields.length === 0) {
         unchangedPeriods.push(period);
       } else {
-        changedPeriods.push({ period, fields: changedFields });
+        changedPeriods.push({
+          period,
+          fields: changedFields,
+          currencyCode: candidateCurrencyCode,
+          values: changedFields.map((field) => ({
+            field,
+            previous: previousRow[field],
+            current: candidateRow[field],
+          })),
+        });
       }
       continue;
     }
@@ -311,15 +355,20 @@ export function compareMortgageBankRefreshSnapshots(
 
   const sort = (values: string[]) => values.sort((left, right) => left.localeCompare(right));
   const hasComparableOverlap = unchangedPeriods.length > 0 || changedPeriods.length > 0;
+  const detailChanges = compareDetails(previous.detailsFields, candidate.detailsFields);
   return {
     status: hasComparableOverlap ? "comparable" : "no-comparable-overlap",
     unchangedPeriods: sort(unchangedPeriods),
     changedPeriods: changedPeriods.sort((left, right) =>
       left.period.localeCompare(right.period)
     ),
+    ...(detailChanges.length === 0 ? {} : { detailChanges }),
     addedFutureCoverage: sort(addedFutureCoverage),
     expiredPriorCoverage: sort(expiredPriorCoverage),
     missingFutureCoverage: sort(missingFutureCoverage),
+    ...(uncertainAnnualPeriods.length === 0 ? {} : {
+      uncertainAnnualPeriods: sort(uncertainAnnualPeriods),
+    }),
     granularityChanges,
   };
 }

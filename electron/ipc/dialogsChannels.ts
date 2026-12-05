@@ -22,6 +22,16 @@ export function registerDialogsChannels({
       defaultPath: "budget-transactions.csv",
       filters: [{ name: "CSV files", extensions: ["csv"] }],
     });
+
+    return result.canceled ? null : result.filePath;
+  });
+
+  ipcMain.handle("dialog:chooseLoanHistoryExportPath", async (event) => {
+    assertTrustedRenderer(event);
+    const result = await csvExportDialog({
+      defaultPath: "budget-loan-history.json",
+      filters: [{ name: "JSON files", extensions: ["json"] }],
+    });
     return result.canceled ? null : result.filePath;
   });
 

@@ -494,7 +494,7 @@ export function LoanRegistrySection({
       )}
       {!isLoanFormOpen && !isLoading && loadError === null && (
         <LoanMortgageImportPanel
-          relatedLoans={loans}
+          relatedLoans={[...loans, ...sourceOnlyLoans]}
           properties={properties}
           evidenceSummaries={[]}
           actualBalanceCount={0}
@@ -651,7 +651,7 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
-                    relatedLoans={loans}
+                    relatedLoans={[...loans, ...sourceOnlyLoans]}
                     properties={properties}
                     evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
                       summary.loanId === loan.id
@@ -734,7 +734,7 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     currencyCode={loan.currencyCode}
-                    relatedLoans={loans}
+                    relatedLoans={[...loans, ...sourceOnlyLoans]}
                     onChangeSaved={refreshMortgageEvidenceSummaries}
                   />
                   <p id="loan-balance-history-guidance" className="loan-balance-history-guidance">
@@ -906,7 +906,7 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
-                    relatedLoans={loans}
+                    relatedLoans={[...loans, ...sourceOnlyLoans]}
                     properties={properties}
                     evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
                       summary.loanId === loan.id
@@ -914,6 +914,13 @@ export function LoanRegistrySection({
                     actualBalanceCount={0}
                     onAccepted={onMortgageEvidenceAccepted}
                     onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
+                  />
+                  <LoanChangeHistoryPanel
+                    loanId={loan.id}
+                    loanLabel={loan.label}
+                    currencyCode={loan.currencyCode}
+                    relatedLoans={[...loans, ...sourceOnlyLoans]}
+                    onChangeSaved={refreshMortgageEvidenceSummaries}
                   />
                 </li>
               );

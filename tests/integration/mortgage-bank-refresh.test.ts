@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdtempSync, readFileSync, rmdirSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -6,6 +6,7 @@ import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
+import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
 import { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
 import { getEffectiveLoanChangeRecords } from "../../src/domain/loanChangeEvents.js";
 import type {
@@ -18,6 +19,222 @@ import type {
 import type { MortgageBankLayoutMapping } from "../../src/shared/mortgageBankEvidence.js";
 
 describe("mortgage bank refresh recovery", () => {
+  it("requires confirmation before replacing an existing loan-history export", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-overwrite-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    const outputPath = join(directory, "history.json");
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      writeFileSync(outputPath, "existing file", "utf8");
+      const existing = exportLoanHistoryToFile(database, outputPath);
+      expect(existing).toMatchObject({ destinationExists: true });
+      expect(readFileSync(outputPath, "utf8")).toBe("existing file");
+      if (!("destinationExists" in existing)) throw new Error("Expected an overwrite confirmation.");
+      writeFileSync(outputPath, "changed by another operation", "utf8");
+      expect(() => exportLoanHistoryToFile(database, outputPath, existing.fileIdentity))
+        .toThrow(/destination changed/i);
+      expect(readFileSync(outputPath, "utf8")).toBe("changed by another operation");
+      const current = exportLoanHistoryToFile(database, outputPath);
+      if (!("destinationExists" in current)) throw new Error("Expected an overwrite confirmation.");
+      expect(exportLoanHistoryToFile(database, outputPath, current.fileIdentity)).toMatchObject({ loanCount: 0 });
+      expect(JSON.parse(readFileSync(outputPath, "utf8"))).toMatchObject({ format: "budget-loan-history" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("never overwrites the active ledger, including a hard link, even when confirmed", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-ledger-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const aliasPath = join(directory, "ledger-alias.json");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    let databaseClosed = false;
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      linkSync(databasePath, aliasPath);
+      expect(() => exportLoanHistoryToFile(database, databasePath)).toThrow(/database/i);
+      expect(() => exportLoanHistoryToFile(database, aliasPath)).toThrow(/database/i);
+      expect(database.loadRuntimeMetadata()?.household.name).toBe("Synthetic household");
+      database.close();
+      databaseClosed = true;
+      const reopened = createLocalLedgerDatabase({ dbPath: databasePath });
+      try {
+        expect(reopened.loadRuntimeMetadata()?.household.name).toBe("Synthetic household");
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      if (!databaseClosed) database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not create a database journal through an aliased parent directory", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-journal-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const aliasDirectory = join(directory, "alias");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      symlinkSync(directory, aliasDirectory, "junction");
+      expect(() => exportLoanHistoryToFile(database, join(aliasDirectory, "ledger.sqlite-wal")))
+        .toThrow(/database/i);
+      expect(existsSync(`${databasePath}-wal`)).toBe(false);
+    } finally {
+      database.close();
+      if (existsSync(aliasDirectory)) {
+        if (process.platform === "win32") rmdirSync(aliasDirectory);
+        else unlinkSync(aliasDirectory);
+      }
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves source-only loan changes and corrections through backup and restore", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-source-only-loan-change-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    let id = 0;
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      database.createSourceOnlyLoanRecord({
+        id: "source-only-loan",
+        householdId: household.id,
+        label: "Source-only mortgage",
+        currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+        recordStatus: "source-only",
+      });
+      const loans = createLoanRegistry(database, {
+        createId: () => `source-only-change-${++id}`,
+        now: () => new Date(`2026-11-2${id + 1}T12:00:00.000Z`),
+      });
+      const original = loans.recordChange({
+        loanId: "source-only-loan",
+        effectiveDateIso: "2026-11-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      const correction = loans.correctChange({
+        action: "supersede",
+        loanId: "source-only-loan",
+        targetEventId: original.id,
+        effectiveDateIso: "2026-11-15",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
+      });
+      expect(loans.listChanges("source-only-loan")).toEqual([original, correction]);
+
+      const exportPath = join(directory, "loan-history.json");
+      expect(exportLoanHistoryToFile(database, exportPath)).toMatchObject({ loanCount: 1 });
+      const exported: unknown = JSON.parse(readFileSync(exportPath, "utf8"));
+      expect(exported).toMatchObject({
+        sourceOnlyLoanRecords: [{ id: "source-only-loan" }],
+        loanChangeEvents: [original, correction],
+      });
+      expect(exported).not.toHaveProperty("transactions");
+      expect(() => exportLoanHistoryToFile(database, join(directory, "missing", "loan-history.json")))
+        .toThrow();
+
+      const snapshotPath = join(directory, "source-only-backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      const restored = restoreBackupSnapshot({ snapshotPath });
+      expect(restored.sourceOnlyLoanRecords).toMatchObject([{ id: "source-only-loan" }]);
+      expect(restored.loanChangeEvents).toEqual([original, correction]);
+      database.replaceLedgerSnapshotData(restored);
+      expect(loans.listChanges("source-only-loan")).toEqual([original, correction]);
+
+      const oldFormat = JSON.parse(readFileSync(snapshotPath, "utf8")) as {
+        metadata: { version: string };
+      };
+      oldFormat.metadata.version = "22";
+      writeFileSync(snapshotPath, JSON.stringify(oldFormat), "utf8");
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/loan change/i);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("requires a relationship decision after confirming attachment to another loan", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-attachment-continuity-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    let id = 0;
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      for (const loanId of ["original-loan", "new-loan"]) {
+        database.createLoanRecord({
+          id: loanId,
+          householdId: household.id,
+          label: loanId,
+          principalMinor: 10_000_000,
+          annualInterestRateBasisPoints: 500,
+          termMonths: 300,
+          paymentAmountMinor: 110_000,
+          paymentFrequency: "monthly",
+          currencyCode: "NOK",
+          createdAtIso: "2026-01-01T00:00:00.000Z",
+          responsibilityShareBasisPoints: 10_000,
+        });
+      }
+      const service = createMortgageBankImportService(database, {
+        createId: () => `continuity-attachment-${++id}`,
+        now: () => new Date("2026-11-21T12:00:00.000Z"),
+      });
+      const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const preview = await service.previewFiles({
+        filePaths: [
+          join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+          join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+        ],
+        target: { kind: "existing", loanId: "new-loan" },
+        attachmentConfirmed: false,
+      });
+      expect(preview.reviewState).toBe("attachment-confirmation-required");
+      const confirmed = service.confirmAttachmentPreview(preview.previewId);
+      expect(confirmed.continuityDecisionRequired).toBe(true);
+      expect(() => service.acceptPreview(preview.previewId)).toThrow(/choose how/i);
+      expect(database.listMortgageEvidenceVersions(household.id, "new-loan")).toHaveLength(0);
+
+      service.acceptPreview(preview.previewId, false, false, {
+        kind: "replacement",
+        replacedLoanId: "original-loan",
+        effectiveDateIso: "2026-12-01",
+      });
+      expect(database.listMortgageEvidenceLifecycleEvents(household.id, "new-loan"))
+        .toMatchObject([{
+          kind: "accept",
+          continuityDecision: {
+            kind: "replacement",
+            replacedLoanId: "original-loan",
+            effectiveDateIso: "2026-12-01",
+          },
+        }]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("does not create another version for byte-identical or cosmetically changed evidence", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-reimport-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });

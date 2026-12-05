@@ -176,6 +176,7 @@ export function resolveRendererBudgetApi(
     },
     export: {
       writeLedgerCsv: desktopOnlyAction,
+      writeLoanHistoryJson: desktopOnlyAction,
     },
     import: {
       cancelPreview: desktopOnlyAction,
@@ -298,6 +299,7 @@ export function resolveRendererBudgetApi(
     dialogs: {
       chooseImportStatementPath: desktopOnlyAction,
       chooseCsvExportPath: desktopOnlyAction,
+      chooseLoanHistoryExportPath: desktopOnlyAction,
       chooseBackupOutputPath: desktopOnlyAction,
       chooseRestoreSnapshotPath: desktopOnlyAction,
     },

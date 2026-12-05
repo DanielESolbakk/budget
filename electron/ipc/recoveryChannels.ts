@@ -2,6 +2,7 @@ import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.
 import { inspectBackupSnapshot, restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import { catalogBackupSnapshot, createPreRestoreBackupSnapshot } from "../../src/app/backup/snapshotCatalog.js";
 import { exportLedgerCsvToFile, type ExportCsvSummary } from "../../src/app/exportCsv.js";
+import { exportLoanHistoryToFile, type LoanHistoryExportResult } from "../../src/app/exportLoanHistory.js";
 import type {
   BackupSnapshotCatalogEntry,
   BackupSnapshotFileOutput,
@@ -44,6 +45,20 @@ export function registerRecoveryChannels({
       outputPath: result.outputPath,
       rowCount: result.rowCount,
     };
+  });
+
+  ipcMain.handle("export:writeLoanHistoryJson", async (
+    event, outputPath: unknown, expectedFileIdentity: unknown
+  ): Promise<LoanHistoryExportResult> => {
+    assertTrustedRenderer(event);
+    await applyRecoveryOperationTestDelay();
+    return exportLoanHistoryToFile(
+      localLedgerDatabase,
+      parseNonEmptyString(outputPath, "outputPath"),
+      expectedFileIdentity === undefined
+        ? undefined
+        : parseNonEmptyString(expectedFileIdentity, "expectedFileIdentity")
+    );
   });
 
   ipcMain.handle(

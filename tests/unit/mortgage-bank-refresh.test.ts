@@ -51,6 +51,7 @@ function snapshot(
       currencyCode: "NOK",
     },
     sourceAsOfDateIso,
+    detailsFields: [],
     rows,
   };
 }
@@ -186,21 +187,72 @@ describe("mortgage bank refresh comparison", () => {
     });
   });
 
-  it("reports a changed field for an otherwise comparable monthly period", () => {
+  it("shows previous and new values without inventing unknown schedule amounts", () => {
     const previous = snapshot("2028-01-01", [monthlyRow(2028, 1)]);
     const candidate = snapshot("2028-01-01", [
-      monthlyRow(2028, 1, { paymentMinor: 1_200 }),
+      monthlyRow(2028, 1, { paymentMinor: 1_200, feeMinor: null }),
     ]);
 
     expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toEqual({
       status: "comparable",
       unchangedPeriods: [],
-      changedPeriods: [{ period: "2028-01", fields: ["paymentMinor"] }],
+      changedPeriods: [{
+        period: "2028-01",
+        currencyCode: "NOK",
+        fields: ["feeMinor", "paymentMinor"],
+        values: [
+          { field: "feeMinor", previous: 10, current: null },
+          { field: "paymentMinor", previous: 1_100, current: 1_200 },
+        ],
+      }],
       addedFutureCoverage: [],
       expiredPriorCoverage: [],
       missingFutureCoverage: [],
       granularityChanges: [],
     });
+  });
+
+  it("compares bank rates and payoff dates, marking missing source values unknown", () => {
+    const previous = {
+      ...snapshot("2028-01-01", [monthlyRow(2028, 1)]),
+      detailsFields: [
+        { field: "nominalAnnualRateBasisPoints", sourceLabel: "Nominell rente", sourceValue: "5 %", valueBasisPoints: 500 },
+        { field: "payoffDate", sourceLabel: "Nedbetalt dato", sourceValue: "2050-12-15", dateIso: "2050-12-15" },
+      ] as const,
+    };
+    const candidate = {
+      ...snapshot("2028-02-01", [monthlyRow(2028, 1)]),
+      detailsFields: [
+        { field: "nominalAnnualRateBasisPoints", sourceLabel: "Nominell rente", sourceValue: "5.25 %", valueBasisPoints: 525 },
+      ] as const,
+    };
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toMatchObject({
+      detailChanges: [
+        { field: "nominalAnnualRateBasisPoints", previous: 500, current: 525 },
+        { field: "payoffDate", previous: "2050-12-15", current: null },
+      ],
+    });
+  });
+
+  it("does not compare details across conflicting loan identities", () => {
+    const previous = {
+      ...snapshot("2028-01-01", [monthlyRow(2028, 1)]),
+      detailsFields: [{
+        field: "nominalAnnualRateBasisPoints", sourceLabel: "Nominell rente",
+        sourceValue: "5 %", valueBasisPoints: 500,
+      }] as const,
+    };
+    const candidate = {
+      ...previous,
+      identity: { ...previous.identity, currencyCode: "EUR" },
+      detailsFields: [{
+        field: "nominalAnnualRateBasisPoints", sourceLabel: "Nominell rente",
+        sourceValue: "6 %", valueBasisPoints: 600,
+      }] as const,
+    };
+    const result = compareMortgageBankRefreshSnapshots(previous, candidate);
+    expect(result.status).toBe("identity-conflict");
+    expect(result.detailChanges).toBeUndefined();
   });
 
   it("reports a granularity change instead of treating annual and monthly rows as raw deltas", () => {
@@ -218,6 +270,33 @@ describe("mortgage bank refresh comparison", () => {
       expiredPriorCoverage: [],
       missingFutureCoverage: [],
       granularityChanges: [{ year: 2028, previous: "monthly", current: "annual" }],
+    });
+  });
+
+  it("does not compare annual totals when their covered intervals are unknown", () => {
+    const previous = snapshot("2028-01-01", [annualRow(2028)]);
+    const candidate = snapshot("2028-10-01", [{
+      ...annualRow(2028),
+      paymentMinor: 3_000,
+    }]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toMatchObject({
+      status: "no-comparable-overlap",
+      changedPeriods: [],
+      unchangedPeriods: [],
+      uncertainAnnualPeriods: ["2028"],
+    });
+  });
+
+  it("compares monthly overlap while reporting an uncertain annual interval", () => {
+    const previous = snapshot("2028-01-01", [annualRow(2028), monthlyRow(2028, 1)]);
+    const candidate = snapshot("2028-10-01", [annualRow(2028), monthlyRow(2028, 1)]);
+
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate)).toMatchObject({
+      status: "comparable",
+      changedPeriods: [],
+      unchangedPeriods: ["2028-01"],
+      uncertainAnnualPeriods: ["2028"],
     });
   });
 
