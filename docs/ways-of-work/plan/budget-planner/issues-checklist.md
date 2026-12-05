@@ -33,6 +33,8 @@
 
 - [ ] Feature: Planning and governance artifacts
 - [ ] Feature: ADR and glossary
+- [ ] Feature F1.3 (#634): Native currency precision foundation; complete planning and layer-specific validation before assignment
+- [ ] Deliver the currency prerequisite blocking mortgage schedule Story #402
 - [ ] Enabler: CI, PR template, and ruleset maintenance
 - [ ] Test: Governance validation and documentation checks
 

@@ -61,6 +61,7 @@ The user needs a modern local desktop tool to understand income and expenses wit
 - Monthly category targets
 - Simple forward cashflow projection
 - Local, user-initiated import of saved Rogaland mortgage details and repayment-plan HTML as bank evidence
+- Currency-aware financial amounts and clean-slate storage under F1.3
 - Backup and export workflows
 
 ### Out Of Scope
@@ -120,6 +121,13 @@ The user needs a modern local desktop tool to understand income and expenses wit
 - The application must support reviewing uncategorized and low-confidence transactions.
 - The application must allow manual edits to category, merchant alias, notes, and account mapping where appropriate.
 
+### Native Currency Precision
+
+- Financial entry, import, persistence, calculation, display, export, and recovery must agree on each supported currency's minor-unit scale. Unknown currency precision must not silently default to two decimals.
+- The owner confirmed there is no production data and approved a clean-slate transition. Do not migrate old fixed-two-decimal records or snapshots; reject incompatible formats explicitly without silently reinterpreting, overwriting, or deleting existing files.
+- New-format backups must preserve native amounts and recovery history. Previously discarded source precision cannot be reconstructed or fabricated.
+- Mortgage calculation Story #402 remains in planning until the currency foundation and its actual runtime contracts are delivered.
+
 ### Budgeting And Forecasting
 
 - The application must support monthly category targets.
@@ -148,6 +156,7 @@ The user needs a modern local desktop tool to understand income and expenses wit
   whether to remember it for future matches, and split or replace its
   allocations without changing its source amount or unrelated history.
 - [ ] AC12: A user can preview and explicitly accept saved Rogaland mortgage HTML as structured local bank evidence without creating transactions, inventing actual balances, or overwriting manual loan corrections.
+- [ ] AC13: A user can enter, import, review, calculate, export, back up, and restore supported native-currency amounts at their documented precision without silent rounding or accidental repeat-import duplicates. Incompatible old formats fail explicitly without destructive changes.
 
 ## Success Metrics
 
@@ -178,3 +187,4 @@ The user needs a modern local desktop tool to understand income and expenses wit
 | AC9 backup and export | Export serializer and backup manifest logic | Backup restore integrity | Export and restore user workflow |
 | AC10 no-network behavior | Verification helpers and allowlist checks | App-process verification in packaged and dev modes | Confirm critical flows operate without outbound transaction traffic |
 | AC12 mortgage evidence import (#539 AC-1–AC-4) | Semantic HTML roles, exact schedule validation, and source evidence | Atomic loan import, immutable versions, household snapshot backup/restore, and transaction-CSV compatibility | Existing/source-only loan import, review, and non-destructive recovery |
+| AC13 native currency precision (F1.3) | Exact parsing, formatting, currency scales, conversion and rounding | New-format persistence and backup, incompatible-format rejection, imports and duplicate identity | Synthetic entry, review, error and recovery journeys across supported scales |
