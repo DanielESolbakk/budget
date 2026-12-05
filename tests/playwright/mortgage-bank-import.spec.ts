@@ -38,7 +38,7 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
   appShell,
   electronApp,
   window,
-}) => {
+}, testInfo) => {
   await window.setViewportSize({ width: 390, height: 844 });
   await window.clock.install({ time: new Date("2026-11-21T12:00:00.000Z") });
   await appShell.openWorkspace("Loans");
@@ -53,9 +53,17 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
     currencyCode: "NOK",
   });
 
+  const schedulePath = testInfo.outputPath("schedule-with-due-dates.html");
+  const schedule = readFileSync(join(
+    process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-11-mortgage-schedule.html"
+  ), "utf8")
+    .replace("<th>Termin</th>", "<th>Termin</th><th>Forfallsdato</th>")
+    .replace("<td>November 2026</td>", "<td>November 2026</td><td>29.11.2026</td>")
+    .replace("<td>Desember 2026</td>", "<td>Desember 2026</td><td>29.12.2026</td>");
+  writeFileSync(schedulePath, schedule, "utf8");
   const filePaths = [
     join(process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-11-mortgage-details-dated.html"),
-    join(process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-11-mortgage-schedule.html"),
+    schedulePath,
   ];
   await electronApp.evaluate((_, paths: string[]) => {
     process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
@@ -120,6 +128,8 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
   await expect(currentSourceExcerpt).toBeVisible();
   await expect(currentSourceExcerpt).toContainText("Source year grouping: 2026");
   await expect(currentSourceExcerpt).toContainText("Termin");
+  await expect(currentSourceExcerpt).toContainText("Forfallsdato");
+  await expect(currentSourceExcerpt).toContainText("29.11.2026");
   await expect(currentSourceExcerpt).toContainText("November 2026");
   await expect(currentSourceExcerpt).toContainText("Desember 2026");
   await expect(currentSourceExcerpt.getByText(/^Source row/)).toHaveCount(2);

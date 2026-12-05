@@ -58,6 +58,7 @@ const REMAINING_PRINCIPAL_LABELS = new Set([
 const NOMINAL_RATE_LABELS = new Set(["nominell rente", "nominell arlig rente"]);
 const EFFECTIVE_RATE_LABELS = new Set(["effektiv rente", "effektiv arlig rente"]);
 const PAYOFF_DATE_LABELS = new Set(["nedbetalt dato"]);
+const SCHEDULE_DUE_DATE_LABELS = new Set(["forfallsdato"]);
 const UNSUPPORTED_PRODUCT_TYPE_LABELS = new Set([
   "lanetype",
   "kredittype",
@@ -465,6 +466,13 @@ function mapScheduleColumns(
   return { period, principal, interest, fee: fee ?? null, payment, closingBalance };
 }
 
+export function getMortgageScheduleDueDate(
+  row: Pick<MortgageScheduleRowEvidence, "sourceHeaders" | "sourceValues">
+): string | null {
+  const index = findHeaderIndex(row.sourceHeaders, SCHEDULE_DUE_DATE_LABELS);
+  return index == null ? null : parseRogalandMortgageSourceDate(row.sourceValues[index] ?? "");
+}
+
 export function buildMortgageScheduleSourceExcerpt(
   row: Pick<
     MortgageScheduleRowEvidence,
@@ -482,15 +490,17 @@ export function buildMortgageScheduleSourceExcerpt(
     return { yearGroupLabel, cells: [] };
   }
 
-  const indexes = [
+  const dueDateIndex = findHeaderIndex(row.sourceHeaders, SCHEDULE_DUE_DATE_LABELS);
+  const validDueDateIndex = getMortgageScheduleDueDate(row) === null ? null : dueDateIndex ?? null;
+  const indexes = [...new Set([
     columns.period,
     columns.principal,
     columns.interest,
     columns.fee,
     columns.payment,
     columns.closingBalance,
-  ]
-    .filter((index): index is number => index !== null)
+    validDueDateIndex,
+  ].filter((index): index is number => index !== null))]
     .sort((left, right) => left - right);
 
   return {

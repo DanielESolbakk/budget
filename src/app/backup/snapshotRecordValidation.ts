@@ -55,6 +55,7 @@ import {
   type MortgageEvidenceVersion,
   type MortgageEvidenceLifecycleEvent,
   type MortgageEvidenceAcceptanceEvent,
+  type MortgageEvidencePeriodReconciliationEvent,
   type MortgageEvidenceUndoEvent,
   type MortgageBankLayoutMapping,
   type MortgageSchedulePeriod,
@@ -1041,6 +1042,7 @@ export function validateMortgageEvidenceLifecycleEvents(
     return leftRecordedAt.localeCompare(rightRecordedAt) || leftId.localeCompare(rightId);
   });
   const eventIds = new Set<string>();
+  const reconciliationKeys = new Set<string>();
   const history: MortgageEvidenceLifecycleEvent[] = [];
 
   for (const rawEvent of orderedEvents) {
@@ -1126,6 +1128,31 @@ export function validateMortgageEvidenceLifecycleEvents(
       ) {
         invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
       }
+    } else if (rawEvent.kind === "period-reconciled") {
+      const event = rawEvent as unknown as MortgageEvidencePeriodReconciliationEvent;
+      const version = versionById.get(event.sourceVersionId);
+      const lifecycle = getMortgageEvidenceLifecycleState(history, event.loanId);
+      const acceptance = history.find((candidate): candidate is MortgageEvidenceAcceptanceEvent =>
+        candidate.kind === "accept" && candidate.id === lifecycle.activeAcceptanceEventId
+      );
+      const reconciliationKey = JSON.stringify([
+        event.sourceVersionId, event.schedulePeriodKey, event.changeRevision,
+      ]);
+      if (
+        version === undefined ||
+        version.loanId !== event.loanId ||
+        version.householdId !== householdId ||
+        lifecycle.selectedVersionId !== event.sourceVersionId ||
+        acceptance?.versionId !== event.sourceVersionId ||
+        event.recordedAtIso < acceptance.recordedAtIso ||
+        !acceptance.acceptanceScope.schedulePeriodKeys.includes(event.schedulePeriodKey) ||
+        !/^(?:\d{4}|\d{4}-(?:0[1-9]|1[0-2]))$/.test(event.schedulePeriodKey) ||
+        !isNonEmptyString(event.changeRevision) ||
+        reconciliationKeys.has(reconciliationKey)
+      ) {
+        invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
+      }
+      reconciliationKeys.add(reconciliationKey);
     } else {
       invalidSnapshot(snapshotPath, "mortgage evidence lifecycle events");
     }

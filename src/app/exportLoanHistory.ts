@@ -17,6 +17,8 @@ type LoanHistoryExportSource = Pick<LocalLedgerDatabase,
   | "listMortgageEvidenceVersions"
   | "listMortgageEvidenceLifecycleEvents"
   | "listMortgageBankLayoutMappings"
+  | "listMortgagePaymentDecisions"
+  | "listMortgageHistoricalPaymentDecisions"
 >;
 
 export interface LoanHistoryExportSummary {
@@ -152,6 +154,8 @@ export function exportLoanHistoryToFile(
     mortgageEvidenceVersions: ledger.listMortgageEvidenceVersions(householdId),
     mortgageEvidenceLifecycleEvents: ledger.listMortgageEvidenceLifecycleEvents(householdId),
     mortgageBankLayoutMappings: ledger.listMortgageBankLayoutMappings(householdId),
+    mortgagePaymentDecisions: ledger.listMortgagePaymentDecisions(householdId),
+    mortgageHistoricalPaymentDecisions: ledger.listMortgageHistoricalPaymentDecisions(householdId),
   };
   const protectedFilePaths = protectedPaths(ledger.databaseFilePath);
   if (protectedFilePaths.some((path) => normalizedPath(path) === normalizedPath(outputPath))) {

@@ -48,11 +48,14 @@ import type {
   MortgageEvidenceVersion,
   MortgageEvidenceAcceptanceEvent,
   MortgageEvidenceLifecycleEvent,
+  MortgageEvidencePeriodReconciliationEvent,
   MortgageEvidenceUndoEvent,
   MortgageEvidenceVersionInput,
   MortgageBankLayoutMapping,
 } from "../../shared/mortgageBankEvidence.js";
 import type { MortgageIdentityFingerprinter } from "../../domain/import/mortgageIdentityFingerprint.js";
+import type { MortgagePaymentDecision } from "../../domain/import/mortgagePaymentDecisions.js";
+import type { MortgageHistoricalPaymentDecision } from "../../domain/import/mortgageHistoricalPaymentDecisions.js";
 import type {
   AccountHistorySummary,
   AccountUpdateInput,
@@ -143,12 +146,27 @@ export interface LocalLedgerDatabase {
     householdId: string,
     loanId?: string
   ) => MortgageEvidenceLifecycleEvent[];
+  appendMortgageEvidencePeriodReconciliationEvent: (
+    event: MortgageEvidencePeriodReconciliationEvent,
+    expectedLoanRevision: string,
+    validateCurrent: () => void
+  ) => MortgageEvidencePeriodReconciliationEvent;
   undoMortgageEvidenceVersion: (
     event: MortgageEvidenceUndoEvent,
     expectedLoanRevision: string
   ) => MortgageEvidenceUndoEvent;
   saveMortgageBankLayoutMapping: (mapping: MortgageBankLayoutMapping) => void;
   listMortgageBankLayoutMappings: (householdId: string) => MortgageBankLayoutMapping[];
+  listMortgagePaymentDecisions: (householdId: string) => MortgagePaymentDecision[];
+  appendMortgagePaymentDecision: (
+    decision: Omit<MortgagePaymentDecision, "sequence">,
+    validateCurrent: () => void
+  ) => MortgagePaymentDecision;
+  listMortgageHistoricalPaymentDecisions: (householdId: string) => MortgageHistoricalPaymentDecision[];
+  appendMortgageHistoricalPaymentDecision: (
+    decision: Omit<MortgageHistoricalPaymentDecision, "sequence">,
+    validateCurrent: () => void
+  ) => MortgageHistoricalPaymentDecision;
   createRecurringCommitment: (commitment: RecurringCommitment) => void;
   updateRecurringCommitment: (commitment: RecurringCommitment) => void;
   updateRecurringCommitmentAndDecision: (

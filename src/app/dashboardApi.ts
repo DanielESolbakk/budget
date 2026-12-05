@@ -16,8 +16,19 @@ import {
   type MonthlyCategoryTargetStore,
   type NokValuationReport,
 } from "../shared/dashboard.js";
+import type { MortgageCashEvent } from "../shared/mortgageCashEvents.js";
 import type { LocalLedgerDatabase } from "./backup/localLedgerSqlite.js";
+import {
+  createMortgageReconciliationService,
+  type MortgageReconciliationDatabase,
+} from "./mortgageReconciliationService.js";
 export * from "../shared/dashboard.js";
+
+type HouseholdDashboardViewSource = MortgageReconciliationDatabase & Pick<LocalLedgerDatabase,
+  | "getReportingPeriodRule"
+  | "getTransactionsForDateRange"
+  | "listExchangeRates"
+>;
 
 type AccountCoverageQuerySource = Pick<
   LocalLedgerDatabase,
@@ -87,12 +98,7 @@ export function queryHouseholdDashboardData(
 }
 
 export function queryHouseholdDashboardView(
-  database: Pick<LocalLedgerDatabase,
-    | "getReportingPeriodRule"
-    | "getTransactionsForDateRange"
-    | "getAccountsForHousehold"
-    | "listExchangeRates"
-  >,
+  database: HouseholdDashboardViewSource,
   householdId: string,
   selectedYearMonth: string,
   reportingPeriodRule?: ReportingPeriodRule,
@@ -111,6 +117,40 @@ export function queryHouseholdDashboardView(
   const range = selectedPeriodStartDateIso === undefined
     ? resolveReportingPeriod(rule, selectedYearMonth)
     : resolveReportingPeriodStartingOn(rule, selectedPeriodStartDateIso);
+  const accounts = database.getAccountsForHousehold(householdId);
+  const mortgageService = createMortgageReconciliationService(database);
+  const mortgageCashEventsById = new Map<string, MortgageCashEvent>();
+  const loanIds = new Set([
+    ...database.listLoanRecords(householdId).map((loan) => loan.id),
+    ...database.listSourceOnlyLoanRecords(householdId).map((loan) => loan.id),
+  ]);
+  const settlementPriority = {
+    unknown: 0,
+    unmatched: 1,
+    pending: 2,
+    booked: 3,
+    "split-review": 4,
+    "combined-review": 4,
+    "needs-review": 5,
+  } as const;
+  for (const loanId of loanIds) {
+    for (const account of accounts) {
+      for (const event of mortgageService.listCashEvents({ householdId, loanId, accountId: account.id })) {
+        if (event.periodStartIso >= range.endDateExclusiveIso ||
+            event.periodEndExclusiveIso <= range.startDateIso) continue;
+        const previous = mortgageCashEventsById.get(event.obligationId);
+        const eventPriority = settlementPriority[event.settlement.status] * 4 +
+          (event.coverage.status === "complete" ? 2 : event.coverage.status === "partial" ? 1 : 0);
+        const previousPriority = previous === undefined ? -1 :
+          settlementPriority[previous.settlement.status] * 4 +
+          (previous.coverage.status === "complete" ? 2 : previous.coverage.status === "partial" ? 1 : 0);
+        if (eventPriority > previousPriority) mortgageCashEventsById.set(event.obligationId, event);
+      }
+    }
+  }
+  const mortgageCashEvents = [...mortgageCashEventsById.values()]
+    .sort((left, right) => left.periodStartIso.localeCompare(right.periodStartIso) ||
+      left.loanId.localeCompare(right.loanId));
   return buildDashboardViewContract({
     transactions: database.getTransactionsForDateRange(
       householdId,
@@ -120,9 +160,10 @@ export function queryHouseholdDashboardView(
     selectedYearMonth,
     ...(selectedPeriodStartDateIso === undefined ? {} : { selectedPeriodStartDateIso }),
     reportingPeriodRule: rule,
-    accounts: database.getAccountsForHousehold(householdId),
+    accounts,
     rates: database.listExchangeRates(),
     monthlyCategoryTargetStore,
+    mortgageCashEvents,
   });
 }
 

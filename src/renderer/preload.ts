@@ -13,6 +13,17 @@ import type {
 import type { ExportCsvSummary } from "../app/exportCsv.js";
 import type { LoanHistoryExportResult } from "../app/exportLoanHistory.js";
 import type {
+  MortgagePaymentDecisionRequest,
+  MortgageManualPaymentDecisionRequest,
+  MortgageHistoricalPaymentCandidate,
+  MortgageHistoricalPaymentPreview,
+  MortgageHistoricalPaymentRequest,
+  MortgagePaymentReversalCandidate,
+  MortgageReconciliationPreview,
+} from "../shared/mortgageCashEvents.js";
+import type { MortgagePaymentDecision } from "../domain/import/mortgagePaymentDecisions.js";
+import type { MortgageHistoricalPaymentDecision } from "../domain/import/mortgageHistoricalPaymentDecisions.js";
+import type {
   CsvImportPreviewResponse,
   CsvImportResponse,
 } from "../app/import/importCsv.js";
@@ -95,6 +106,8 @@ import type {
   MortgageBankImportPreview,
   MortgageEvidenceContinuityDecision,
   MortgageEvidenceAcceptanceSummary,
+  MortgageEvidencePeriodReconciliationEvent,
+  MortgageEvidencePeriodReconciliationRequest,
   MortgageEvidenceUndoEvent,
   MortgageEvidenceUndoPreview,
   MortgageImportTarget,
@@ -200,7 +213,32 @@ export interface MortgageImportApi {
     continuityDecision?: MortgageEvidenceContinuityDecision
   ) => Promise<MortgageEvidenceAcceptanceSummary>;
   cancelPreview: (previewId: string) => Promise<boolean>;
+  reconcileInvalidatedPeriod: (
+    input: MortgageEvidencePeriodReconciliationRequest
+  ) => Promise<MortgageEvidencePeriodReconciliationEvent>;
   previewUndo: (loanId: string) => Promise<MortgageEvidenceUndoPreview>;
+  previewPayments: (input: { loanId: string; accountId: string; manualPage?: number }) => Promise<MortgageReconciliationPreview>;
+  previewHistoricalPayments: (input: MortgageHistoricalPaymentRequest) => Promise<MortgageHistoricalPaymentPreview>;
+  confirmHistoricalPayment: (
+    input: MortgageHistoricalPaymentRequest & { candidate: MortgageHistoricalPaymentCandidate }
+  ) => Promise<MortgageHistoricalPaymentDecision>;
+  unlinkHistoricalPayment: (input: { loanId: string; decisionId: string }) => Promise<MortgageHistoricalPaymentDecision>;
+  confirmPayment: (input: MortgagePaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
+  confirmManualPayment: (input: MortgageManualPaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
+  rejectPayment: (input: MortgagePaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
+  reconfirmPayment: (
+    input: MortgagePaymentDecisionRequest & { decisionId: string }
+  ) => Promise<MortgagePaymentDecision>;
+  reconfirmManualPayment: (
+    input: MortgageManualPaymentDecisionRequest & { decisionId: string }
+  ) => Promise<MortgagePaymentDecision>;
+  unlinkPayment: (input: { loanId: string; decisionId: string }) => Promise<MortgagePaymentDecision>;
+  linkPaymentReversal: (input: {
+    loanId: string;
+    accountId: string;
+    decisionId: string;
+    candidate: MortgagePaymentReversalCandidate;
+  }) => Promise<MortgagePaymentDecision>;
   confirmUndo: (previewId: string) => Promise<MortgageEvidenceUndoEvent>;
   cancelUndoPreview: (previewId: string) => Promise<boolean>;
   listEvidenceSummaries: () => Promise<MortgageEvidenceAcceptanceSummary[]>;
@@ -536,8 +574,32 @@ const budgetApi: BudgetApi = {
       }),
     cancelPreview: (previewId) =>
       ipcRenderer.invoke("mortgageImport:cancelPreview", previewId),
+    reconcileInvalidatedPeriod: (input) =>
+      ipcRenderer.invoke("mortgageImport:reconcileInvalidatedPeriod", input),
     previewUndo: (loanId) =>
       ipcRenderer.invoke("mortgageImport:previewUndo", { loanId }),
+    previewPayments: (input) =>
+      ipcRenderer.invoke("mortgageImport:previewPayments", input),
+    previewHistoricalPayments: (input) =>
+      ipcRenderer.invoke("mortgageImport:previewHistoricalPayments", input),
+    confirmHistoricalPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:confirmHistoricalPayment", input),
+    unlinkHistoricalPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:unlinkHistoricalPayment", input),
+    confirmPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:confirmPayment", input),
+    confirmManualPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:confirmManualPayment", input),
+    rejectPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:rejectPayment", input),
+    reconfirmPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:reconfirmPayment", input),
+    reconfirmManualPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:reconfirmManualPayment", input),
+    unlinkPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:unlinkPayment", input),
+    linkPaymentReversal: (input) =>
+      ipcRenderer.invoke("mortgageImport:linkPaymentReversal", input),
     confirmUndo: (previewId) =>
       ipcRenderer.invoke("mortgageImport:confirmUndo", { previewId }),
     cancelUndoPreview: (previewId) =>

@@ -42,6 +42,7 @@ describe("CategoryBreakdownSection", () => {
           spending: { yearMonth: "2026-05", entries: [categoryEntry] },
         },
         targetVsActualCategoryRows: { yearMonth: "2026-05", rows: [] },
+        mortgageCashEvents: [],
       },
     };
 
@@ -76,6 +77,7 @@ describe("CategoryBreakdownSection", () => {
           spending: { yearMonth: "2026-05", entries: [] },
         },
         targetVsActualCategoryRows: { yearMonth: "2026-05", rows: [] },
+        mortgageCashEvents: [],
       },
     };
 

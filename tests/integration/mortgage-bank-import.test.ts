@@ -16,7 +16,10 @@ import {
   previewMortgageScheduleFile,
   readBoundedMortgageHtmlFile,
 } from "../../src/app/mortgageBankImportService.js";
-import { parseRogalandMortgageHtml } from "../../src/domain/import/rogalandMortgageHtml.js";
+import {
+  getMortgageScheduleDueDate,
+  parseRogalandMortgageHtml,
+} from "../../src/domain/import/rogalandMortgageHtml.js";
 
 const VALID_DETAILS_HTML = `
   <h1>Lånedetaljer</h1>
@@ -85,6 +88,65 @@ function getRecord(value: unknown, name: string): Record<string, unknown> {
 }
 
 describe("bounded mortgage HTML file reads", () => {
+  it("retains explicit lender payment dates across acceptance, restart and backup restore", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-due-date-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
+    const detailsFilePath = join(directory, "details.html");
+    const scheduleFilePath = join(directory, "schedule.html");
+    const schedule = VALID_SCHEDULE_HTML
+      .replace("<th>Termin</th>", "<th>Termin</th><th>Forfallsdato</th>")
+      .replace("<td>Januar 2026</td>", "<td>Januar 2026</td><td>29.01.2026</td>")
+      .replace("<td>Februar 2026</td>", "<td>Februar 2026</td><td>27.02.2026</td>");
+    writeFileSync(detailsFilePath, VALID_DETAILS_HTML, "utf8");
+    writeFileSync(scheduleFilePath, schedule, "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    let closed = false;
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      let generatedId = 0;
+      const service = createMortgageBankImportService(database, {
+        createId: () => `mortgage-due-date-${++generatedId}`,
+        now: () => new Date("2026-01-01T12:00:00.000Z"),
+      });
+      const preview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const evidence = service.acceptPreview(preview.previewId);
+      const dueDates = (versions: readonly typeof evidence[]) => versions[0]?.documents
+        .find((document) => document.role === "schedule")?.parsedDocument.scheduleRows
+        .map(getMortgageScheduleDueDate);
+      expect(dueDates([evidence])).toEqual(["2026-01-29", "2026-02-27"]);
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      const backup: unknown = JSON.parse(readFileSync(snapshotPath, "utf8"));
+      const metadata = getRecord(getRecord(backup, "backup").metadata, "metadata");
+      expect(Number(metadata.version)).toBeGreaterThan(23);
+      database.close();
+      closed = true;
+
+      const reopened = createLocalLedgerDatabase({ dbPath: databasePath });
+      try {
+        expect(dueDates(reopened.listMortgageEvidenceVersions(household.id))).toEqual([
+          "2026-01-29", "2026-02-27",
+        ]);
+        expect(dueDates(restoreBackupSnapshot({ snapshotPath }).mortgageEvidenceVersions)).toEqual([
+          "2026-01-29", "2026-02-27",
+        ]);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      if (!closed) database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("uses a saved loan currency for amount comparisons only after attachment confirmation", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-selected-currency-"));
     const databasePath = join(directory, "ledger.sqlite");

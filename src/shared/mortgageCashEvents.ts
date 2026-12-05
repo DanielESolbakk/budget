@@ -1,0 +1,216 @@
+import { isIsoCalendarDate } from "../domain/date/calendarDate.js";
+import type { CurrencyCode } from "../domain/types.js";
+
+export interface MortgageObligationIdentity {
+  readonly householdId: string;
+  readonly loanId: string;
+  readonly loanPartId: string | null;
+  readonly periodStartIso: string;
+  readonly periodEndExclusiveIso: string;
+}
+
+export interface MortgageCashEvent extends MortgageObligationIdentity {
+  readonly obligationId: string;
+  readonly sourceVersionId: string;
+  readonly sourceValidityRevision: string;
+  readonly settlementRevision: string;
+  readonly precision: "day" | "month" | "year";
+  readonly currencyCode: CurrencyCode;
+  readonly amountMinor: number;
+  readonly cashScope: {
+    readonly householdId: string;
+    readonly accountIds: readonly string[];
+    readonly status: "full" | "partial" | "unknown";
+  };
+  readonly coverage: {
+    readonly status: "complete" | "partial" | "unknown";
+    readonly accountIds: readonly string[];
+  };
+  readonly collectionDate:
+    | { readonly kind: "lender"; readonly dateIso: string; readonly sourceVersionId: string }
+    | { readonly kind: "derived"; readonly dateIso: string; readonly assumption: string }
+    | { readonly kind: "unknown" };
+  readonly sourceValidity: "active" | "superseded" | "invalidated" | "unknown";
+  readonly settlement: {
+    readonly status: "unknown" | "unmatched" | "pending" | "booked" | "split-review" |
+      "combined-review" | "needs-review";
+    readonly reviewId?: string;
+    readonly transactionIds: readonly string[];
+    readonly decisionIds: readonly string[];
+    readonly reversals: readonly {
+      readonly decisionId: string;
+      readonly reversalOfDecisionId: string;
+      readonly transactionId: string;
+      readonly transactionRevision: string;
+      readonly bookedTransaction: {
+        readonly bookedAtIso: string;
+        readonly amountMinor: number;
+        readonly currencyCode: string | null;
+        readonly merchantRaw: string;
+      } | null;
+    }[];
+    readonly bookedAmountMinor: number | null;
+    readonly remainingAmountMinor: number | null;
+    readonly differenceMinor: number | null;
+    readonly bookedTransactions: readonly {
+      readonly transactionId: string;
+      readonly bookedAtIso: string;
+      readonly amountMinor: number;
+      readonly currencyCode: string | null;
+    }[];
+  };
+}
+
+export interface MortgageAutomaticMatchPreview {
+  readonly obligationId: string;
+  readonly obligationRevision: string;
+  readonly transactionId: string;
+  readonly transactionRevision: string;
+  readonly sourceVersionId: string;
+  readonly periodStartIso: string;
+  readonly periodEndExclusiveIso: string;
+  readonly bookedDateIso: string;
+  readonly dueDateIso: string;
+  readonly scheduledAmountMinor: number;
+  readonly bookedAmountMinor: number;
+  readonly currencyCode: string;
+  readonly merchantRaw: string;
+}
+
+export interface MortgageManualMatchPreview extends Omit<MortgageAutomaticMatchPreview, "dueDateIso"> {
+  readonly dueDateIso: string | null;
+  readonly previouslyRejected: boolean;
+}
+
+export type MortgageReconciliationIncompleteReason =
+  | "coverage-unknown"
+  | "competing-source-unknown"
+  | "currency-unknown"
+  | "due-date-unknown"
+  | "reference-unknown"
+  | "source-inactive"
+  | "source-invalidated"
+  | "too-many-candidates"
+  | "unsupported-period"
+  | "unresolved-match";
+
+export interface MortgageReconciliationPreview {
+  readonly status: "review-required" | "incomplete";
+  readonly reasons: readonly MortgageReconciliationIncompleteReason[];
+  readonly cashEvents: readonly MortgageCashEvent[];
+  readonly groupReviews: readonly {
+    readonly reviewId: string;
+    readonly status: "split-review" | "combined-review";
+    readonly obligationIds: readonly string[];
+    readonly transactionIds: readonly string[];
+    readonly transactions: readonly {
+      readonly transactionId: string;
+      readonly bookedAtIso: string;
+      readonly amountMinor: number;
+      readonly currencyCode: string | null;
+      readonly merchantRaw: string;
+    }[];
+  }[];
+  readonly matches: readonly MortgageAutomaticMatchPreview[];
+  readonly manualCandidates: readonly MortgageManualMatchPreview[];
+  readonly manualCandidateHasPrevious: boolean;
+  readonly manualCandidateHasNext: boolean;
+  readonly associations: readonly {
+    readonly decisionId: string;
+    readonly transactionId: string;
+    readonly periodStartIso: string;
+    readonly periodEndExclusiveIso: string;
+    readonly status: "linked" | "needs-review";
+    readonly reversal: {
+      readonly reversalOfDecisionId: string;
+      readonly transactionId: string;
+      readonly transactionRevision: string;
+      readonly bookedTransaction: {
+        readonly bookedAtIso: string;
+        readonly amountMinor: number;
+        readonly currencyCode: string | null;
+        readonly merchantRaw: string;
+      } | null;
+    } | null;
+    readonly reversalCandidates: readonly MortgagePaymentReversalCandidate[];
+    readonly reviewProposal: MortgageAutomaticMatchPreview | null;
+    readonly manualReviewProposal: MortgageManualMatchPreview | null;
+    readonly bookedTransaction: {
+      readonly bookedAtIso: string;
+      readonly amountMinor: number;
+      readonly currencyCode: string | null;
+      readonly merchantRaw: string;
+    } | null;
+  }[];
+}
+
+export interface MortgagePaymentDecisionRequest {
+  readonly loanId: string;
+  readonly accountId: string;
+  readonly proposal: MortgageAutomaticMatchPreview;
+}
+
+export interface MortgageManualPaymentDecisionRequest {
+  readonly loanId: string;
+  readonly accountId: string;
+  readonly proposal: MortgageManualMatchPreview;
+  readonly manualPage?: number;
+}
+
+export interface MortgageHistoricalPaymentCandidate {
+  readonly transactionId: string;
+  readonly transactionRevision: string;
+  readonly loanRevision: string;
+  readonly bookedDateIso: string;
+  readonly amountMinor: number;
+  readonly currencyCode: string;
+  readonly merchantRaw: string;
+  readonly referenceMatchesLinkedPayment: boolean;
+}
+
+export interface MortgageHistoricalPaymentPreview {
+  readonly candidates: readonly MortgageHistoricalPaymentCandidate[];
+  readonly hasPrevious: boolean;
+  readonly hasNext: boolean;
+  readonly currencyUnknownCount: number;
+  readonly associations: readonly {
+    readonly decisionId: string;
+    readonly transactionId: string;
+    readonly status: "linked" | "needs-review";
+    readonly bookedTransaction: {
+      readonly bookedAtIso: string;
+      readonly amountMinor: number;
+      readonly currencyCode: string | null;
+      readonly merchantRaw: string;
+    } | null;
+  }[];
+}
+
+export interface MortgageHistoricalPaymentRequest {
+  readonly loanId: string;
+  readonly accountId: string;
+  readonly yearMonth: string;
+  readonly page?: number;
+}
+
+export interface MortgagePaymentReversalCandidate {
+  readonly transactionId: string;
+  readonly transactionRevision: string;
+  readonly bookedAtIso: string;
+  readonly amountMinor: number;
+  readonly currencyCode: string;
+  readonly merchantRaw: string;
+}
+
+export function mortgageObligationId(identity: MortgageObligationIdentity): string {
+  const { householdId, loanId, loanPartId, periodStartIso, periodEndExclusiveIso } = identity;
+  if ([householdId, loanId, ...(loanPartId === null ? [] : [loanPartId])]
+    .some((id) => typeof id !== "string" || id.trim() === "")) {
+    throw new Error("Mortgage obligation identifiers must not be empty.");
+  }
+  if (!isIsoCalendarDate(periodStartIso) || !isIsoCalendarDate(periodEndExclusiveIso) ||
+      periodStartIso >= periodEndExclusiveIso) {
+    throw new Error("Mortgage obligation period must be a valid non-empty interval.");
+  }
+  return JSON.stringify([householdId, loanId, loanPartId, periodStartIso, periodEndExclusiveIso]);
+}

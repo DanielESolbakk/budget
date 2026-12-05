@@ -1,6 +1,14 @@
 import type { BackupSnapshot } from "../../domain/backup/snapshotContract.js";
 import { SNAPSHOT_VERSION } from "../../domain/backup/snapshotContract.js";
 import { defaultHouseholdShare } from "../../domain/householdShareValidation.js";
+import {
+  assessMortgagePaymentDecisions,
+  type MortgagePaymentDecision,
+} from "../../domain/import/mortgagePaymentDecisions.js";
+import {
+  getActiveMortgageHistoricalPaymentDecisions,
+  type MortgageHistoricalPaymentDecision,
+} from "../../domain/import/mortgageHistoricalPaymentDecisions.js";
 import type { Category } from "../../domain/types.js";
 import { collectCategoryReferenceIds, validateCategoryRecord } from "../../domain/categorization/categoryCatalog.js";
 import { validateRecoveryHistory } from "./snapshotHistoryValidation.js";
@@ -94,11 +102,129 @@ const snapshotCapabilities = {
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
     "categories"], requiresHouseholdShares: true },
-  [SNAPSHOT_VERSION]: { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+  "23": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
     "categories"], requiresHouseholdShares: true },
+  "24": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
+    "mortgagePaymentDecisions", "categories"], requiresHouseholdShares: true },
+  "25": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
+    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "categories"],
+    requiresHouseholdShares: true },
+  [SNAPSHOT_VERSION]: { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
+    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "categories"], requiresHouseholdShares: true },
 };
+
+function validateMortgagePaymentDecisions(
+  values: readonly unknown[],
+  householdId: string,
+  accountIds: ReadonlySet<string>,
+  versions: ReadonlyMap<string, string>,
+  snapshotPath: string
+): MortgagePaymentDecision[] {
+  const decisions = values.map((value): MortgagePaymentDecision => {
+    const reversalOfDecisionId = isRecord(value) ? value["reversalOfDecisionId"] : undefined;
+    const reversalTransactionId = isRecord(value) ? value["reversalTransactionId"] : undefined;
+    const reversalTransactionRevision = isRecord(value) ? value["reversalTransactionRevision"] : undefined;
+    const isReversal = isRecord(value) && value["action"] === "reverse";
+    if (!isRecord(value) ||
+        typeof value.id !== "string" || typeof value.sequence !== "number" ||
+        typeof value.householdId !== "string" || typeof value.loanId !== "string" ||
+        (value.loanPartId !== null && typeof value.loanPartId !== "string") ||
+        typeof value.periodStartIso !== "string" || typeof value.periodEndExclusiveIso !== "string" ||
+        typeof value.accountId !== "string" || typeof value.obligationId !== "string" ||
+        typeof value.sourceVersionId !== "string" || typeof value.transactionId !== "string" ||
+        typeof value.obligationRevision !== "string" || typeof value.transactionRevision !== "string" ||
+        (value.action !== "confirm" && value.action !== "reconfirm" &&
+          value.action !== "reject" && value.action !== "unlink" && value.action !== "reverse") ||
+        (isReversal
+          ? typeof reversalOfDecisionId !== "string" || typeof reversalTransactionId !== "string" ||
+            typeof reversalTransactionRevision !== "string"
+          : reversalOfDecisionId !== undefined || reversalTransactionId !== undefined ||
+            reversalTransactionRevision !== undefined) ||
+        (value.matchMethod !== undefined && value.matchMethod !== "manual" &&
+          value.matchMethod !== "automatic") ||
+        typeof value.recordedAtIso !== "string" || value.householdId !== householdId ||
+        !accountIds.has(value.accountId) || versions.get(value.sourceVersionId) !== value.loanId) {
+      throw new Error(`Invalid snapshot mortgage payment decisions: ${snapshotPath}`);
+    }
+    return {
+      id: value.id,
+      sequence: value.sequence,
+      householdId: value.householdId,
+      loanId: value.loanId,
+      loanPartId: value.loanPartId,
+      periodStartIso: value.periodStartIso,
+      periodEndExclusiveIso: value.periodEndExclusiveIso,
+      accountId: value.accountId,
+      obligationId: value.obligationId,
+      sourceVersionId: value.sourceVersionId,
+      transactionId: value.transactionId,
+      obligationRevision: value.obligationRevision,
+      transactionRevision: value.transactionRevision,
+      action: value.action,
+      ...(typeof reversalOfDecisionId !== "string"
+        ? {}
+        : { reversalOfDecisionId }),
+      ...(typeof reversalTransactionId !== "string"
+        ? {}
+        : { reversalTransactionId }),
+      ...(typeof reversalTransactionRevision !== "string"
+        ? {}
+        : { reversalTransactionRevision }),
+      ...(value.matchMethod === undefined ? {} : { matchMethod: value.matchMethod }),
+      recordedAtIso: value.recordedAtIso,
+    };
+  });
+  try {
+    assessMortgagePaymentDecisions(decisions);
+  } catch (error) {
+    throw new Error(`Invalid snapshot mortgage payment decisions: ${snapshotPath}`, { cause: error });
+  }
+  return decisions;
+}
+
+function validateHistoricalMortgagePaymentDecisions(
+  values: readonly unknown[],
+  householdId: string,
+  accountIds: ReadonlySet<string>,
+  loanIds: ReadonlySet<string>,
+  scheduled: readonly MortgagePaymentDecision[],
+  snapshotPath: string
+): MortgageHistoricalPaymentDecision[] {
+  const decisions = values.map((value): MortgageHistoricalPaymentDecision => {
+    if (!isRecord(value) || typeof value.id !== "string" || typeof value.sequence !== "number" ||
+        typeof value.householdId !== "string" || typeof value.loanId !== "string" ||
+        typeof value.accountId !== "string" || typeof value.transactionId !== "string" ||
+        typeof value.loanRevision !== "string" || typeof value.transactionRevision !== "string" ||
+        (value.action !== "confirm" && value.action !== "unlink") ||
+        typeof value.recordedAtIso !== "string" || value.householdId !== householdId ||
+        !accountIds.has(value.accountId) || !loanIds.has(value.loanId)) {
+      throw new Error(`Invalid snapshot historical mortgage payment decisions: ${snapshotPath}`);
+    }
+    return {
+      id: value.id, sequence: value.sequence, householdId: value.householdId, loanId: value.loanId,
+      accountId: value.accountId, transactionId: value.transactionId, loanRevision: value.loanRevision,
+      transactionRevision: value.transactionRevision, action: value.action, recordedAtIso: value.recordedAtIso,
+    };
+  });
+  try {
+    const active = getActiveMortgageHistoricalPaymentDecisions(decisions);
+    const scheduledTransactions = new Set(assessMortgagePaymentDecisions(scheduled).unavailableTransactionIds);
+    if (active.some((decision) => scheduledTransactions.has(decision.transactionId))) {
+      throw new Error("Mortgage payment has multiple active associations.");
+    }
+  } catch (error) {
+    throw new Error(`Invalid snapshot historical mortgage payment decisions: ${snapshotPath}`, { cause: error });
+  }
+  return decisions;
+}
 
 function isSupportedSnapshotVersion(value: unknown): value is keyof typeof snapshotCapabilities {
   return typeof value === "string" && Object.hasOwn(snapshotCapabilities, value);
@@ -123,7 +249,8 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   if (
     (metadata.version === "16" || metadata.version === "17" || metadata.version === "18" ||
       metadata.version === "19" || metadata.version === "20" || metadata.version === "21" ||
-      metadata.version === "22" ||
+      metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
+      metadata.version === "25" ||
       metadata.version === SNAPSHOT_VERSION) &&
     (!isRecord(value.recoveryHistory) || !Array.isArray(value.recoveryHistory.transactionCategoryEdits))
   ) {
@@ -136,7 +263,8 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
       metadata.version === "19" ||
       metadata.version === "20" ||
       metadata.version === "21" ||
-      metadata.version === "22" ||
+      metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
+      metadata.version === "25" ||
       metadata.version === SNAPSHOT_VERSION) &&
     value.reportingPeriodRule === undefined) {
     throw new Error(`Invalid snapshot reportingPeriodRule: ${snapshotPath}`);
@@ -200,6 +328,12 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   const mortgageBankLayoutMappings = value.mortgageBankLayoutMappings === undefined
     ? []
     : value.mortgageBankLayoutMappings;
+  const mortgagePaymentDecisionValues = value.mortgagePaymentDecisions === undefined
+    ? []
+    : value.mortgagePaymentDecisions;
+  const historicalMortgagePaymentDecisionValues = value.mortgageHistoricalPaymentDecisions === undefined
+    ? []
+    : value.mortgageHistoricalPaymentDecisions;
   const loanBalanceSnapshots = value.loanBalanceSnapshots === undefined
     ? []
     : value.loanBalanceSnapshots;
@@ -226,6 +360,8 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     !Array.isArray(mortgageEvidenceVersions) ||
     !Array.isArray(mortgageEvidenceLifecycleEvents) ||
     !Array.isArray(mortgageBankLayoutMappings) ||
+    !Array.isArray(mortgagePaymentDecisionValues) ||
+    !Array.isArray(historicalMortgagePaymentDecisionValues) ||
     !Array.isArray(loanBalanceSnapshots) ||
     !Array.isArray(loanChangeEvents) ||
     !Array.isArray(recurringCommitments) ||
@@ -303,13 +439,27 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     new Set([...loanRecords, ...sourceOnlyLoanRecords].map((loan) => loan.id)),
     snapshotPath
   );
+  const mortgagePaymentDecisions = validateMortgagePaymentDecisions(
+    mortgagePaymentDecisionValues,
+    value.household.id,
+    accountIds,
+    new Map(mortgageEvidenceVersions.map((version) => [version.id, version.loanId])),
+    snapshotPath
+  );
+  const mortgageHistoricalPaymentDecisions = validateHistoricalMortgagePaymentDecisions(
+    historicalMortgagePaymentDecisionValues, value.household.id, accountIds,
+    new Set([...loanRecords, ...sourceOnlyLoanRecords].map((loan) => loan.id)),
+    mortgagePaymentDecisions, snapshotPath
+  );
   validateMortgageEvidenceLifecycleEvents(
     mortgageEvidenceLifecycleEvents,
     value.household.id,
     new Set([...loanRecords, ...sourceOnlyLoanRecords].map((loan) => loan.id)),
     mortgageEvidenceVersions,
     snapshotPath,
-    metadata.version === "22" || metadata.version === SNAPSHOT_VERSION
+    metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
+    metadata.version === "25" ||
+      metadata.version === SNAPSHOT_VERSION
   );
   validateMortgageBankLayoutMappings(
     mortgageBankLayoutMappings,
@@ -320,7 +470,8 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   validateLoanChangeEvents(
     loanChangeEvents,
     value.household.id,
-    new Set((metadata.version === SNAPSHOT_VERSION
+    new Set((metadata.version === "23" || metadata.version === "24" || metadata.version === "25" ||
+      metadata.version === SNAPSHOT_VERSION
       ? [...loanRecords, ...sourceOnlyLoanRecords]
       : loanRecords).map((loan) => loan.id)),
     snapshotPath
@@ -408,6 +559,8 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents,
     mortgageBankLayoutMappings,
+    mortgagePaymentDecisions,
+    mortgageHistoricalPaymentDecisions,
     recurringCommitments,
     recurringCommitmentPaymentLinks,
     recurringCommitmentDecisions,

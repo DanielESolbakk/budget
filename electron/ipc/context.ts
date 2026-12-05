@@ -9,6 +9,7 @@ import type { ImportPreviewRegistry } from "../../src/app/import/importPreviewRe
 import type { LedgerOperationCoordinator } from "../../src/app/ledgerOperationCoordinator.js";
 import type { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import type { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
+import type { createMortgageReconciliationService } from "../../src/app/mortgageReconciliationService.js";
 import type { createPropertyRegistry } from "../../src/app/propertyRegistry.js";
 import type { createRecurringCommitmentService } from "../../src/app/recurringCommitmentService.js";
 import type { createSpendableCashService } from "../../src/app/spendableCashService.js";
@@ -37,6 +38,7 @@ export interface LedgerChannelContext {
   holdingRegistry: ReturnType<typeof createHoldingRegistry>;
   loanRegistry: ReturnType<typeof createLoanRegistry>;
   mortgageBankImportService: ReturnType<typeof createMortgageBankImportService>;
+  mortgageReconciliationService: ReturnType<typeof createMortgageReconciliationService>;
   recurringCommitmentService: ReturnType<typeof createRecurringCommitmentService>;
   spendableCashService: ReturnType<typeof createSpendableCashService>;
   cashflowScenarioService: ReturnType<typeof createCashflowScenarioService>;

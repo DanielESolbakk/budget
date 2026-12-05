@@ -41,6 +41,7 @@ import type {
   Transaction,
 } from "../domain/types.js";
 import { isYearMonth, validateMonthlyCategoryTargetInput, validateMonthlyCategoryTargetQuery } from "../domain/types.js";
+import type { MortgageCashEvent } from "./mortgageCashEvents.js";
 export { UNCATEGORIZED_LABEL } from "../domain/aggregation/computeCategoryBreakdown.js";
 export type {
   CashflowScenarioRequest,
@@ -81,6 +82,7 @@ export interface MonthlyDashboardSnapshot {
     spending: CategoryBreakdown;
   };
   targetVsActualCategoryRows: TargetVsActualCategoryRows;
+  mortgageCashEvents: readonly MortgageCashEvent[];
   currencyReport?: NokMonthlyReport;
 }
 
@@ -188,6 +190,7 @@ export interface DashboardViewContractInput {
   accounts?: readonly Account[];
   rates?: readonly ExchangeRate[];
   monthlyCategoryTargetStore?: MonthlyCategoryTargetStore;
+  mortgageCashEvents?: readonly MortgageCashEvent[];
   isLoading?: boolean;
 }
 
@@ -530,7 +533,8 @@ export function queryMonthlyDashboardSnapshot(
   monthlyCategoryTargetStore: MonthlyCategoryTargetStore = createMonthlyCategoryTargetStore(),
   currencyContext?: Pick<NokMonthlyReportInput, "accounts" | "rates">,
   reportingPeriodRule?: ReportingPeriodRule,
-  selectedPeriodStartDateIso?: string
+  selectedPeriodStartDateIso?: string,
+  mortgageCashEvents: readonly MortgageCashEvent[] = []
 ): MonthlyDashboardSnapshot {
   const rule = validateReportingPeriodRule(reportingPeriodRule ?? { type: "calendar-month" });
   if (
@@ -644,6 +648,7 @@ export function queryMonthlyDashboardSnapshot(
       rule.type === "calendar-month" ? monthlyCategoryTargetStore : createMonthlyCategoryTargetStore(),
       selectedYearMonth
     ),
+    mortgageCashEvents,
     ...(currencyReport === undefined ? {} : {
       currencyReport,
       hasUncategorizedTransactions: reportingTransactions.some((transaction) =>
@@ -813,6 +818,7 @@ export function buildDashboardViewContract(input: DashboardViewContractInput): D
     monthlyCategoryTargetStore = createMonthlyCategoryTargetStore(),
     accounts,
     rates = [],
+    mortgageCashEvents = [],
     isLoading = false,
   } = input;
 
@@ -826,10 +832,13 @@ export function buildDashboardViewContract(input: DashboardViewContractInput): D
     monthlyCategoryTargetStore,
     accounts === undefined ? undefined : { accounts, rates },
     reportingPeriodRule,
-    selectedPeriodStartDateIso
+    selectedPeriodStartDateIso,
+    mortgageCashEvents
   );
 
-  if (snapshot.categoryBreakdown.entries.length === 0 && !snapshot.currencyReport?.transactions.length) {
+  if (snapshot.categoryBreakdown.entries.length === 0 &&
+      !snapshot.currencyReport?.transactions.length &&
+      snapshot.mortgageCashEvents.length === 0) {
     return { state: "empty", snapshot };
   }
 
