@@ -570,6 +570,60 @@ describe("mortgage bank refresh recovery", () => {
     }
   });
 
+  it("rejects a stale source-only undo after a loan change and its correction", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-source-only-stale-undo-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    let id = 0;
+    let timestamp = Date.parse("2026-11-21T12:00:00.000Z");
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household",
+        accountName: "Current",
+        currencyCode: "NOK",
+      });
+      const options = {
+        createId: () => `source-only-stale-${++id}`,
+        now: () => new Date(timestamp += 1_000),
+      };
+      const importer = createMortgageBankImportService(database, options);
+      const loans = createLoanRegistry(database, options);
+      const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const preview = await importer.previewFiles({
+        filePaths: [
+          join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+          join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+        ],
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const accepted = importer.acceptPreview(preview.previewId);
+      const staleUndo = importer.previewUndo(accepted.loanId);
+      const change = loans.recordChange({
+        loanId: accepted.loanId,
+        effectiveDateIso: "2026-11-22",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      const correction = loans.correctChange({
+        action: "void",
+        loanId: accepted.loanId,
+        targetEventId: change.id,
+      });
+
+      expect(() => importer.confirmUndo(staleUndo.previewId)).toThrow(/changed after undo preview/i);
+      expect(importer.listEvidenceSummaries()).toMatchObject([{ id: accepted.id, isActive: true }]);
+      expect(loans.listChanges(accepted.loanId)).toEqual([change, correction]);
+
+      const freshUndo = importer.previewUndo(accepted.loanId);
+      expect(freshUndo.conflicts).toEqual([]);
+      expect(importer.confirmUndo(freshUndo.previewId).restoredVersionId).toBeNull();
+      expect(database.listSourceOnlyLoanRecords(household.id)).toMatchObject([{ id: accepted.loanId }]);
+      expect(loans.listChanges(accepted.loanId)).toEqual([change, correction]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("deduplicates undone replacement evidence without collapsing an additional borrowing decision", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-continuity-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
