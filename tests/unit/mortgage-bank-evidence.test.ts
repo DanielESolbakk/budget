@@ -122,6 +122,38 @@ function parseSchedule(source: string) {
   return parsed;
 }
 
+describe("mortgage payment date evidence", () => {
+  it("retains an explicit due date in the schedule excerpt without exposing unrelated columns", () => {
+    const source = TWO_MONTH_SCHEDULE_HTML
+      .replace("<th>Termin</th>", "<th>Termin</th><th>Forfallsdato</th><th>Account number</th>")
+      .replace("<td>Januar 2026</td>", "<td>Januar 2026</td><td>29.01.2026</td><td>12345678901</td>")
+      .replace("<td>Februar 2026</td>", "<td>Februar 2026</td><td>27.02.2026</td><td>12345678901</td>");
+    const row = parseSchedule(source).scheduleRows[0];
+    if (row === undefined) throw new Error("Expected a schedule row.");
+
+    const excerpt = buildMortgageScheduleSourceExcerpt(row);
+    expect(excerpt.cells).toContainEqual({ sourceLabel: "Forfallsdato", sourceValue: "29.01.2026" });
+    expect(excerpt.cells).not.toContainEqual({ sourceLabel: "Account number", sourceValue: "12345678901" });
+  });
+
+  it("does not preserve invalid or ambiguous due-date columns", () => {
+    const row = parseSchedule(TWO_MONTH_SCHEDULE_HTML).scheduleRows[0];
+    if (row === undefined) throw new Error("Expected a schedule row.");
+
+    for (const [headers, values] of [
+      [["Forfallsdato"], ["account 12345678901"]],
+      [["Forfallsdato", "Forfallsdato"], ["29.01.2026", "30.01.2026"]],
+    ] as const) {
+      const excerpt = buildMortgageScheduleSourceExcerpt({
+        ...row,
+        sourceHeaders: [...row.sourceHeaders, ...headers],
+        sourceValues: [...row.sourceValues, ...values],
+      });
+      expect(excerpt.cells.some((cell) => cell.sourceLabel === "Forfallsdato")).toBe(false);
+    }
+  });
+});
+
 const GROUPED_MONTH_LABELS = [
   "Januar",
   "Februar",

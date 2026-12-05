@@ -3,6 +3,8 @@ import { dirname, join } from "node:path";
 import { test, expect } from "./fixtures/electron.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
 import type { BudgetApi } from "../../src/renderer/preload.js";
+import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
+import { mortgageObligationId } from "../../src/shared/mortgageCashEvents.js";
 
 test("refresh preview compares changed periods and requires an explicit continuity decision", async ({
   appShell,
@@ -733,6 +735,50 @@ test("loan change corrections stay visible and invalidate only affected evidence
   }).click();
   await expect(repeatPreview).toBeHidden();
   await expect(loan).toContainText("Review needed for periods: 2026-11, 2026-12");
+  const evidencePanel = loan.getByRole("region", {
+    name: "Mortgage evidence for Change history mortgage",
+    exact: true,
+  });
+  const periodReview = evidencePanel.getByRole("region", {
+    name: "Mortgage periods needing reconciliation",
+    exact: true,
+  });
+  await expect(periodReview).toContainText("Review refreshed bank evidence for each affected period");
+  await expect(periodReview.getByRole("button", {
+    name: "Confirm reviewed period 2026-11",
+    exact: true,
+  })).toBeVisible();
+  await expect(periodReview.getByRole("button", {
+    name: "Confirm reviewed period 2026-12",
+    exact: true,
+  })).toBeVisible();
+  await periodReview.getByRole("button", {
+    name: "Confirm reviewed period 2026-11",
+    exact: true,
+  }).click();
+  await expect(periodReview.getByRole("status"))
+    .toContainText("Bank period 2026-11 is available for payment review. No payment was confirmed.");
+  await expect(loan).toContainText("Review needed for periods: 2026-12");
+  await expect(periodReview.getByRole("button", {
+    name: "Confirm reviewed period 2026-11",
+    exact: true,
+  })).toHaveCount(0);
+
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Change history mortgage");
+  const periodReloadedLoan = loans.loan("Change history mortgage");
+  await expect(periodReloadedLoan).toContainText("Review needed for periods: 2026-12");
+  const reloadedPeriodReview = periodReloadedLoan.getByRole("region", {
+    name: "Mortgage periods needing reconciliation",
+    exact: true,
+  });
+  await expect(reloadedPeriodReview).toContainText("Bank period 2026-12 needs review");
+  await expect(reloadedPeriodReview.getByRole("button", {
+    name: "Confirm reviewed period 2026-11",
+    exact: true,
+  })).toHaveCount(0);
+
   await loans.addBalance("Change history mortgage", {
     effectiveDate: "2026-11-21",
     amount: "99000",
@@ -760,7 +806,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
     name: "Real-world loan changes for Change history mortgage",
     exact: true,
   })).toContainText("Rate change 5.25% effective 2026-12-01");
-  await expect(reloadedLoan).toContainText("Review needed for periods: 2026-11, 2026-12");
+  await expect(reloadedLoan).toContainText("Review needed for periods: 2026-12");
   await reloadedLoan.getByRole("button", {
     name: "Review mortgage evidence undo",
     exact: true,
@@ -959,6 +1005,7 @@ test("the loan workspace records every supported effective-dated change type and
 
 test("undo review refreshes after a later balance entry and preserves the loan", async ({
   appShell,
+  databasePath,
   electronApp,
   window,
 }) => {
@@ -1090,7 +1137,10 @@ test("undo review refreshes after a later balance entry and preserves the loan",
     "Booked transactions, account checkpoints, actual balances and loan-change history remain unchanged."
   );
   await expect(refreshedUndoReview).toContainText(
-    "No payment-matching dependencies are registered in this version."
+    "No active linked payments are recorded for this loan."
+  );
+  await expect(refreshedUndoReview).toContainText(
+    "Future forecast impacts cannot yet be assessed."
   );
   await expect(refreshedUndoReview).toContainText(
     `Protected records in the household: ${protectedRecords.bookedTransactions} booked transaction${
@@ -1099,7 +1149,49 @@ test("undo review refreshes after a later balance entry and preserves the loan",
       protectedRecords.accountCheckpoints === 1 ? "" : "s"
     }.`
   );
+  const ledger = createLocalLedgerDatabase({ dbPath: databasePath });
+  try {
+    const householdId = ledger.loadRuntimeMetadata()?.household.id;
+    if (householdId === undefined) throw new Error("Expected the local household.");
+    const loanRecord = ledger.listLoanRecords(householdId).find((entry) => entry.label === "Undo review mortgage");
+    if (loanRecord === undefined) throw new Error("Expected the mortgage loan.");
+    const version = ledger.listMortgageEvidenceVersions(householdId, loanRecord.id)[0];
+    if (version === undefined) throw new Error("Expected accepted mortgage evidence.");
+    const identity = {
+      householdId,
+      loanId: loanRecord.id,
+      loanPartId: null,
+      periodStartIso: "2026-11-01",
+      periodEndExclusiveIso: "2026-12-01",
+    };
+    ledger.appendMortgagePaymentDecision({
+      ...identity,
+      id: "synthetic-confirmation",
+      accountId: protectedRecords.accountId,
+      obligationId: mortgageObligationId(identity),
+      sourceVersionId: version.id,
+      transactionId: protectedRecords.transactionId,
+      obligationRevision: "synthetic-obligation-revision",
+      transactionRevision: "synthetic-transaction-revision",
+      action: "confirm",
+      recordedAtIso: "2026-11-21T12:00:00.000Z",
+    }, () => {});
+  } finally {
+    ledger.close();
+  }
   await refreshedUndoReview.getByRole("button", {
+    name: "Confirm mortgage evidence undo",
+    exact: true,
+  }).click();
+  await expect(refreshedUndoReview.getByRole("alert")).toContainText("changed after undo preview");
+  await refreshedUndoReview.getByRole("button", { name: "Cancel undo review", exact: true }).click();
+  await loan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  const linkedUndoReview = loan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
+  await expect(linkedUndoReview).toContainText("These linked payments need review after undo:");
+  await expect(linkedUndoReview).toContainText("2026-11-01");
+  await expect(linkedUndoReview).toContainText("Synthetic protected mortgage payment");
+  await expect(linkedUndoReview).toContainText("2026-11-20");
+  await linkedUndoReview.getByRole("button", {
     name: "Confirm mortgage evidence undo",
     exact: true,
   }).click();
@@ -1133,6 +1225,16 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   expect(protectedAfterUndo.checkpoints.some(
     (checkpoint) => checkpoint.id === protectedRecords.checkpointId
   )).toBe(true);
+  const afterUndo = createLocalLedgerDatabase({ dbPath: databasePath });
+  try {
+    const householdId = afterUndo.loadRuntimeMetadata()?.household.id;
+    if (householdId === undefined) throw new Error("Expected the local household.");
+    expect(afterUndo.listMortgagePaymentDecisions(householdId)).toMatchObject([{
+      id: "synthetic-confirmation", transactionId: protectedRecords.transactionId, action: "confirm",
+    }]);
+  } finally {
+    afterUndo.close();
+  }
 });
 
 test("undoing a source-only first import preserves the loan and later protected data", async ({

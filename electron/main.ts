@@ -24,6 +24,7 @@ import { ImportPreviewRegistry } from "../src/app/import/importPreviewRegistry.j
 import { LedgerOperationCoordinator } from "../src/app/ledgerOperationCoordinator.js";
 import { createLoanRegistry } from "../src/app/loanRegistry.js";
 import { createMortgageBankImportService } from "../src/app/mortgageBankImportService.js";
+import { createMortgageReconciliationService } from "../src/app/mortgageReconciliationService.js";
 import { createPropertyRegistry } from "../src/app/propertyRegistry.js";
 import { createRecurringCommitmentService } from "../src/app/recurringCommitmentService.js";
 import { createSpendableCashService } from "../src/app/spendableCashService.js";
@@ -136,6 +137,7 @@ interface MainRuntime {
   readonly cashflowScenarioService: ReturnType<typeof createCashflowScenarioService>;
   readonly learnedCategoryRules: Map<string, string>;
   readonly mortgageBankImportService: ReturnType<typeof createMortgageBankImportService>;
+  readonly mortgageReconciliationService: ReturnType<typeof createMortgageReconciliationService>;
 }
 
 let mainRuntime: MainRuntime | undefined;
@@ -185,6 +187,7 @@ function createMainRuntime(): MainRuntime {
     mortgageBankImportService: createMortgageBankImportService(localLedgerDatabase, {
       getDatabaseGeneration: () => runtimeState.databaseGeneration,
     }),
+    mortgageReconciliationService: createMortgageReconciliationService(localLedgerDatabase),
   };
 }
 
@@ -400,6 +403,8 @@ app.whenReady().then(async () => {
     ipcMain,
     assertTrustedRenderer,
     mortgageBankImportService: runtime.mortgageBankImportService,
+    mortgageReconciliationService: runtime.mortgageReconciliationService,
+    localLedgerDatabase: runtime.localLedgerDatabase,
     mortgageHtmlImportDialog,
     ledgerOperationCoordinator, runtimeState,
   });

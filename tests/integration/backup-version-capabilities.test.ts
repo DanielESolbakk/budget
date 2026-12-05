@@ -49,6 +49,17 @@ const versions = [
   { version: "23", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
     ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "loanChangeEvents",
     "mortgageBankLayoutMappings", "categories", "recoveryHistory"] },
+  { version: "24", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
+    ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "loanChangeEvents",
+    "mortgageBankLayoutMappings", "mortgagePaymentDecisions", "categories", "recoveryHistory"] },
+  { version: "25", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
+    ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "loanChangeEvents",
+    "mortgageBankLayoutMappings", "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions",
+    "categories", "recoveryHistory"] },
+  { version: "26", required: ["merchantCategoryRules", ...coverage, ...properties, ...loans, ...holdings,
+    ...recurring, ...sourceOnlyLoans, ...mortgageEvidence, "loanChangeEvents",
+    "mortgageBankLayoutMappings", "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions",
+    "categories", "recoveryHistory"] },
 ];
 
 function snapshot(version: string, required: string[]): Record<string, unknown> {
@@ -59,17 +70,20 @@ function snapshot(version: string, required: string[]): Record<string, unknown> 
     transactions: [], importJobs: [], monthlyCategoryTargets: [],
     ...(version === "11" || version === "12" || version === "13" || version === "14" ||
       version === "16" || version === "17" || version === "18" || version === "19" ||
-      version === "20" || version === "21" || version === "22" || version === "23"
+      version === "20" || version === "21" || version === "22" || version === "23" ||
+      version === "24" || version === "25" || version === "26"
       ? { reportingPeriodRule: { type: "calendar-month" } }
       : {}),
     ...Object.fromEntries(required.map(name => [name, []])),
     ...(version === "13" || version === "14" || version === "15" || version === "16" ||
       version === "17" || version === "18" || version === "19" || version === "20" ||
-      version === "21" || version === "22" || version === "23" ? { recoveryHistory: {
+      version === "21" || version === "22" || version === "23" || version === "24" ||
+      version === "25" || version === "26" ? { recoveryHistory: {
       merchantCorrections: [], sameMerchantPropagations: [], importOperations: [],
       ...(version === "14" || version === "15" || version === "16" ||
         version === "17" || version === "18" || version === "19" || version === "20" ||
-        version === "21" || version === "22" || version === "23" ? { transactionCategoryEdits: [] } : {}),
+        version === "21" || version === "22" || version === "23" || version === "24" ||
+        version === "25" || version === "26" ? { transactionCategoryEdits: [] } : {}),
     } } : {}),
   };
 }
@@ -92,7 +106,8 @@ describe("backup historical version capabilities", () => {
         household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
         ...(version === "13" || version === "14" || version === "15" || version === "16" ||
           version === "17" || version === "18" || version === "19" || version === "20" ||
-          version === "21" || version === "22" || version === "23"
+          version === "21" || version === "22" || version === "23" || version === "24" ||
+          version === "25" || version === "26"
           ? { categories: [], recoveryHistory: {
           merchantCorrections: [], sameMerchantPropagations: [], importOperations: [],
           transactionCategoryEdits: [],
@@ -104,6 +119,8 @@ describe("backup historical version capabilities", () => {
         properties: [], propertyValuations: [], loanRecords: [], sourceOnlyLoanRecords: [],
         loanBalanceSnapshots: [], loanChangeEvents: [], mortgageEvidenceVersions: [],
         mortgageBankLayoutMappings: [], mortgageEvidenceLifecycleEvents: [],
+        mortgagePaymentDecisions: [],
+        mortgageHistoricalPaymentDecisions: [],
         holdings: [], holdingValuations: [], recurringCommitments: [],
         recurringCommitmentPaymentLinks: [], recurringCommitmentDecisions: [],
         reportingPeriodRule: { type: "calendar-month" }, transactionCount: 0,
@@ -178,7 +195,7 @@ describe("backup historical version capabilities", () => {
     });
   });
 
-  it.each(["0", "24", "01", 10, null])("rejects unsupported version %j", version => {
+  it.each(["0", "27", "01", 10, null])("rejects unsupported version %j", version => {
     const value = snapshot("10", versions[9]!.required);
     value.metadata = { version, createdAtIso: "2026-05-01T00:00:00Z", accountCount: 1, transactionCount: 0 };
     withSnapshot(value, snapshotPath => {

@@ -22,6 +22,7 @@ import {
 import { useImportPreflight } from "../../import/useImportPreflight.js";
 import { errorMessage } from "../registryErrorMessage.js";
 import { formatAmount } from "./loanFormState.js";
+import { MortgagePaymentReview } from "./MortgagePaymentReview.js";
 
 interface LoanMortgageImportPanelProps {
   readonly loanId?: string;
@@ -654,6 +655,9 @@ export function LoanMortgageImportPanel({
   const [undoError, setUndoError] = React.useState<string | null>(null);
   const [undoStatus, setUndoStatus] = React.useState<string | null>(null);
   const [isUndoWorking, setIsUndoWorking] = React.useState(false);
+  const [periodReconciliationError, setPeriodReconciliationError] = React.useState<string | null>(null);
+  const [periodReconciliationStatus, setPeriodReconciliationStatus] = React.useState<string | null>(null);
+  const [isReconcilingPeriod, setIsReconcilingPeriod] = React.useState(false);
   const [locallyUndoneVersionId, setLocallyUndoneVersionId] = React.useState<string | null>(null);
   const contextKey = JSON.stringify([
     loanId ?? null,
@@ -681,6 +685,34 @@ export function LoanMortgageImportPanel({
     ? undefined
     : evidenceSummaries.find((summary) => summary.id === undoPreview.restoredVersionId);
   const hasEvidenceHistory = evidenceSummaries.length > 0;
+
+  async function reconcileSchedulePeriod(
+    candidate: MortgageEvidenceAcceptanceSummary["reconciliationCandidates"][number]
+  ): Promise<void> {
+    if (loanId === undefined || isReconcilingPeriod) return;
+    setIsReconcilingPeriod(true);
+    setPeriodReconciliationError(null);
+    setPeriodReconciliationStatus(null);
+    let saved = false;
+    try {
+      await window.budgetApi.mortgageImport.reconcileInvalidatedPeriod({ loanId, ...candidate });
+      saved = true;
+      setPeriodReconciliationStatus(
+        `Bank period ${candidate.schedulePeriodKey} is available for payment review. No payment was confirmed.`
+      );
+      const summaries = await window.budgetApi.mortgageImport.listEvidenceSummaries();
+      onEvidenceSummariesChanged(summaries);
+    } catch (failure: unknown) {
+      setPeriodReconciliationError(errorMessage(
+        failure,
+        saved
+          ? "The period was reconciled, but mortgage evidence history could not be refreshed."
+          : "Unable to reconcile the affected bank period."
+      ));
+    } finally {
+      setIsReconcilingPeriod(false);
+    }
+  }
 
   async function reviewEvidenceUndo(): Promise<void> {
     if (loanId === undefined || isUndoWorking) return;
@@ -1142,6 +1174,40 @@ export function LoanMortgageImportPanel({
             <p role="status">{undoStatus ?? "No active bank plan is selected."}</p>
           ) : (
             <>
+              {activeEvidence.invalidatedSchedulePeriodKeys.length > 0 && (
+                <section aria-label="Mortgage periods needing reconciliation">
+                  <h5>Mortgage periods affected by recorded changes</h5>
+                  <p>
+                    Review refreshed bank evidence for each affected period before using it for payment review.
+                    This confirms the plan period only; it does not confirm a payment.
+                  </p>
+                  {periodReconciliationStatus !== null && <p role="status">{periodReconciliationStatus}</p>}
+                  {periodReconciliationError !== null && <p role="alert">{periodReconciliationError}</p>}
+                  <ul>
+                    {activeEvidence.invalidatedSchedulePeriodKeys.map((schedulePeriodKey) => {
+                      const candidate = activeEvidence.reconciliationCandidates.find((entry) =>
+                        entry.schedulePeriodKey === schedulePeriodKey
+                      );
+                      return (
+                        <li key={schedulePeriodKey}>
+                          <p>Bank period {schedulePeriodKey} needs review.</p>
+                          {candidate === undefined ? (
+                            <p>Import evidence dated after the recorded change before reconciling this period.</p>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={isReconcilingPeriod}
+                              onClick={() => void reconcileSchedulePeriod(candidate)}
+                            >
+                              Confirm reviewed period {schedulePeriodKey}
+                            </button>
+                          )}
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </section>
+              )}
               {undoStatus !== null && <p role="status">{undoStatus}</p>}
               {undoPreview === null ? (
                 <button
@@ -1193,9 +1259,42 @@ export function LoanMortgageImportPanel({
                     </p>
                     <p>
                       Booked transactions, account checkpoints, actual balances and loan-change
-                      history remain unchanged. No payment-matching dependencies are registered
-                      in this version.
+                      history remain unchanged.
                     </p>
+                    {undoPreview.linkedPayments.length === 0 ? (
+                      <p>No active linked payments are recorded for this loan.</p>
+                    ) : (
+                      <>
+                        <p>These linked payments need review after undo:</p>
+                        <ul>
+                          {undoPreview.linkedPayments.map((payment) => (
+                            <li key={payment.decisionId}>
+                              Bank period starting {payment.periodStartIso} (ends before{" "}
+                              {payment.periodEndExclusiveIso}), account {payment.accountName}:{" "}
+                              {payment.bookedTransaction === null
+                                ? "booked transaction no longer available"
+                                : `${payment.bookedTransaction.bookedAtIso}, ${
+                                  payment.bookedTransaction.merchantRaw
+                                }, ${formatEvidenceAmount(
+                                  payment.bookedTransaction.amountMinor, payment.bookedTransaction.currencyCode
+                                )}`}
+                              {payment.reversal !== null && (
+                                <>
+                                  {" "}Explicit reversal: {payment.reversal.bookedTransaction === null
+                                    ? "booked credit no longer available"
+                                    : `${payment.reversal.bookedTransaction.bookedAtIso}, ${
+                                      payment.reversal.bookedTransaction.merchantRaw
+                                    }, ${formatEvidenceAmount(
+                                      payment.reversal.bookedTransaction.amountMinor,
+                                      payment.reversal.bookedTransaction.currencyCode
+                                    )}`}
+                                </>)}
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                    <p>Future forecast impacts cannot yet be assessed.</p>
                     <p>
                       Protected records in the household: {
                         undoPreview.protectedRecordCounts.bookedTransactions
@@ -1249,6 +1348,9 @@ export function LoanMortgageImportPanel({
           )}
           {undoPreview === null && undoError !== null && <p role="alert">{undoError}</p>}
         </section>
+      )}
+      {loanId !== undefined && (
+        <MortgagePaymentReview key={`${loanId}:${activeEvidence?.id ?? "none"}`} loanId={loanId} />
       )}
       {!isOpen ? (
         <button

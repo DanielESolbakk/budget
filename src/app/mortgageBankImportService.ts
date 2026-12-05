@@ -5,6 +5,7 @@ import { TextDecoder } from "node:util";
 import { DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS } from "../domain/householdShareValidation.js";
 import { getEffectiveLoanChangeRecords } from "../domain/loanChangeEvents.js";
 import { validateSourceOnlyLoanRecordInput } from "../domain/loanRecordValidation.js";
+import { getActiveMortgagePaymentDecisions } from "../domain/import/mortgagePaymentDecisions.js";
 import {
   compareMortgageBankRefreshSnapshots,
   type MortgageBankRefreshSnapshot,
@@ -33,6 +34,9 @@ import type {
   MortgageEvidenceAcceptanceSummary,
   MortgageEvidenceAcceptanceEvent,
   MortgageEvidenceContinuityDecision,
+  MortgageEvidencePeriodReconciliationCandidate,
+  MortgageEvidencePeriodReconciliationEvent,
+  MortgageEvidencePeriodReconciliationRequest,
   MortgageEvidenceUndoPreview,
   MortgageEvidenceUndoEvent,
   MortgageBankLayoutMapping,
@@ -52,6 +56,7 @@ import {
   getActiveMortgageReplacementEffectiveDates,
   getMortgageEvidenceLifecycleState,
   getInvalidatedMortgageSchedulePeriodKeys,
+  getMortgageSchedulePeriodReconciliationCandidates,
   getMortgageUndoConflicts,
   mortgageSchedulePeriodKey,
   validateMortgageEvidenceContinuityDecision,
@@ -131,6 +136,9 @@ export interface MortgageBankImportService {
     continuityDecision?: MortgageEvidenceContinuityDecision
   ) => MortgageEvidenceVersion;
   cancelPreview: (previewId: string) => boolean;
+  reconcileInvalidatedPeriod: (
+    input: MortgageEvidencePeriodReconciliationRequest
+  ) => MortgageEvidencePeriodReconciliationEvent;
   previewUndo: (loanId: string) => MortgageEvidenceUndoPreview;
   confirmUndo: (previewId: string) => MortgageEvidenceUndoEvent;
   cancelUndoPreview: (previewId: string) => boolean;
@@ -246,7 +254,8 @@ function getMortgageScheduleAcceptanceScope(
 export function createMortgageEvidenceAcceptanceSummary(
   version: MortgageEvidenceVersion,
   invalidatedSchedulePeriodKeys: readonly string[] = [],
-  isActive = true
+  isActive = true,
+  reconciliationCandidates: readonly MortgageEvidencePeriodReconciliationCandidate[] = []
 ): MortgageEvidenceAcceptanceSummary {
   const invalidatedPeriodKeys = new Set(invalidatedSchedulePeriodKeys);
   const acceptedSchedulePeriodKeys = new Set(
@@ -291,6 +300,7 @@ export function createMortgageEvidenceAcceptanceSummary(
     termDifferencesAcknowledged: version.termDifferencesAcknowledged,
     scheduleValidationStatus: version.scheduleValidation?.status ?? null,
     invalidatedSchedulePeriodKeys,
+    reconciliationCandidates,
   };
 }
 
@@ -2151,6 +2161,46 @@ export function createMortgageBankImportService(
       restoredVersionId: acceptance.previousVersionId,
       documentRoles: acceptance.acceptanceScope.documentRoles,
       schedulePeriodKeys: acceptance.acceptanceScope.schedulePeriodKeys,
+      linkedPayments: getActiveMortgagePaymentDecisions(database.listMortgagePaymentDecisions(householdId))
+        .filter((decision) => decision.loanId === loanId)
+        .map((decision) => {
+          const transaction = database.getTransactionById(decision.transactionId);
+          const reversal = decision.action !== "reverse"
+            ? null
+            : (() => {
+                if (decision.reversalOfDecisionId === undefined || decision.reversalTransactionId === undefined) {
+                  throw new Error("Mortgage payment reversal decision is incomplete.");
+                }
+                const reversalTransaction = database.getTransactionById(decision.reversalTransactionId);
+                return {
+                  reversalOfDecisionId: decision.reversalOfDecisionId,
+                  transactionId: decision.reversalTransactionId,
+                  bookedTransaction: reversalTransaction === undefined ? null : {
+                    bookedAtIso: reversalTransaction.bookedAtIso,
+                    amountMinor: reversalTransaction.amountMinor,
+                    currencyCode: reversalTransaction.currencyCode ?? null,
+                    merchantRaw: reversalTransaction.merchantRaw,
+                  },
+                };
+              })();
+          const account = ledgerSnapshot.accounts.find((entry) => entry.id === decision.accountId);
+          if (account === undefined) throw new Error("Linked mortgage payment account was not found.");
+          return {
+            decisionId: decision.id,
+            transactionId: decision.transactionId,
+            accountId: decision.accountId,
+            accountName: account.name,
+            periodStartIso: decision.periodStartIso,
+            periodEndExclusiveIso: decision.periodEndExclusiveIso,
+            bookedTransaction: transaction === undefined ? null : {
+              bookedAtIso: transaction.bookedAtIso,
+              amountMinor: transaction.amountMinor,
+              currencyCode: transaction.currencyCode ?? null,
+              merchantRaw: transaction.merchantRaw,
+            },
+            reversal,
+          };
+        }),
       conflicts: getMortgageUndoConflicts(
         acceptance,
         history,
@@ -2249,6 +2299,72 @@ export function createMortgageBankImportService(
     return undoPreviews.delete(previewId);
   }
 
+  function getCurrentPeriodReconciliationCandidate(
+    householdId: string,
+    input: MortgageEvidencePeriodReconciliationRequest
+  ): MortgageEvidencePeriodReconciliationCandidate | undefined {
+    const history = database.listMortgageEvidenceLifecycleEvents(householdId, input.loanId);
+    const lifecycle = getMortgageEvidenceLifecycleState(history, input.loanId);
+    if (lifecycle.selectedVersionId !== input.sourceVersionId) return undefined;
+    const acceptance = history.find((event): event is MortgageEvidenceAcceptanceEvent =>
+      event.kind === "accept" && event.id === lifecycle.activeAcceptanceEventId
+    );
+    const version = database.listMortgageEvidenceVersions(householdId, input.loanId)
+      .find((entry) => entry.id === input.sourceVersionId);
+    if (acceptance === undefined || version === undefined) return undefined;
+
+    return getMortgageSchedulePeriodReconciliationCandidates(
+      version,
+      acceptance,
+      getEffectiveLoanChangeRecords(database.listLoanChangeEvents(householdId, input.loanId)),
+      getActiveMortgageReplacementEffectiveDates(
+        database.listMortgageEvidenceLifecycleEvents(householdId),
+        input.loanId
+      ),
+      history.filter((event): event is MortgageEvidencePeriodReconciliationEvent =>
+        event.kind === "period-reconciled"
+      )
+    ).find((candidate) =>
+      candidate.schedulePeriodKey === input.schedulePeriodKey &&
+      candidate.sourceVersionId === input.sourceVersionId &&
+      candidate.changeRevision === input.changeRevision
+    );
+  }
+
+  function reconcileInvalidatedPeriod(
+    input: MortgageEvidencePeriodReconciliationRequest
+  ): MortgageEvidencePeriodReconciliationEvent {
+    const metadata = database.loadRuntimeMetadata();
+    if (metadata === null) throw new Error("Local household is not available for mortgage import.");
+    const householdId = metadata.household.id;
+    const expectedLoanRevision = database.getMortgageEvidenceRevision(input.loanId, householdId);
+    if (expectedLoanRevision === null ||
+        getCurrentPeriodReconciliationCandidate(householdId, input) === undefined) {
+      throw new Error("Mortgage period changed or is not eligible for explicit reconciliation.");
+    }
+
+    const history = database.listMortgageEvidenceLifecycleEvents(householdId, input.loanId);
+    const event: MortgageEvidencePeriodReconciliationEvent = {
+      kind: "period-reconciled",
+      id: createId(),
+      loanId: input.loanId,
+      householdId,
+      sourceVersionId: input.sourceVersionId,
+      schedulePeriodKey: input.schedulePeriodKey,
+      changeRevision: input.changeRevision,
+      recordedAtIso: getNextLifecycleEventTimestamp(history, now().toISOString()),
+    };
+    return database.appendMortgageEvidencePeriodReconciliationEvent(
+      event,
+      expectedLoanRevision,
+      () => {
+        if (getCurrentPeriodReconciliationCandidate(householdId, input) === undefined) {
+          throw new Error("Mortgage period changed or is not eligible for explicit reconciliation.");
+        }
+      }
+    );
+  }
+
   function listEvidenceSummaries(): MortgageEvidenceAcceptanceSummary[] {
     const metadata = database.loadRuntimeMetadata();
     if (metadata === null) throw new Error("Local household is not available for mortgage import.");
@@ -2301,21 +2417,40 @@ export function createMortgageBankImportService(
         throw new Error("Mortgage evidence lifecycle history was not loaded.");
       }
       const acceptance = acceptanceEvents.find((event) => event.versionId === version.id);
+      const reconciliationEvents = householdLifecycleEvents.filter(
+        (event): event is MortgageEvidencePeriodReconciliationEvent =>
+          event.loanId === version.loanId && event.kind === "period-reconciled"
+      );
+      const replacementEffectiveDateIsos = getActiveMortgageReplacementEffectiveDates(
+        householdLifecycleEvents,
+        version.loanId
+      );
       const invalidatedSchedulePeriodKeys = acceptance === undefined
         ? []
         : getInvalidatedMortgageSchedulePeriodKeys(
             version,
             acceptance,
             effectiveChanges,
-            getActiveMortgageReplacementEffectiveDates(
-              householdLifecycleEvents,
-              version.loanId
-            )
+            replacementEffectiveDateIsos,
+            reconciliationEvents
+          );
+      const activeAcceptance = lifecycleState.selectedVersionId !== version.id
+        ? undefined
+        : acceptanceEvents.find((event) => event.id === lifecycleState.activeAcceptanceEventId);
+      const reconciliationCandidates = activeAcceptance === undefined
+        ? []
+        : getMortgageSchedulePeriodReconciliationCandidates(
+            version,
+            activeAcceptance,
+            effectiveChanges,
+            replacementEffectiveDateIsos,
+            reconciliationEvents
           );
       return createMortgageEvidenceAcceptanceSummary(
         version,
         invalidatedSchedulePeriodKeys,
-        lifecycleState.selectedVersionId === version.id
+        lifecycleState.selectedVersionId === version.id,
+        reconciliationCandidates
       );
     });
   }
@@ -2328,6 +2463,7 @@ export function createMortgageBankImportService(
     confirmAttachmentPreview,
     acceptPreview,
     cancelPreview,
+    reconcileInvalidatedPeriod,
     previewUndo,
     confirmUndo,
     cancelUndoPreview,

@@ -1,0 +1,503 @@
+import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { test, expect } from "./fixtures/electron.js";
+import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
+import { DashboardPage } from "./pom/DashboardPage.js";
+import type { BudgetApi } from "../../src/renderer/preload.js";
+
+test.use({ databaseSeed: "empty" });
+
+test("reviews mortgage payments through undo, restart and unlink without changing booked transactions", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    await api.setup.create({ householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK" });
+  });
+  await window.reload();
+  await window.setViewportSize({ width: 390, height: 844 });
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Payment review mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const loan = loans.loan("Payment review mortgage");
+  const olderPayment = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) throw new Error("Expected an account.");
+    const result = await api.import.addManualTransaction({
+      householdId: context.householdId, accountId: account.id, bookedAtIso: "2025-01-31",
+      amountMinor: -105000, merchantRaw: "Older synthetic lender payment",
+    });
+    if (!result.ok) throw new Error(`Manual payment failed: ${result.reason}`);
+    return { transactionId: result.transaction.id, accountId: account.id };
+  });
+  const rawOlder = new DatabaseSync(databasePath);
+  try {
+    rawOlder.prepare("UPDATE transactions SET currency_code = ? WHERE id = ?")
+      .run("NOK", olderPayment.transactionId);
+  } finally {
+    rawOlder.close();
+  }
+  await expect(loan.getByRole("button", { name: "Review mortgage payments", exact: true })).toBeVisible();
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const olderReview = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await olderReview.getByLabel("Payment account").selectOption(olderPayment.accountId);
+  await olderReview.getByLabel("Historical payment month").fill("2025-01");
+  await olderReview.getByRole("button", { name: "Find booked payments", exact: true }).click();
+  const olderCandidate = olderReview.getByRole("listitem").filter({ hasText: "Older synthetic lender payment" });
+  await olderCandidate.getByRole("button", { name: "Link to loan", exact: true }).click();
+  await expect(olderReview).toContainText("Historical loan link");
+  const path = join(dirname(databasePath), "synthetic-payment-schedule.html");
+  const schedule = `<h1>Nedbetalingsplan</h1>
+    <dl><dt>Utskriftsdato</dt><dd>15.01.2026</dd><dt>Inngående saldo</dt><dd>100 000,00</dd><dt>Lånenummer</dt><dd>loan-123</dd>
+      <dt>Lånevaluta</dt><dd>NOK</dd></dl>
+    <table><tr><th>Termin</th><th>Forfallsdato</th><th>Avdrag</th><th>Renter</th>
+      <th>Gebyr</th><th>Terminbeløp</th><th>Restgjeld</th></tr>
+      <tr><td>Januar 2026</td><td>29.01.2026</td><td>1 000,00</td>
+        <td>90,00</td><td>10,00</td><td>1 100,00</td><td>99 000,00</td></tr></table>`;
+  writeFileSync(path, schedule, "utf8");
+  await electronApp.evaluate((_, selectedPath: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+  }, path);
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const panel = window.getByRole("region", {
+    name: "Mortgage evidence import for Payment review mortgage", exact: true,
+  });
+  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const importPreview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Payment review mortgage", exact: true,
+  });
+  await importPreview.getByRole("button", {
+    name: "Confirm attachment to Payment review mortgage", exact: true,
+  }).click();
+  await importPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(importPreview).toBeHidden();
+
+  const payment = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) throw new Error("Expected an account.");
+    const result = await api.import.addManualTransaction({
+      householdId: context.householdId, accountId: account.id, bookedAtIso: "2026-02-01",
+      amountMinor: -110000, merchantRaw: "Synthetic lender payment",
+    });
+    if (!result.ok) throw new Error(`Manual payment failed: ${result.reason}`);
+    await api.accountCoverage.savePeriod({
+      id: "synthetic-coverage", accountId: account.id, startDateIso: "2026-01-26",
+      endDateIso: "2026-02-02", currencyCode: "NOK", sourceName: "Synthetic statement",
+      sourceType: "manual", confirmed: true, confirmedAtIso: "2026-02-02T00:00:00.000Z",
+    });
+    return { transactionId: result.transaction.id, accountId: account.id };
+  });
+  const raw = new DatabaseSync(databasePath);
+  try {
+    raw.prepare("UPDATE transactions SET source_reference = ?, currency_code = ? WHERE id = ?")
+      .run("loan-123", "NOK", payment.transactionId);
+  } finally {
+    raw.close();
+  }
+
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await review.getByLabel("Payment account").selectOption(payment.accountId);
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(review).toContainText("2026-01-29");
+  await expect(review).toContainText("2026-02-01");
+  await expect(review).toContainText("Synthetic lender payment");
+  await review.getByRole("button", { name: "Reject payment proposal", exact: true }).click();
+  await expect(review.getByRole("status")).toContainText("Payment proposal rejected.");
+  await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
+  await expect(review).toContainText("You previously rejected or unlinked this payment.");
+  const manualId = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) throw new Error("Expected an account.");
+    const result = await api.import.addManualTransaction({
+      householdId: context.householdId, accountId: account.id, bookedAtIso: "2026-01-29",
+      amountMinor: -110000, merchantRaw: "Unreferenced lender payment",
+    });
+    if (!result.ok) throw new Error(`Manual payment failed: ${result.reason}`);
+    return result.transaction.id;
+  });
+  const rawManual = new DatabaseSync(databasePath);
+  try {
+    rawManual.prepare("UPDATE transactions SET currency_code = ? WHERE id = ?").run("NOK", manualId);
+  } finally {
+    rawManual.close();
+  }
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  const manualCandidate = review.getByRole("listitem").filter({ hasText: "Unreferenced lender payment" });
+  await expect(manualCandidate).toBeVisible();
+  await manualCandidate.getByRole("button", { name: "Link this payment", exact: true }).click();
+  await expect(review).toContainText("Confirmed link");
+  const rawCorrectedManual = new DatabaseSync(databasePath);
+  try {
+    rawCorrectedManual.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+      .run("Unreferenced lender payment corrected", manualId);
+  } finally {
+    rawCorrectedManual.close();
+  }
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(review).toContainText("needs review");
+  await review.getByRole("button", { name: "Confirm reviewed possible link", exact: true }).click();
+  await expect(review).not.toContainText("needs review");
+  await review.getByRole("button", { name: "Unlink payment", exact: true }).click();
+  await expect(review).not.toContainText("Confirmed link");
+  await expect(manualCandidate).toContainText("You previously rejected or unlinked this payment.");
+  await manualCandidate.getByRole("button", { name: "Relink this payment", exact: true }).click();
+  await expect(review).toContainText("Confirmed link");
+  await review.getByRole("button", { name: "Unlink payment", exact: true }).click();
+  const secondId = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) throw new Error("Expected an account.");
+    const result = await api.import.addManualTransaction({
+      householdId: context.householdId, accountId: account.id, bookedAtIso: "2026-02-01",
+      amountMinor: -110000, merchantRaw: "Second synthetic lender payment",
+    });
+    if (!result.ok) throw new Error(`Manual payment failed: ${result.reason}`);
+    return result.transaction.id;
+  });
+  const rawSecond = new DatabaseSync(databasePath);
+  try {
+    rawSecond.prepare("UPDATE transactions SET source_reference = ?, currency_code = ? WHERE id = ?")
+      .run("loan-123", "NOK", secondId);
+  } finally {
+    rawSecond.close();
+  }
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(review).toContainText("Second synthetic lender payment");
+  await review.getByRole("button", { name: "Confirm payment link", exact: true }).click();
+  await expect(review).toContainText("Confirmed link");
+  const refreshPath = join(dirname(databasePath), "synthetic-refreshed-schedule.html");
+  writeFileSync(refreshPath, schedule.replace("15.01.2026", "16.01.2026")
+    .replace("29.01.2026", "30.01.2026"), "utf8");
+  await electronApp.evaluate((_, selectedPath: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+  }, refreshPath);
+  const importButton = loan.getByRole("button", { name: "Import mortgage evidence", exact: true });
+  if (await importButton.isVisible()) await importButton.click();
+  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await importPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+  await importPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(importPreview).toBeHidden();
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const refreshedReview = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await refreshedReview.getByLabel("Payment account").selectOption(payment.accountId);
+  await refreshedReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(refreshedReview).toContainText("needs review");
+  await expect(refreshedReview).toContainText("2026-01-30");
+  const confirmReviewedLink = refreshedReview.getByRole("button", {
+    name: "Confirm reviewed link",
+    exact: true,
+  });
+  await confirmReviewedLink.focus();
+  await expect(confirmReviewedLink).toBeFocused();
+  await window.keyboard.press("Enter");
+  await expect(refreshedReview).not.toContainText("needs review");
+  expect(await window.evaluate(() =>
+    document.documentElement.scrollWidth <= document.documentElement.clientWidth
+  )).toBe(true);
+
+  await appShell.openWorkspace("Review");
+  const dashboard = new DashboardPage(window);
+  await dashboard.selectMonth("2026-01");
+  const januaryObligations = dashboard.monthlyTotalsSection.getByRole("list", {
+    name: "Mortgage obligations",
+    exact: true,
+  });
+  const januaryObligation = januaryObligations.getByRole("listitem");
+  await expect(januaryObligation).toContainText("Payment linked");
+  await expect(januaryObligation).toContainText("Scheduled");
+  await expect(januaryObligation).toContainText("Booked");
+  await expect(januaryObligation).toContainText("2026-02-01");
+  await expect(dashboard.expenseValue).toContainText(/1\s?100,00/);
+  expect(await window.evaluate(() =>
+    document.documentElement.scrollWidth <= document.documentElement.clientWidth
+  )).toBe(true);
+  await dashboard.selectMonth("2026-02");
+  await expect(dashboard.expenseValue).toContainText(/2\s?200,00/);
+  await expect(dashboard.monthlyTotalsSection.getByRole("list", {
+    name: "Mortgage obligations",
+    exact: true,
+  })).toHaveCount(0);
+
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Payment review mortgage");
+  const reviewedLoan = loans.loan("Payment review mortgage");
+  await reviewedLoan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  const undoReview = reviewedLoan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
+  await expect(undoReview).toContainText("Second synthetic lender payment");
+  await undoReview.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
+  await reviewedLoan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  await reviewedLoan.getByRole("region", { name: "Mortgage evidence undo review", exact: true })
+    .getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
+  await expect(reviewedLoan).toContainText("No active bank plan is selected.");
+  const corrected = new DatabaseSync(databasePath);
+  try {
+    corrected.prepare("UPDATE transactions SET amount_minor = ? WHERE id = ?").run(-109000, secondId);
+  } finally {
+    corrected.close();
+  }
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Payment review mortgage");
+  const reloadedLoan = loans.loan("Payment review mortgage");
+  await reloadedLoan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const reloadedReview = reloadedLoan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await reloadedReview.getByLabel("Payment account").selectOption(payment.accountId);
+  await reloadedReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(reloadedReview).toContainText("Confirmed link");
+  await expect(reloadedReview).toContainText("needs review");
+  await expect(reloadedReview).toContainText("No bank plan is currently selected for this loan.");
+  await reloadedReview.getByRole("button", { name: "Unlink payment", exact: true }).click();
+  await expect(reloadedReview).not.toContainText("Confirmed link");
+  await expect(reloadedReview).not.toContainText("Second synthetic lender payment");
+  await reloadedReview.getByLabel("Historical payment month").fill("2025-01");
+  await reloadedReview.getByRole("button", { name: "Find booked payments", exact: true }).click();
+  await expect(reloadedReview).toContainText("Historical loan link");
+  await expect(reloadedReview).toContainText("Older synthetic lender payment");
+  await reloadedReview.getByRole("button", { name: "Unlink loan payment", exact: true }).click();
+  await expect(reloadedReview).not.toContainText("Historical loan link");
+  const transactions = await window.evaluate(async () => (
+    globalThis as typeof globalThis & { budgetApi: BudgetApi }
+  ).budgetApi.review.list());
+  expect(transactions.find((transaction) => transaction.id === payment.transactionId)?.amountMinor).toBe(-110000);
+  expect(transactions.find((transaction) => transaction.id === olderPayment.transactionId)?.amountMinor).toBe(-105000);
+  expect(transactions.find((transaction) => transaction.id === manualId)?.amountMinor).toBe(-110000);
+  expect(transactions.find((transaction) => transaction.id === secondId)?.amountMinor).toBe(-109000);
+});
+
+test("shows split mortgage debits for review without recording an allocation", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    await api.setup.create({ householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK" });
+  });
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Split review mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const loan = loans.loan("Split review mortgage");
+  const path = join(dirname(databasePath), "synthetic-split-schedule.html");
+  writeFileSync(path, `<h1>Nedbetalingsplan</h1>
+    <dl><dt>Utskriftsdato</dt><dd>15.01.2026</dd><dt>Inngående saldo</dt><dd>100 000,00</dd>
+      <dt>Lånenummer</dt><dd>loan-123</dd><dt>Lånevaluta</dt><dd>NOK</dd></dl>
+    <table><tr><th>Termin</th><th>Forfallsdato</th><th>Avdrag</th><th>Renter</th>
+      <th>Gebyr</th><th>Terminbeløp</th><th>Restgjeld</th></tr>
+      <tr><td>Januar 2026</td><td>29.01.2026</td><td>1 000,00</td>
+        <td>90,00</td><td>10,00</td><td>1 100,00</td><td>99 000,00</td></tr></table>`, "utf8");
+  await electronApp.evaluate((_, selectedPath: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+  }, path);
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const importPanel = window.getByRole("region", {
+    name: "Mortgage evidence import for Split review mortgage", exact: true,
+  });
+  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const importPreview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Split review mortgage", exact: true,
+  });
+  await importPreview.getByRole("button", {
+    name: "Confirm attachment to Split review mortgage", exact: true,
+  }).click();
+  await importPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(importPreview).toBeHidden();
+
+  const transactions = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) throw new Error("Expected an account.");
+    const principal = await api.import.addManualTransaction({
+      householdId: context.householdId,
+      accountId: account.id,
+      bookedAtIso: "2026-01-29",
+      amountMinor: -109000,
+      merchantRaw: "Synthetic principal payment",
+    });
+    const fee = await api.import.addManualTransaction({
+      householdId: context.householdId,
+      accountId: account.id,
+      bookedAtIso: "2026-01-29",
+      amountMinor: -1000,
+      merchantRaw: "Separate synthetic fee",
+    });
+    if (!principal.ok || !fee.ok) throw new Error("Unable to create synthetic split payments.");
+    await api.accountCoverage.savePeriod({
+      id: "synthetic-split-coverage",
+      accountId: account.id,
+      startDateIso: "2026-01-26",
+      endDateIso: "2026-02-01",
+      currencyCode: "NOK",
+      sourceName: "Synthetic statement",
+      sourceType: "manual",
+      confirmed: true,
+      confirmedAtIso: "2026-02-02T00:00:00.000Z",
+    });
+    return {
+      accountId: account.id,
+      principalId: principal.transaction.id,
+      feeId: fee.transaction.id,
+    };
+  });
+  const raw = new DatabaseSync(databasePath);
+  try {
+    const setEvidence = raw.prepare(
+      "UPDATE transactions SET source_reference = ?, currency_code = ? WHERE id = ?"
+    );
+    setEvidence.run("loan-123", "NOK", transactions.principalId);
+    setEvidence.run("loan-123", "NOK", transactions.feeId);
+  } finally {
+    raw.close();
+  }
+
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await review.getByLabel("Payment account").selectOption(transactions.accountId);
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  const groupReview = review.getByRole("region", { name: "Grouped mortgage payments", exact: true });
+  await expect(groupReview).toContainText("Potential split payment");
+  await expect(groupReview).toContainText("Synthetic principal payment");
+  await expect(groupReview).toContainText("Separate synthetic fee");
+  await expect(groupReview).toContainText("No payment allocation has been recorded.");
+  await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
+});
+
+test("links an explicit mortgage reversal and preserves both booked transactions after restart", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    await api.setup.create({ householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK" });
+  });
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Reversal review mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const loan = loans.loan("Reversal review mortgage");
+  const path = join(dirname(databasePath), "synthetic-reversal-schedule.html");
+  writeFileSync(path, `<h1>Nedbetalingsplan</h1>
+    <dl><dt>Utskriftsdato</dt><dd>15.01.2026</dd><dt>Inngående saldo</dt><dd>100 000,00</dd>
+      <dt>Lånenummer</dt><dd>loan-123</dd><dt>Lånevaluta</dt><dd>NOK</dd></dl>
+    <table><tr><th>Termin</th><th>Forfallsdato</th><th>Avdrag</th><th>Renter</th>
+      <th>Gebyr</th><th>Terminbeløp</th><th>Restgjeld</th></tr>
+      <tr><td>Januar 2026</td><td>29.01.2026</td><td>1 000,00</td>
+        <td>90,00</td><td>10,00</td><td>1 100,00</td><td>99 000,00</td></tr></table>`, "utf8");
+  await electronApp.evaluate((_, selectedPath: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+  }, path);
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const importPanel = window.getByRole("region", {
+    name: "Mortgage evidence import for Reversal review mortgage", exact: true,
+  });
+  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const importPreview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Reversal review mortgage", exact: true,
+  });
+  await importPreview.getByRole("button", {
+    name: "Confirm attachment to Reversal review mortgage", exact: true,
+  }).click();
+  await importPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(importPreview).toBeHidden();
+
+  const entries = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) throw new Error("Expected an account.");
+    const debit = await api.import.addManualTransaction({
+      householdId: context.householdId, accountId: account.id, bookedAtIso: "2026-01-29",
+      amountMinor: -110000, merchantRaw: "Synthetic mortgage payment",
+    });
+    const credit = await api.import.addManualTransaction({
+      householdId: context.householdId, accountId: account.id, bookedAtIso: "2026-02-02",
+      amountMinor: 110000, merchantRaw: "Synthetic mortgage refund",
+    });
+    if (!debit.ok || !credit.ok) throw new Error("Unable to create synthetic mortgage transactions.");
+    await api.accountCoverage.savePeriod({
+      id: "synthetic-reversal-coverage", accountId: account.id, startDateIso: "2026-01-26",
+      endDateIso: "2026-02-03", currencyCode: "NOK", sourceName: "Synthetic statement",
+      sourceType: "manual", confirmed: true, confirmedAtIso: "2026-02-03T00:00:00.000Z",
+    });
+    return { accountId: account.id, debitId: debit.transaction.id, creditId: credit.transaction.id };
+  });
+  const raw = new DatabaseSync(databasePath);
+  try {
+    raw.prepare("UPDATE transactions SET source_reference = ?, currency_code = ? WHERE id = ?")
+      .run("loan-123", "NOK", entries.debitId);
+    raw.prepare("UPDATE transactions SET currency_code = ? WHERE id = ?").run("NOK", entries.creditId);
+  } finally {
+    raw.close();
+  }
+
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await review.getByLabel("Payment account").selectOption(entries.accountId);
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await review.getByRole("button", { name: "Confirm payment link", exact: true }).click();
+  await expect(review).toContainText("Confirmed link");
+  await expect(review).toContainText("Synthetic mortgage refund");
+  await expect(review.getByRole("button", { name: "Link this reversal", exact: true })).toHaveCount(1);
+  await review.getByRole("button", { name: "Link this reversal", exact: true }).click();
+  await expect(review).toContainText("Explicit reversal linked");
+  await expect(review).toContainText("needs review");
+
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Reversal review mortgage");
+  const reloadedLoan = loans.loan("Reversal review mortgage");
+  await reloadedLoan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const reloadedReview = reloadedLoan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await reloadedReview.getByLabel("Payment account").selectOption(entries.accountId);
+  await reloadedReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(reloadedReview).toContainText("Explicit reversal linked");
+  await expect(reloadedReview).toContainText("Synthetic mortgage refund");
+  const transactions = await window.evaluate(async () => (
+    globalThis as typeof globalThis & { budgetApi: BudgetApi }
+  ).budgetApi.review.list());
+  expect(transactions.find((transaction) => transaction.id === entries.debitId)?.amountMinor).toBe(-110000);
+  expect(transactions.find((transaction) => transaction.id === entries.creditId)?.amountMinor).toBe(110000);
+});

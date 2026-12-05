@@ -1,5 +1,6 @@
 import React from "react";
 import type { DashboardViewContract } from "../../shared/dashboard.js";
+import type { MortgageCashEvent } from "../../shared/mortgageCashEvents.js";
 import {
   getAdjacentReportingPeriod,
   type ReportingPeriodRange,
@@ -57,7 +58,7 @@ export function MonthlyTotalsSection({
     );
   }
 
-  const { monthlyTotals, currencyReport } = viewContract.snapshot;
+  const { monthlyTotals, currencyReport, mortgageCashEvents } = viewContract.snapshot;
   const isIncomplete = (currencyReport?.incompleteCurrencies.length ?? 0) > 0;
   const netLabel = isPaydayPeriod ? "Period net" : "Monthly net";
 
@@ -95,6 +96,72 @@ export function MonthlyTotalsSection({
         Income minus expenses; not spendable cash until your next income.
       </p>
       <MonthlyComparisonSummary viewContract={viewContract} refreshKey={refreshKey} />
+      {mortgageCashEvents.length > 0 && (
+        <div className="mortgage-cash-events">
+          <h3>Scheduled mortgage obligations</h3>
+          <p className="field-help">
+            Scheduled obligations are separate from recorded transaction totals. A missing payment link does not establish arrears.
+          </p>
+          <ul className="financial-rows" aria-label="Mortgage obligations">
+            {mortgageCashEvents.map((event) => (
+              <li key={event.obligationId}>
+                <span>
+                  {event.collectionDate.kind === "unknown"
+                    ? "Collection date unknown"
+                    : `Collection date ${event.collectionDate.dateIso}`}
+                  {` · ${mortgageSettlementLabel(event.settlement.status)}`}
+                  {` · ${mortgageCoverageLabel(event.coverage.status)}`}
+                  {` · ${mortgageCashScopeLabel(event.cashScope.status)} cash scope`}
+                  {event.sourceValidity === "invalidated" ? " · Source invalidated" : ""}
+                  {event.sourceValidity === "superseded" ? " · Source superseded" : ""}
+                </span>
+                <span className="financial-row-value mortgage-cash-event-values">
+                  Scheduled {formatCurrencyAmount(event.amountMinor, event.currencyCode)}
+                  {event.settlement.bookedTransactions.map((transaction) => {
+                    const paymentLabel = event.settlement.status === "needs-review"
+                      ? "Previously linked"
+                      : "Booked";
+                    return (
+                      <span key={transaction.transactionId}>
+                        {transaction.currencyCode === null
+                          ? ` ${paymentLabel} transaction with unknown currency on ${transaction.bookedAtIso}.`
+                          : ` ${paymentLabel} ${formatCurrencyAmount(transaction.amountMinor, transaction.currencyCode)} on ${transaction.bookedAtIso}.`}
+                      </span>
+                    );
+                  })}
+                  {event.settlement.reversals.map((reversal) => (
+                    <span key={reversal.decisionId}>
+                      {reversal.bookedTransaction === null
+                        ? " Explicit reversal transaction is no longer available; payment review remains open."
+                        : ` Explicit reversal linked: ${
+                          reversal.bookedTransaction.merchantRaw
+                        } on ${reversal.bookedTransaction.bookedAtIso}, ${
+                          reversal.bookedTransaction.currencyCode === null
+                            ? "currency unknown"
+                            : formatCurrencyAmount(
+                              reversal.bookedTransaction.amountMinor, reversal.bookedTransaction.currencyCode
+                            )
+                        }. Payment review remains open.`}
+                    </span>
+                  ))}
+                  {event.settlement.remainingAmountMinor !== null &&
+                    event.settlement.remainingAmountMinor > 0 && (
+                      <span>
+                        {` Remaining ${formatCurrencyAmount(event.settlement.remainingAmountMinor, event.currencyCode)}.`}
+                      </span>
+                    )}
+                  {event.settlement.differenceMinor !== null &&
+                    event.settlement.differenceMinor !== 0 && (
+                      <span>
+                        {` Difference ${formatCurrencyAmount(event.settlement.differenceMinor, event.currencyCode)}.`}
+                      </span>
+                    )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="monthly-report-actions">
         {onOpenTransactions !== undefined && (
           <button
@@ -132,6 +199,37 @@ export function MonthlyTotalsSection({
       )}
     </section>
   );
+}
+
+function mortgageSettlementLabel(status: MortgageCashEvent["settlement"]["status"]): string {
+  const labels: Record<MortgageCashEvent["settlement"]["status"], string> = {
+    unknown: "Payment match unknown",
+    unmatched: "No confirmed payment link",
+    pending: "Payment review pending",
+    booked: "Payment linked",
+    "split-review": "Split payment needs review",
+    "combined-review": "Combined payment needs review",
+    "needs-review": "Payment link needs review",
+  };
+  return labels[status];
+}
+
+function mortgageCoverageLabel(status: MortgageCashEvent["coverage"]["status"]): string {
+  const labels = {
+    complete: "Complete statement coverage",
+    partial: "Partial statement coverage",
+    unknown: "Unknown statement coverage",
+  } as const;
+  return labels[status];
+}
+
+function mortgageCashScopeLabel(status: MortgageCashEvent["cashScope"]["status"]): string {
+  const labels = {
+    full: "Full",
+    partial: "Partial",
+    unknown: "Unknown",
+  } as const;
+  return labels[status];
 }
 
 type MonthlyComparisonState =

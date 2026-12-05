@@ -254,6 +254,28 @@ export interface MortgageEvidenceUndoEvent {
   readonly recordedAtIso: string;
 }
 
+export interface MortgageEvidencePeriodReconciliationEvent {
+  readonly kind: "period-reconciled";
+  readonly id: string;
+  readonly loanId: string;
+  readonly householdId: string;
+  readonly sourceVersionId: string;
+  readonly schedulePeriodKey: string;
+  readonly changeRevision: string;
+  readonly recordedAtIso: string;
+}
+
+export interface MortgageEvidencePeriodReconciliationCandidate {
+  readonly schedulePeriodKey: string;
+  readonly sourceVersionId: string;
+  readonly changeRevision: string;
+}
+
+export interface MortgageEvidencePeriodReconciliationRequest
+  extends MortgageEvidencePeriodReconciliationCandidate {
+  readonly loanId: string;
+}
+
 export type MortgageEvidenceUndoConflict =
   | {
       readonly kind: "loan-change";
@@ -274,6 +296,30 @@ export interface MortgageEvidenceUndoPreview {
   readonly documentRoles: readonly ("details" | "schedule")[];
   readonly schedulePeriodKeys: readonly string[];
   readonly conflicts: readonly MortgageEvidenceUndoConflict[];
+  readonly linkedPayments: readonly {
+    readonly decisionId: string;
+    readonly transactionId: string;
+    readonly accountId: string;
+    readonly accountName: string;
+    readonly periodStartIso: string;
+    readonly periodEndExclusiveIso: string;
+    readonly bookedTransaction: {
+      readonly bookedAtIso: string;
+      readonly amountMinor: number;
+      readonly currencyCode: string | null;
+      readonly merchantRaw: string;
+    } | null;
+    readonly reversal: {
+      readonly reversalOfDecisionId: string;
+      readonly transactionId: string;
+      readonly bookedTransaction: {
+        readonly bookedAtIso: string;
+        readonly amountMinor: number;
+        readonly currencyCode: string | null;
+        readonly merchantRaw: string;
+      } | null;
+    } | null;
+  }[];
   readonly protectedRecordCounts: {
     readonly bookedTransactions: number;
     readonly accountCheckpoints: number;
@@ -318,7 +364,8 @@ export interface MortgageBankRefreshComparison {
 
 export type MortgageEvidenceLifecycleEvent =
   | MortgageEvidenceAcceptanceEvent
-  | MortgageEvidenceUndoEvent;
+  | MortgageEvidenceUndoEvent
+  | MortgageEvidencePeriodReconciliationEvent;
 
 export type MortgageTermComparison =
   | {
@@ -429,6 +476,7 @@ export interface MortgageEvidenceAcceptanceSummary {
   readonly termDifferencesAcknowledged: boolean;
   readonly scheduleValidationStatus: MortgageScheduleValidationResult["status"] | null;
   readonly invalidatedSchedulePeriodKeys: readonly string[];
+  readonly reconciliationCandidates: readonly MortgageEvidencePeriodReconciliationCandidate[];
 }
 
 export type MortgageDocumentPairingResult =

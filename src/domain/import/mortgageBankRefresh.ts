@@ -4,6 +4,7 @@ import type {
   MortgageEvidenceDocumentVersion,
   MortgageScheduleRowEvidence,
 } from "../../shared/mortgageBankEvidence.js";
+import { getMortgageScheduleDueDate } from "./rogalandMortgageHtml.js";
 
 function semanticDocumentKey(document: MortgageEvidenceDocumentVersion): string | null {
   const parsed = document.parsedDocument;
@@ -51,6 +52,7 @@ function semanticDocumentKey(document: MortgageEvidenceDocumentVersion): string 
     },
     rows: parsed.scheduleRows.map((row) => ({
       period: row.period,
+      dueDateIso: getMortgageScheduleDueDate(row),
       sourceFieldHeaderMapping: row.sourceFieldHeaderMapping ?? null,
       principalMinor: row.principalMinor,
       interestMinor: row.interestMinor,

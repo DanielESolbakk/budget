@@ -46,6 +46,8 @@ type LedgerSnapshotReaders = Pick<LocalLedgerDatabase,
   | "listMortgageEvidenceVersions"
   | "listMortgageEvidenceLifecycleEvents"
   | "listMortgageBankLayoutMappings"
+  | "listMortgagePaymentDecisions"
+  | "listMortgageHistoricalPaymentDecisions"
   | "getReportingPeriodRule"
   | "listCategories"
 >;
@@ -387,6 +389,26 @@ export function insertLedgerSnapshot(
     );
   }
 
+  const insertMortgagePaymentDecision = db.prepare(`
+    INSERT INTO mortgage_payment_decisions (sequence, id, household_id, decision_json)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const decision of snapshot.mortgagePaymentDecisions ?? []) {
+    insertMortgagePaymentDecision.run(
+      decision.sequence, decision.id, decision.householdId, JSON.stringify(decision)
+    );
+  }
+
+  const insertHistoricalMortgagePaymentDecision = db.prepare(`
+    INSERT INTO mortgage_historical_payment_decisions (sequence, id, household_id, decision_json)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const decision of snapshot.mortgageHistoricalPaymentDecisions ?? []) {
+    insertHistoricalMortgagePaymentDecision.run(
+      decision.sequence, decision.id, decision.householdId, JSON.stringify(decision)
+    );
+  }
+
   const insertTarget = db.prepare(
     "INSERT INTO monthly_category_targets (year_month, category_id, target_minor) VALUES (?, ?, ?)"
   );
@@ -471,6 +493,8 @@ export function loadLedgerSnapshotData(db: DatabaseSync, readers: LedgerSnapshot
     listMortgageEvidenceVersions,
     listMortgageEvidenceLifecycleEvents,
     listMortgageBankLayoutMappings,
+    listMortgagePaymentDecisions,
+    listMortgageHistoricalPaymentDecisions,
     getReportingPeriodRule,
     listCategories,
   } = readers;
@@ -590,6 +614,8 @@ export function loadLedgerSnapshotData(db: DatabaseSync, readers: LedgerSnapshot
   const mortgageEvidenceVersions = listMortgageEvidenceVersions(householdRow.id);
   const mortgageEvidenceLifecycleEvents = listMortgageEvidenceLifecycleEvents(householdRow.id);
   const mortgageBankLayoutMappings = listMortgageBankLayoutMappings(householdRow.id);
+  const mortgagePaymentDecisions = listMortgagePaymentDecisions(householdRow.id);
+  const mortgageHistoricalPaymentDecisions = listMortgageHistoricalPaymentDecisions(householdRow.id);
   const loanChangeEvents = listLoanChangeEvents(householdRow.id);
   const loanBalanceSnapshots = db.prepare(`
     SELECT id, loan_id, effective_date_iso, amount_minor, currency_code, recorded_at_iso
@@ -710,6 +736,8 @@ export function loadLedgerSnapshotData(db: DatabaseSync, readers: LedgerSnapshot
     mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents,
     mortgageBankLayoutMappings,
+    mortgagePaymentDecisions,
+    mortgageHistoricalPaymentDecisions,
     recurringCommitments,
     recurringCommitmentPaymentLinks,
     recurringCommitmentDecisions,

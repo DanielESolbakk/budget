@@ -1,6 +1,7 @@
 import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import {
   afterAll,
   afterEach,
@@ -278,6 +279,19 @@ describe("Electron channel registration and live ledger wiring", () => {
         ],
       });
       expect(invoke("mortgageImport:listEvidenceSummaries")).toEqual([accepted]);
+      const ledger = createLocalLedgerDatabase({ dbPath });
+      let accountId: string;
+      try {
+        const account = ledger.loadRuntimeMetadata()?.accounts[0];
+        if (account === undefined) throw new Error("Expected the local account.");
+        accountId = account.id;
+      } finally {
+        ledger.close();
+      }
+      expect(invoke("mortgageImport:previewPayments", { loanId: accepted.loanId, accountId }))
+        .toMatchObject({ status: "incomplete", matches: [] });
+      expect(() => invoke("mortgageImport:previewPayments", { loanId: accepted.loanId, accountId: "" }))
+        .toThrow(/accountId/i);
       const undoPreview = getRecord(await invoke("mortgageImport:previewUndo", {
         loanId: accepted.loanId,
       }), "mortgage undo preview");
@@ -297,6 +311,178 @@ describe("Electron channel registration and live ledger wiring", () => {
       else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = dialogSetting;
       if (pathsSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
       else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = pathsSetting;
+    }
+  });
+
+  it("reviews and retains a mortgage payment through trusted IPC", async () => {
+    createHousehold();
+    const ledger = createLocalLedgerDatabase({ dbPath });
+    const metadata = ledger.loadRuntimeMetadata();
+    ledger.close();
+    const account = metadata?.accounts[0];
+    if (metadata === null || account === undefined) throw new Error("Expected the local household and account.");
+    const path = join(directory, "synthetic-payment-schedule.html");
+    writeFileSync(path, `<h1>Nedbetalingsplan</h1>
+      <dl><dt>Inngående saldo</dt><dd>100 000,00</dd><dt>Lånenummer</dt><dd>loan-123</dd>
+        <dt>Lånevaluta</dt><dd>NOK</dd></dl>
+      <table><tr><th>Termin</th><th>Forfallsdato</th><th>Avdrag</th><th>Renter</th>
+        <th>Gebyr</th><th>Terminbeløp</th><th>Restgjeld</th></tr>
+        <tr><td>Januar 2026</td><td>29.01.2026</td><td>1 000,00</td>
+          <td>90,00</td><td>10,00</td><td>1 100,00</td><td>99 000,00</td></tr></table>`, "utf8");
+    const priorDialog = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
+    const priorPaths = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([path]);
+    try {
+      const manual = getRecord(await invoke("transaction:addManual", {
+        householdId: metadata.household.id, accountId: account.id, bookedAtIso: "2026-02-01",
+        amountMinor: -110000, merchantRaw: "Synthetic lender",
+      }), "manual transaction result");
+      const transaction = getRecord(manual["transaction"], "booked transaction");
+      if (typeof transaction["id"] !== "string") throw new Error("Expected a booked transaction id.");
+      const rawLedger = new DatabaseSync(dbPath);
+      try {
+        const updated = rawLedger.prepare(
+          "UPDATE transactions SET source_reference = ?, currency_code = ? WHERE id = ?"
+        ).run("loan-123", "NOK", transaction["id"]);
+        expect(updated.changes).toBe(1);
+      } finally {
+        rawLedger.close();
+      }
+      await invoke("accountCoverage:period:save", {
+        id: "synthetic-coverage", accountId: account.id, startDateIso: "2026-01-26",
+        endDateIso: "2026-02-01", currencyCode: "NOK", sourceName: "Synthetic statement",
+        sourceType: "manual", confirmed: true, confirmedAtIso: "2026-02-02T00:00:00.000Z",
+      });
+      const preview = getRecord(await invoke("mortgageImport:previewFiles", {
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        requestId: "payment-review-request",
+      }), "mortgage import preview");
+      await invoke("mortgageImport:confirmAttachment", { previewId: preview["previewId"] });
+      const accepted = getRecord(await invoke("mortgageImport:acceptPreview", {
+        previewId: preview["previewId"], acceptPartial: true,
+      }), "accepted evidence");
+      const context = { loanId: accepted["loanId"], accountId: account.id };
+      const result = getRecord(invoke("mortgageImport:previewPayments", context), "payment preview");
+      if (!Array.isArray(result["matches"]) || result["matches"].length !== 1) {
+        throw new Error(`Expected a unique payment proposal: ${JSON.stringify(result)}`);
+      }
+      const proposal = result["matches"][0];
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmPayment", {
+        ...context, proposal: { ...proposal, scheduledAmountMinor: 1 },
+      }))).rejects.toThrow(/changed/i);
+      expect(await invoke("mortgageImport:rejectPayment", { ...context, proposal }))
+        .toMatchObject({ action: "reject", transactionId: transaction["id"] });
+      expect(invoke("mortgageImport:previewPayments", context)).toMatchObject({ matches: [] });
+      const secondManual = getRecord(await invoke("transaction:addManual", {
+        householdId: metadata.household.id, accountId: account.id, bookedAtIso: "2026-02-01",
+        amountMinor: -110000, merchantRaw: "Second synthetic lender payment",
+      }), "second manual transaction result");
+      const secondTransaction = getRecord(secondManual["transaction"], "second booked transaction");
+      if (typeof secondTransaction["id"] !== "string") throw new Error("Expected a second transaction id.");
+      const rawSecond = new DatabaseSync(dbPath);
+      try {
+        rawSecond.prepare("UPDATE transactions SET source_reference = ?, currency_code = ? WHERE id = ?")
+          .run("loan-123", "NOK", secondTransaction["id"]);
+      } finally {
+        rawSecond.close();
+      }
+      const secondResult = getRecord(invoke("mortgageImport:previewPayments", context), "second payment preview");
+      if (!Array.isArray(secondResult["matches"]) || secondResult["matches"].length !== 1) {
+        throw new Error(`Expected a second payment proposal: ${JSON.stringify(secondResult)}`);
+      }
+      const secondProposal = secondResult["matches"][0];
+      const decision = getRecord(await invoke("mortgageImport:confirmPayment", {
+        ...context, proposal: secondProposal,
+      }), "payment decision");
+      expect(decision).toMatchObject({ action: "confirm", transactionId: secondTransaction["id"] });
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:reconfirmPayment", {
+        ...context, decisionId: decision["id"], proposal: secondProposal,
+      }))).rejects.toThrow(/changed/i);
+      expect(invoke("mortgageImport:previewPayments", context)).toMatchObject({ matches: [] });
+      expect(await invoke("mortgageImport:unlinkPayment", {
+        loanId: context.loanId, decisionId: decision["id"],
+      })).toMatchObject({ action: "unlink", transactionId: secondTransaction["id"] });
+      expect(invoke("mortgageImport:previewPayments", context)).toMatchObject({ matches: [] });
+      const manualOnly = getRecord(await invoke("transaction:addManual", {
+        householdId: metadata.household.id, accountId: account.id, bookedAtIso: "2026-01-29",
+        amountMinor: -110000, merchantRaw: "Unreferenced lender payment",
+      }), "manual review transaction");
+      const manualTransaction = getRecord(manualOnly["transaction"], "manual review transaction data");
+      if (typeof manualTransaction["id"] !== "string") throw new Error("Expected a transaction id.");
+      const rawManual = new DatabaseSync(dbPath);
+      try {
+        rawManual.prepare("UPDATE transactions SET currency_code = ? WHERE id = ?")
+          .run("NOK", manualTransaction["id"]);
+      } finally {
+        rawManual.close();
+      }
+      const manualPreview = getRecord(invoke("mortgageImport:previewPayments", context), "manual payment preview");
+      if (!Array.isArray(manualPreview["manualCandidates"])) {
+        throw new Error(`Expected manual payment candidates: ${JSON.stringify(manualPreview)}`);
+      }
+      const manualCandidate = manualPreview["manualCandidates"].find(
+        (candidate: { transactionId: string }) => candidate.transactionId === manualTransaction["id"]
+      );
+      if (manualCandidate === undefined) throw new Error("Expected an unreferenced payment candidate.");
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmManualPayment", {
+        ...context, proposal: { ...manualCandidate, bookedAmountMinor: -1 },
+      }))).rejects.toThrow(/changed/i);
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmManualPayment", {
+        ...context, proposal: { ...manualCandidate, previouslyRejected: true },
+      }))).rejects.toThrow(/changed/i);
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmManualPayment", {
+        ...context, proposal: { ...manualCandidate, dueDateIso: null },
+      }))).rejects.toThrow(/changed/i);
+      const manualDecision = getRecord(await invoke("mortgageImport:confirmManualPayment", {
+        ...context, proposal: manualCandidate,
+      }), "manual payment decision");
+      expect(manualDecision)
+        .toMatchObject({ action: "confirm", matchMethod: "manual", transactionId: manualTransaction["id"] });
+      const corrected = new DatabaseSync(dbPath);
+      try {
+        corrected.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+          .run("Corrected lender payment", manualTransaction["id"]);
+      } finally {
+        corrected.close();
+      }
+      const correctedPreview = getRecord(invoke("mortgageImport:previewPayments", context), "corrected payment preview");
+      if (!Array.isArray(correctedPreview["associations"]) || correctedPreview["associations"].length !== 1) {
+        throw new Error("Expected an active association after the correction.");
+      }
+      const correctedAssociation = getRecord(correctedPreview["associations"][0], "corrected payment association");
+      const manualReview = getRecord(correctedAssociation["manualReviewProposal"], "manual review proposal");
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:reconfirmManualPayment", {
+        ...context, decisionId: manualDecision["id"], proposal: { ...manualReview, merchantRaw: "wrong" },
+      }))).rejects.toThrow(/changed/i);
+      const reviewed = getRecord(await invoke("mortgageImport:reconfirmManualPayment", {
+        ...context, decisionId: manualDecision["id"], proposal: manualReview,
+      }), "reviewed payment decision");
+      expect(reviewed)
+        .toMatchObject({ action: "reconfirm", matchMethod: "manual", transactionId: manualTransaction["id"] });
+      const historyContext = { ...context, yearMonth: "2026-01" };
+      expect(invoke("mortgageImport:previewHistoricalPayments", historyContext))
+        .toMatchObject({ candidates: [] });
+      await invoke("mortgageImport:unlinkPayment", { loanId: context.loanId, decisionId: reviewed["id"] });
+      const historyPreview = getRecord(
+        invoke("mortgageImport:previewHistoricalPayments", historyContext), "historical payment preview"
+      );
+      if (!Array.isArray(historyPreview["candidates"]) || historyPreview["candidates"].length !== 1) {
+        throw new Error("Expected one unlinked historical payment.");
+      }
+      const historyCandidate = historyPreview["candidates"][0];
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmHistoricalPayment", {
+        ...historyContext, candidate: { ...historyCandidate, amountMinor: -1 },
+      }))).rejects.toThrow(/changed/i);
+      expect(await invoke("mortgageImport:confirmHistoricalPayment", {
+        ...historyContext, candidate: historyCandidate,
+      })).toMatchObject({ action: "confirm", transactionId: manualTransaction["id"] });
+      expect(invoke("mortgageImport:previewPayments", context)).toMatchObject({ matches: [] });
+    } finally {
+      if (priorDialog === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
+      else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = priorDialog;
+      if (priorPaths === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
+      else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = priorPaths;
     }
   });
 

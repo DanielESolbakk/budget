@@ -278,6 +278,26 @@ export function ensureSchema(
     CREATE INDEX IF NOT EXISTS mortgage_evidence_by_loan_version
       ON mortgage_evidence_versions (loan_id, version_number);
 
+    CREATE TABLE IF NOT EXISTS mortgage_payment_decisions (
+      sequence INTEGER PRIMARY KEY,
+      id TEXT NOT NULL UNIQUE,
+      household_id TEXT NOT NULL,
+      decision_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS mortgage_payment_decisions_by_household
+      ON mortgage_payment_decisions (household_id, sequence);
+
+    CREATE TABLE IF NOT EXISTS mortgage_historical_payment_decisions (
+      sequence INTEGER PRIMARY KEY,
+      id TEXT NOT NULL UNIQUE,
+      household_id TEXT NOT NULL,
+      decision_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS mortgage_historical_payment_decisions_by_household
+      ON mortgage_historical_payment_decisions (household_id, sequence);
+
     CREATE TABLE IF NOT EXISTS loan_change_events (
       id TEXT PRIMARY KEY,
       loan_id TEXT NOT NULL,

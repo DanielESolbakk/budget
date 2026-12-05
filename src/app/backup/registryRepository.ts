@@ -45,6 +45,7 @@ import type {
   MortgageEvidenceVersion,
   MortgageEvidenceAcceptanceEvent,
   MortgageEvidenceLifecycleEvent,
+  MortgageEvidencePeriodReconciliationEvent,
   MortgageEvidenceUndoEvent,
   MortgageEvidenceVersionInput,
   MortgageBankLayoutMapping,
@@ -57,6 +58,8 @@ import {
   validateMortgageEvidenceContinuityDecision,
 } from "../../domain/import/mortgageEvidenceLifecycle.js";
 import { areMortgageEvidenceDocumentsEquivalent } from "../../domain/import/mortgageBankRefresh.js";
+import { getActiveMortgagePaymentDecisions } from "../../domain/import/mortgagePaymentDecisions.js";
+import { createMortgagePaymentDecisionRepository } from "./mortgagePaymentDecisionRepository.js";
 import type { LocalLedgerDatabase } from "./localLedgerContracts.js";
 
 type RegistryRepository = Pick<LocalLedgerDatabase,
@@ -83,6 +86,7 @@ type RegistryRepository = Pick<LocalLedgerDatabase,
   | "getMortgageEvidenceRevision"
   | "appendMortgageEvidenceVersion"
   | "listMortgageEvidenceLifecycleEvents"
+  | "appendMortgageEvidencePeriodReconciliationEvent"
   | "undoMortgageEvidenceVersion"
   | "listMortgageEvidenceVersions"
   | "saveMortgageBankLayoutMapping"
@@ -94,6 +98,16 @@ export function createRegistryRepository(
   fingerprinter: MortgageIdentityFingerprinter
 ): RegistryRepository {
   function getMortgageEvidenceRevision(loanId: string, householdId: string): string | null {
+    const paymentDecisions = createMortgagePaymentDecisionRepository(db)
+      .listMortgagePaymentDecisions(householdId)
+      .filter((decision) => decision.loanId === loanId);
+    const findTransaction = db.prepare("SELECT * FROM transactions WHERE id = ? AND household_id = ?");
+    const linkedTransactions = [...new Set(getActiveMortgagePaymentDecisions(paymentDecisions)
+      .flatMap((decision) => [
+        decision.transactionId,
+        ...(decision.reversalTransactionId === undefined ? [] : [decision.reversalTransactionId]),
+      ]))].sort()
+      .map((transactionId) => findTransaction.get(transactionId, householdId) ?? null);
     const loan = listLoanRecords(householdId).find((candidate) => candidate.id === loanId);
     if (loan !== undefined) {
       return createHash("sha256").update(JSON.stringify({
@@ -102,6 +116,8 @@ export function createRegistryRepository(
         balances: listLoanBalanceSnapshots(loanId),
         changes: listLoanChangeEvents(householdId, loanId),
         lifecycle: listMortgageEvidenceLifecycleEvents(householdId),
+        paymentDecisions,
+        linkedTransactions,
       })).digest("hex");
     }
 
@@ -112,6 +128,8 @@ export function createRegistryRepository(
       kind: "source-only",
       loan: sourceOnlyLoan,
       lifecycle: listMortgageEvidenceLifecycleEvents(householdId),
+      paymentDecisions,
+      linkedTransactions,
     })).digest("hex");
   }
 
@@ -455,6 +473,51 @@ export function createRegistryRepository(
       }
       db.exec("COMMIT");
       return version;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  function appendMortgageEvidencePeriodReconciliationEvent(
+    event: MortgageEvidencePeriodReconciliationEvent,
+    expectedLoanRevision: string,
+    validateCurrent: () => void
+  ): MortgageEvidencePeriodReconciliationEvent {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const currentLoanRevision = getMortgageEvidenceRevision(event.loanId, event.householdId);
+      if (currentLoanRevision === null || currentLoanRevision !== expectedLoanRevision) {
+        throw new Error("Mortgage period changed after review.");
+      }
+
+      const history = listMortgageEvidenceLifecycleEvents(event.householdId, event.loanId);
+      const lifecycle = getMortgageEvidenceLifecycleState(history, event.loanId);
+      const activeAcceptance = history.find((candidate): candidate is MortgageEvidenceAcceptanceEvent =>
+        candidate.kind === "accept" && candidate.id === lifecycle.activeAcceptanceEventId
+      );
+      const version = listMortgageEvidenceVersions(event.householdId, event.loanId)
+        .find((candidate) => candidate.id === event.sourceVersionId);
+      if (
+        event.kind !== "period-reconciled" ||
+        event.id.trim() === "" ||
+        event.householdId.trim() === "" ||
+        event.loanId.trim() === "" ||
+        event.changeRevision.trim() === "" ||
+        !/^(?:\d{4}|\d{4}-(?:0[1-9]|1[0-2]))$/.test(event.schedulePeriodKey) ||
+        !event.recordedAtIso.includes("T") ||
+        Number.isNaN(Date.parse(event.recordedAtIso)) ||
+        activeAcceptance?.versionId !== event.sourceVersionId ||
+        version === undefined ||
+        !activeAcceptance.acceptanceScope.schedulePeriodKeys.includes(event.schedulePeriodKey)
+      ) {
+        throw new Error("Mortgage period changed after review.");
+      }
+
+      validateCurrent();
+      insertMortgageEvidenceLifecycleEvent(event);
+      db.exec("COMMIT");
+      return event;
     } catch (error) {
       db.exec("ROLLBACK");
       throw error;
@@ -1131,6 +1194,7 @@ export function createRegistryRepository(
     getMortgageEvidenceRevision,
     appendMortgageEvidenceVersion,
     listMortgageEvidenceLifecycleEvents,
+    appendMortgageEvidencePeriodReconciliationEvent,
     undoMortgageEvidenceVersion,
     listMortgageEvidenceVersions,
     saveMortgageBankLayoutMapping,

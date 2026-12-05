@@ -109,6 +109,27 @@ describe("mortgage bank refresh comparison", () => {
     })).toBe(false);
   });
 
+  it("retains a new version when the lender changes an explicit payment due date", () => {
+    const source = `<h1>Nedbetalingsplan</h1><table>
+      <tr><th>Termin</th><th>Forfallsdato</th><th>Avdrag</th><th>Renter</th><th>Gebyr</th>
+      <th>Terminbeløp</th><th>Restgjeld</th></tr>
+      <tr><td>Januar 2026</td><td>29.01.2026</td><td>100,00</td><td>100,00</td><td>0,00</td>
+      <td>200,00</td><td>900,00</td></tr></table>`;
+    const document = (html: string, hash: string) => ({
+      role: "schedule" as const,
+      sourceHashSha256: hash.repeat(64),
+      parserVersion: "parser-1",
+      parserLimits: PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
+      parsedDocument: parseRogalandMortgageHtml(html, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS),
+    });
+    const original = document(source, "a");
+    const changed = document(source.replace("29.01.2026", "30.01.2026"), "b");
+    const sameDate = document(source.replace("29.01.2026", "2026-01-29"), "c");
+
+    expect(areMortgageEvidenceDocumentsEquivalent(original, changed)).toBe(false);
+    expect(areMortgageEvidenceDocumentsEquivalent(original, sameDate)).toBe(true);
+  });
+
   it("keeps elapsed periods distinct from lost future coverage when comparable values agree", () => {
     const previous = snapshot("2026-01-01", [
       monthlyRow(2026, 1),

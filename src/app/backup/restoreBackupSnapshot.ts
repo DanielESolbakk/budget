@@ -71,6 +71,9 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     snapshot.metadata.version === "20" ||
     snapshot.metadata.version === "21" ||
     snapshot.metadata.version === "22" ||
+    snapshot.metadata.version === "23" ||
+    snapshot.metadata.version === "24" ||
+    snapshot.metadata.version === "25" ||
     snapshot.metadata.version === SNAPSHOT_VERSION
       ? { categories: snapshot.categories }
       : {}),
@@ -83,6 +86,9 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     snapshot.metadata.version === "20" ||
     snapshot.metadata.version === "21" ||
     snapshot.metadata.version === "22" ||
+    snapshot.metadata.version === "23" ||
+    snapshot.metadata.version === "24" ||
+    snapshot.metadata.version === "25" ||
     snapshot.metadata.version === SNAPSHOT_VERSION
       ? { recoveryHistory: snapshot.recoveryHistory }
       : {}),
@@ -109,6 +115,8 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     mortgageEvidenceVersions: snapshot.mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents: snapshot.mortgageEvidenceLifecycleEvents,
     mortgageBankLayoutMappings: snapshot.mortgageBankLayoutMappings,
+    mortgagePaymentDecisions: snapshot.mortgagePaymentDecisions,
+    mortgageHistoricalPaymentDecisions: snapshot.mortgageHistoricalPaymentDecisions,
     recurringCommitments: snapshot.recurringCommitments,
     recurringCommitmentPaymentLinks: snapshot.recurringCommitmentPaymentLinks,
     recurringCommitmentDecisions: snapshot.recurringCommitmentDecisions,

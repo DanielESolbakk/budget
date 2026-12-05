@@ -162,6 +162,9 @@ describe("mortgage bank refresh recovery", () => {
       const oldFormat = JSON.parse(readFileSync(snapshotPath, "utf8")) as {
         metadata: { version: string };
       };
+      oldFormat.metadata.version = "23";
+      writeFileSync(snapshotPath, JSON.stringify(oldFormat), "utf8");
+      expect(restoreBackupSnapshot({ snapshotPath }).loanChangeEvents).toEqual([original, correction]);
       oldFormat.metadata.version = "22";
       writeFileSync(snapshotPath, JSON.stringify(oldFormat), "utf8");
       expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/loan change/i);

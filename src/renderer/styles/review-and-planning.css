@@ -1869,6 +1869,36 @@ section[aria-label="Payday-period totals"] dd[aria-label="Period net"] {
   white-space: nowrap;
 }
 
+.mortgage-cash-events {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.mortgage-cash-events :is(h3, p) {
+  margin: 0;
+}
+
+.mortgage-cash-event-values {
+  display: grid;
+  flex-shrink: 1;
+  gap: 0.2rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+@media (max-width: 680px) {
+  .mortgage-cash-events .financial-rows li {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.4rem;
+  }
+
+  .mortgage-cash-events .financial-row-value {
+    text-align: left;
+  }
+}
+
 .target-vs-actual-table :is(th, td):not(:first-child) {
   text-align: right;
 }

@@ -2,6 +2,8 @@ import type {
   MortgageEvidenceAcceptanceEvent,
   MortgageEvidenceContinuityDecision,
   MortgageEvidenceLifecycleEvent,
+  MortgageEvidencePeriodReconciliationCandidate,
+  MortgageEvidencePeriodReconciliationEvent,
   MortgageEvidenceUndoConflict,
   MortgageEvidenceVersion,
   MortgageScheduleRowEvidence,
@@ -60,35 +62,102 @@ export function mortgageSchedulePeriodKey(row: MortgageScheduleRowEvidence): str
   return null;
 }
 
-export function getInvalidatedMortgageSchedulePeriodKeys(
+function getMortgageSchedulePeriodInvalidations(
   version: MortgageEvidenceVersion,
   acceptance: MortgageEvidenceAcceptanceEvent,
   changes: ReadonlyArray<ReturnType<typeof getEffectiveLoanChangeRecords>[number]>,
-  replacementEffectiveDateIsos: readonly string[] = []
-): string[] {
+  replacementEffectiveDateIsos: readonly string[]
+): Array<{
+  schedulePeriodKey: string;
+  changeRevision: string;
+  canReconcile: boolean;
+}> {
   const acceptedPeriodKeys = new Set(acceptance.acceptanceScope.schedulePeriodKeys);
-  const invalidatedPeriodKeys = new Set<string>();
+  const invalidations = new Map<string, {
+    schedulePeriodKey: string;
+    changeRevision: string;
+    canReconcile: boolean;
+  }>();
   const scheduleRows = version.documents
     .filter((document) => document.role === "schedule")
     .flatMap((document) => document.parsedDocument.scheduleRows);
 
-  for (const change of changes) {
-    for (const row of scheduleRows) {
-      const periodKey = mortgageSchedulePeriodKey(row);
-      if (periodKey === null || !acceptedPeriodKeys.has(periodKey)) continue;
-      const affected = getLoanChangeAffectedPeriodIndices([row.period], change.effectiveDateIso);
-      if (affected.affectedPeriodIndices.includes(0)) invalidatedPeriodKeys.add(periodKey);
-    }
+  for (const row of scheduleRows) {
+    const schedulePeriodKey = mortgageSchedulePeriodKey(row);
+    if (schedulePeriodKey === null || !acceptedPeriodKeys.has(schedulePeriodKey)) continue;
+    const period = [row.period];
+    const affectingChanges = changes.filter((change) =>
+      getLoanChangeAffectedPeriodIndices(period, change.effectiveDateIso).affectedPeriodIndices.includes(0)
+    );
+    const affectingReplacementDates = replacementEffectiveDateIsos.filter((date) =>
+      getLoanChangeAffectedPeriodIndices(period, date).affectedPeriodIndices.includes(0)
+    ).sort((left, right) => left.localeCompare(right));
+    if (affectingChanges.length === 0 && affectingReplacementDates.length === 0) continue;
+
+    const changeRevision = JSON.stringify({
+      sourceVersionId: version.id,
+      acceptanceEventId: acceptance.id,
+      schedulePeriodKey,
+      changes: affectingChanges.map((change) => ({
+        id: change.id,
+        effectiveDateIso: change.effectiveDateIso,
+      })),
+      replacementEffectiveDateIsos: affectingReplacementDates,
+    });
+    const sourceDate = version.sourceAsOfDateIso;
+    const canReconcile = sourceDate !== null &&
+      affectingChanges.every((change) => sourceDate > change.effectiveDateIso) &&
+      affectingReplacementDates.every((date) => sourceDate > date);
+    invalidations.set(schedulePeriodKey, { schedulePeriodKey, changeRevision, canReconcile });
   }
-  for (const effectiveDateIso of replacementEffectiveDateIsos) {
-    for (const row of scheduleRows) {
-      const periodKey = mortgageSchedulePeriodKey(row);
-      if (periodKey === null || !acceptedPeriodKeys.has(periodKey)) continue;
-      const affected = getLoanChangeAffectedPeriodIndices([row.period], effectiveDateIso);
-      if (affected.affectedPeriodIndices.includes(0)) invalidatedPeriodKeys.add(periodKey);
-    }
-  }
-  return [...invalidatedPeriodKeys].sort((left, right) => left.localeCompare(right));
+  return [...invalidations.values()].sort((left, right) =>
+    left.schedulePeriodKey.localeCompare(right.schedulePeriodKey)
+  );
+}
+
+function isMortgageSchedulePeriodReconciled(
+  invalidation: { readonly schedulePeriodKey: string; readonly changeRevision: string },
+  version: MortgageEvidenceVersion,
+  reconciliations: readonly MortgageEvidencePeriodReconciliationEvent[]
+): boolean {
+  return reconciliations.some((event) =>
+    event.sourceVersionId === version.id &&
+    event.schedulePeriodKey === invalidation.schedulePeriodKey &&
+    event.changeRevision === invalidation.changeRevision
+  );
+}
+
+export function getMortgageSchedulePeriodReconciliationCandidates(
+  version: MortgageEvidenceVersion,
+  acceptance: MortgageEvidenceAcceptanceEvent,
+  changes: ReadonlyArray<ReturnType<typeof getEffectiveLoanChangeRecords>[number]>,
+  replacementEffectiveDateIsos: readonly string[] = [],
+  reconciliations: readonly MortgageEvidencePeriodReconciliationEvent[] = []
+): MortgageEvidencePeriodReconciliationCandidate[] {
+  return getMortgageSchedulePeriodInvalidations(
+    version, acceptance, changes, replacementEffectiveDateIsos
+  ).filter((invalidation) =>
+    invalidation.canReconcile &&
+    !isMortgageSchedulePeriodReconciled(invalidation, version, reconciliations)
+  ).map((invalidation) => ({
+    schedulePeriodKey: invalidation.schedulePeriodKey,
+    sourceVersionId: version.id,
+    changeRevision: invalidation.changeRevision,
+  }));
+}
+
+export function getInvalidatedMortgageSchedulePeriodKeys(
+  version: MortgageEvidenceVersion,
+  acceptance: MortgageEvidenceAcceptanceEvent,
+  changes: ReadonlyArray<ReturnType<typeof getEffectiveLoanChangeRecords>[number]>,
+  replacementEffectiveDateIsos: readonly string[] = [],
+  reconciliations: readonly MortgageEvidencePeriodReconciliationEvent[] = []
+): string[] {
+  return getMortgageSchedulePeriodInvalidations(
+    version, acceptance, changes, replacementEffectiveDateIsos
+  ).filter((invalidation) =>
+    !isMortgageSchedulePeriodReconciled(invalidation, version, reconciliations)
+  ).map((invalidation) => invalidation.schedulePeriodKey);
 }
 
 export function getMortgageUndoConflicts(
@@ -165,6 +234,7 @@ export function getMortgageEvidenceLifecycleState(
       continue;
     }
 
+    if (event.kind !== "undo") continue;
     if (
       event.targetAcceptanceEventId !== activeAcceptanceEventId ||
       undoneAcceptanceEventIds.includes(event.targetAcceptanceEventId)
