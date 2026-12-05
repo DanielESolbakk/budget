@@ -476,6 +476,7 @@ export interface MortgageEvidenceAcceptanceSummary {
   readonly termDifferencesAcknowledged: boolean;
   readonly scheduleValidationStatus: MortgageScheduleValidationResult["status"] | null;
   readonly invalidatedSchedulePeriodKeys: readonly string[];
+  readonly retiredSchedulePeriodKeys: readonly string[];
   readonly reconciliationCandidates: readonly MortgageEvidencePeriodReconciliationCandidate[];
 }
 

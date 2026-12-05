@@ -1192,7 +1192,7 @@ export function LoanMortgageImportPanel({
                         <li key={schedulePeriodKey}>
                           <p>Bank period {schedulePeriodKey} needs review.</p>
                           {candidate === undefined ? (
-                            <p>Import evidence dated after the recorded change before reconciling this period.</p>
+                            <p>This period cannot currently be confirmed. Review the loan change and bank evidence.</p>
                           ) : (
                             <button
                               type="button"
@@ -1206,6 +1206,16 @@ export function LoanMortgageImportPanel({
                       );
                     })}
                   </ul>
+                </section>
+              )}
+              {activeEvidence.retiredSchedulePeriodKeys.length > 0 && (
+                <section aria-label="Retired mortgage periods">
+                  <h5>Retired bank periods</h5>
+                  <p>
+                    These periods follow a recorded loan closure or replacement and are not active
+                    obligations: {activeEvidence.retiredSchedulePeriodKeys.join(", ")}.
+                    Recorded payments and bank evidence are preserved.
+                  </p>
                 </section>
               )}
               {undoStatus !== null && <p role="status">{undoStatus}</p>}

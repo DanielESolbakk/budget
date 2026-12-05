@@ -6,6 +6,76 @@ import type { BudgetApi } from "../../src/renderer/preload.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { mortgageObligationId } from "../../src/shared/mortgageCashEvents.js";
 
+test("loan closure retires later bank periods and a correction restores their validity", async ({
+  appShell,
+  electronApp,
+  window,
+}) => {
+  await window.setViewportSize({ width: 390, height: 844 });
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Closure mortgage", principal: "100000", annualInterestRate: "5",
+    termYears: "25", paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, [
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ]);
+  const loan = loans.loan("Closure mortgage");
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  await window.getByRole("region", {
+    name: "Mortgage evidence import for Closure mortgage", exact: true,
+  }).getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Closure mortgage", exact: true,
+  });
+  await preview.getByRole("button", {
+    name: "Confirm attachment to Closure mortgage", exact: true,
+  }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+
+  const changes = loan.getByRole("region", {
+    name: "Real-world loan changes for Closure mortgage", exact: true,
+  });
+  await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  const form = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
+  await form.getByLabel("Effective date", { exact: true }).fill("2026-11-15");
+  await form.getByLabel("Change type", { exact: true }).selectOption("early-payoff");
+  await form.getByRole("button", { name: "Save loan change", exact: true }).click();
+  const review = loan.getByRole("region", { name: "Mortgage periods needing reconciliation", exact: true });
+  const retired = loan.getByRole("region", { name: "Retired mortgage periods", exact: true });
+  await expect(review).toContainText("2026-11");
+  await expect(review.getByRole("button", { name: /Confirm reviewed period/ })).toHaveCount(0);
+  await expect(retired).toContainText("2026-12");
+  await expect(retired).toContainText("not active obligations");
+
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Closure mortgage");
+  const reloaded = loans.loan("Closure mortgage");
+  await expect(reloaded.getByRole("region", { name: "Retired mortgage periods" })).toContainText("2026-12");
+  const reloadedChanges = reloaded.getByRole("region", {
+    name: "Real-world loan changes for Closure mortgage", exact: true,
+  });
+  await reloadedChanges.getByRole("button", {
+    name: "Correct early payoff effective 2026-11-15", exact: true,
+  }).click();
+  const correction = reloadedChanges.getByRole("form", {
+    name: "Correct real-world loan change", exact: true,
+  });
+  await correction.getByLabel("Correction action", { exact: true }).selectOption("void");
+  await correction.getByRole("button", { name: "Append correction", exact: true }).click();
+  await expect(reloaded.getByRole("region", { name: "Retired mortgage periods" })).toHaveCount(0);
+  await expect(reloaded.getByRole("region", { name: "Mortgage periods needing reconciliation" })).toHaveCount(0);
+  await expect(reloadedChanges).toContainText("Early payoff effective 2026-11-15");
+});
+
 test("refresh preview compares changed periods and requires an explicit continuity decision", async ({
   appShell,
   databasePath,

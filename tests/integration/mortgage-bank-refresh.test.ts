@@ -715,7 +715,7 @@ describe("mortgage bank refresh recovery", () => {
       );
       expect(service.listEvidenceSummaries()
         .find((summary) => summary.loanId === "loan-original" && summary.isActive)
-        ?.invalidatedSchedulePeriodKeys).toEqual(["2026-12"]);
+        ?.retiredSchedulePeriodKeys).toEqual(["2026-12"]);
       expect(service.listEvidenceSummaries()
         .find((summary) => summary.loanId === "loan-original" && summary.isActive)
         ?.monthlyObligationIdentities).toEqual([
@@ -737,15 +737,21 @@ describe("mortgage bank refresh recovery", () => {
           },
         }));
 
+      const predecessorUndo = service.previewUndo("loan-original");
+      expect(predecessorUndo.conflicts).toEqual([]);
+      service.confirmUndo(predecessorUndo.previewId);
+      expect(service.listEvidenceSummaries()
+        .find((summary) => summary.loanId === "loan-original" && summary.isActive))
+        .toMatchObject({
+          versionNumber: 1,
+          retiredSchedulePeriodKeys: ["2026-12"],
+          monthlyObligationIdentities: [{ loanId: "loan-original", year: 2026, month: 11 }],
+        });
       const staleOriginalUndo = service.previewUndo("loan-original");
-      expect(staleOriginalUndo.conflicts).toEqual([{
-        kind: "predecessor-invalid",
-        periodKeys: ["2026-12"],
-      }]);
       service.confirmUndo(service.previewUndo("loan-replacement").previewId);
       expect(service.listEvidenceSummaries()
         .find((summary) => summary.loanId === "loan-original" && summary.isActive)
-        ?.invalidatedSchedulePeriodKeys).toEqual([]);
+        ?.retiredSchedulePeriodKeys).toEqual([]);
       expect(service.listEvidenceSummaries()
         .find((summary) => summary.loanId === "loan-original" && summary.isActive)
         ?.monthlyObligationIdentities).toEqual([

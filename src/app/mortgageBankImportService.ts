@@ -56,6 +56,7 @@ import {
   getActiveMortgageReplacementEffectiveDates,
   getMortgageEvidenceLifecycleState,
   getInvalidatedMortgageSchedulePeriodKeys,
+  getRetiredMortgageSchedulePeriodKeys,
   getMortgageSchedulePeriodReconciliationCandidates,
   getMortgageUndoConflicts,
   mortgageSchedulePeriodKey,
@@ -255,9 +256,10 @@ export function createMortgageEvidenceAcceptanceSummary(
   version: MortgageEvidenceVersion,
   invalidatedSchedulePeriodKeys: readonly string[] = [],
   isActive = true,
-  reconciliationCandidates: readonly MortgageEvidencePeriodReconciliationCandidate[] = []
+  reconciliationCandidates: readonly MortgageEvidencePeriodReconciliationCandidate[] = [],
+  retiredSchedulePeriodKeys: readonly string[] = []
 ): MortgageEvidenceAcceptanceSummary {
-  const invalidatedPeriodKeys = new Set(invalidatedSchedulePeriodKeys);
+  const invalidatedPeriodKeys = new Set([...invalidatedSchedulePeriodKeys, ...retiredSchedulePeriodKeys]);
   const acceptedSchedulePeriodKeys = new Set(
     getMortgageScheduleAcceptanceScope(version.documents, version.scheduleValidation)
       .acceptedSchedulePeriodKeys
@@ -300,6 +302,7 @@ export function createMortgageEvidenceAcceptanceSummary(
     termDifferencesAcknowledged: version.termDifferencesAcknowledged,
     scheduleValidationStatus: version.scheduleValidation?.status ?? null,
     invalidatedSchedulePeriodKeys,
+    retiredSchedulePeriodKeys,
     reconciliationCandidates,
   };
 }
@@ -2446,11 +2449,17 @@ export function createMortgageBankImportService(
             replacementEffectiveDateIsos,
             reconciliationEvents
           );
+      const retiredSchedulePeriodKeys = acceptance === undefined
+        ? []
+        : getRetiredMortgageSchedulePeriodKeys(
+            version, acceptance, effectiveChanges, replacementEffectiveDateIsos
+          );
       return createMortgageEvidenceAcceptanceSummary(
         version,
         invalidatedSchedulePeriodKeys,
         lifecycleState.selectedVersionId === version.id,
-        reconciliationCandidates
+        reconciliationCandidates,
+        retiredSchedulePeriodKeys
       );
     });
   }
