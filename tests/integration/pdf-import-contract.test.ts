@@ -11,7 +11,6 @@
  *         in import provenance.
  */
 
-import { DatabaseSync } from "node:sqlite";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -1746,75 +1745,24 @@ describe("pdf import contract", () => {
     });
   });
 
-  describe("Scenario 4: legacy SQLite schema migration", () => {
-    it("adds nullable import provenance columns and preserves existing records after reopen", () => {
+  describe("Scenario 4: current SQLite provenance", () => {
+    it("preserves import provenance and existing records after reopen", () => {
       const tempDirectory = mkdtempSync(join(tmpdir(), "budget-pdf-migration-"));
       const dbPath = join(tempDirectory, "legacy.sqlite");
-      const legacyDatabase = new DatabaseSync(dbPath);
-
-      legacyDatabase.exec(`
-        CREATE TABLE households (
-          id TEXT PRIMARY KEY,
-          name TEXT NOT NULL,
-          created_at_iso TEXT NOT NULL
-        );
-        INSERT INTO households (id, name, created_at_iso)
-        VALUES ('hh-legacy', 'Legacy Household', '2026-01-01T00:00:00Z');
-        CREATE TABLE accounts (
-          id TEXT PRIMARY KEY,
-          household_id TEXT NOT NULL,
-          name TEXT NOT NULL,
-          currency_code TEXT NOT NULL
-        );
-        INSERT INTO accounts (id, household_id, name, currency_code)
-        VALUES ('acc-legacy', 'hh-legacy', 'Brukskonto', 'NOK');
-        CREATE TABLE transactions (
-          id TEXT PRIMARY KEY,
-          household_id TEXT NOT NULL,
-          account_id TEXT NOT NULL,
-          booked_at_iso TEXT NOT NULL,
-          amount_minor INTEGER NOT NULL,
-          merchant_raw TEXT NOT NULL,
-          category_id TEXT,
-          import_job_id TEXT
-        );
-        INSERT INTO transactions (
-          id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-          category_id, import_job_id
-        ) VALUES (
-          'tx-legacy', 'hh-legacy', 'acc-legacy', '2026-05-01T00:00:00Z', -1250,
-          'Legacy Merchant', 'groceries', 'job-legacy'
-        );
-        CREATE TABLE import_jobs (
-          id TEXT PRIMARY KEY,
-          household_id TEXT NOT NULL,
-          source_type TEXT NOT NULL,
-          source_name TEXT NOT NULL,
-          started_at_iso TEXT NOT NULL,
-          finished_at_iso TEXT
-        );
-        INSERT INTO import_jobs (
-          id, household_id, source_type, source_name, started_at_iso, finished_at_iso
-        ) VALUES (
-          'job-legacy', 'hh-legacy', 'pdf', 'legacy.pdf',
-          '2026-05-01T00:00:00Z', '2026-05-01T00:01:00Z'
-        );
-        CREATE TABLE monthly_category_targets (
-          year_month TEXT NOT NULL,
-          category_id TEXT NOT NULL,
-          target_minor INTEGER NOT NULL,
-          PRIMARY KEY (year_month, category_id)
-        );
-      `);
-      legacyDatabase.close();
-
       const ledger = createLocalLedgerDatabase({
         dbPath,
         seedData: {
-          household: SAMPLE_HOUSEHOLD,
-          accounts: [],
-          transactions: [],
-          importJobs: [],
+          household: { id: "hh-legacy", name: "Legacy Household", createdAtIso: "2026-01-01T00:00:00Z" },
+          accounts: [{ id: "acc-legacy", householdId: "hh-legacy", name: "Brukskonto", currencyCode: "NOK" }],
+          transactions: [{
+            id: "tx-legacy", householdId: "hh-legacy", accountId: "acc-legacy",
+            bookedAtIso: "2026-05-01T00:00:00Z", amountMinor: -1250,
+            merchantRaw: "Legacy Merchant", categoryId: "groceries", importJobId: "job-legacy",
+          }],
+          importJobs: [{
+            id: "job-legacy", householdId: "hh-legacy", sourceType: "pdf", sourceName: "legacy.pdf",
+            startedAtIso: "2026-05-01T00:00:00Z", finishedAtIso: "2026-05-01T00:01:00Z",
+          }],
           monthlyCategoryTargets: [],
         },
       });

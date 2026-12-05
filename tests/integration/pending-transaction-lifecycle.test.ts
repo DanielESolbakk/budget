@@ -414,7 +414,7 @@ describe("pending transaction lifecycle persistence", () => {
     }
   });
 
-  it("migrates a pre-pending SQLite ledger without losing booked transactions", () => {
+  it("rejects a pre-pending SQLite ledger without changing booked transactions", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-pending-migration-"));
     const dbPath = join(directory, "legacy.sqlite");
     const legacyDatabase = new DatabaseSync(dbPath);
@@ -451,59 +451,19 @@ describe("pending transaction lifecycle persistence", () => {
       );
     `);
     legacyDatabase.close();
-    const ledger = createLocalLedgerDatabase({ dbPath });
-
     try {
-      const existing = ledger.getTransactionsForMonth("hh-pending", "2026-05");
-      expect(existing).toMatchObject([
-        {
-          id: "legacy-booked",
-          amountMinor: -5000,
-          merchantRaw: "SYNTHETIC LEGACY TRANSACTION",
-        },
-      ]);
-
-      const response = runCsvImportWorkflow(
-        {
-          rows: [
-            {
-              "Utført dato": "29.05.2026",
-              "Bokført dato": "",
-              Beskrivelse: "SYNTHETIC MIGRATED PENDING",
-              "Beløp inn": "",
-              "Beløp ut": "12.34",
-              Valuta: "NOK",
-              Status: "Reservert",
-              "Melding/KID/Fakt.nr": "REF-MIGRATED-001",
-            },
-          ],
-          filePath: "synthetic-pending.csv",
-          householdId: "hh-pending",
-          accountId: "acc-pending",
-          importJobId: "job-migrated-pending",
-          startedAtIso: "2026-05-29T00:00:00Z",
-          finishedAtIso: "2026-05-29T00:00:01Z",
-          sourceIdentity: "synthetic-migrated-pending",
-          sourceScope: "synthetic-migrated-pending",
-        },
-        {
-          categoryRules: new Map(),
-          loadLedgerSnapshotData: ledger.loadLedgerSnapshotData,
-          getImportedTransactionsForSource: ledger.getImportedTransactionsForSource,
-          appendImportJobAndTransactions: ledger.appendImportJobAndTransactions,
-          getTransactionsForImportJob: ledger.getTransactionsForImportJob,
-        }
-      );
-
-      expect(response).toMatchObject({ ok: true, transactionCount: 0, pendingCount: 1 });
-      expect(ledger.getTransactionsForMonth("hh-pending", "2026-05")).toMatchObject([
-        expect.objectContaining({ id: "legacy-booked", amountMinor: -5000 }),
-      ]);
-      expect(ledger.listPendingTransactionObservations("hh-pending")).toMatchObject([
-        { sourceReference: "REF-MIGRATED-001", status: "reserved" },
-      ]);
+      expect(() => createLocalLedgerDatabase({ dbPath })).toThrow(/incompatible|unsupported/i);
+      const inspection = new DatabaseSync(dbPath);
+      try {
+        expect(inspection.prepare("SELECT id, amount_minor, merchant_raw FROM transactions").all())
+          .toEqual([{ id: "legacy-booked", amount_minor: -5000, merchant_raw: "SYNTHETIC LEGACY TRANSACTION" }]);
+        expect(inspection.prepare(
+          "SELECT name FROM sqlite_schema WHERE name = 'pending_transaction_observations'"
+        ).get()).toBeUndefined();
+      } finally {
+        inspection.close();
+      }
     } finally {
-      ledger.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });

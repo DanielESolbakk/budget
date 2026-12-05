@@ -7,6 +7,7 @@ import {
 } from "../../src/shared/accountLifecycle.js";
 import type { LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
+import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 export function registerSetupChannels({
   ipcMain,
   assertTrustedRenderer,
@@ -47,6 +48,7 @@ export function registerSetupChannels({
   ipcMain.handle("account:create", (event, input: unknown): Promise<Account> => {
     assertTrustedRenderer(event);
     const accountInput = normalizeAccountInput(input);
+    assertCurrencyAvailable(accountInput.currencyCode);
     return ledgerOperationCoordinator.runExclusive(() => {
       if (!localLedgerDatabase.hasHousehold()) {
         throw new Error("Create the household before adding an account.");
@@ -79,6 +81,7 @@ export function registerSetupChannels({
       accountId: parseNonEmptyString(record.accountId, "accountId"),
       ...normalizeAccountInput(record),
     };
+    assertCurrencyAvailable(validated.currencyCode);
     return ledgerOperationCoordinator.runExclusive(() => {
       const account = accountLifecycleService.updateAccount(validated);
       const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
@@ -123,6 +126,7 @@ export function registerSetupChannels({
   ipcMain.handle("setup:create", (event, input: unknown): void => {
     assertTrustedRenderer(event);
     const setupInput = normalizeHouseholdSetupInput(input);
+    assertCurrencyAvailable(setupInput.currencyCode);
     localLedgerDatabase.createInitialHouseholdAndAccount(setupInput);
     const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
     if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);

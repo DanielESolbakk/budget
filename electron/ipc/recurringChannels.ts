@@ -1,4 +1,5 @@
 import type { RecurringCommitment } from "../../src/domain/types.js";
+import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
 import type { LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString, parseRecurringCommitmentInput, parseRecurringCommitmentPaymentLinkInput } from "./validation.js";
 export function registerRecurringChannels({
@@ -25,6 +26,7 @@ export function registerRecurringChannels({
   ipcMain.handle("recurringCommitment:create", (event, input: unknown): Promise<RecurringCommitment> => {
     assertTrustedRenderer(event);
     const validated = parseRecurringCommitmentInput(input);
+    assertStoredCurrenciesAvailable(validated);
     return ledgerOperationCoordinator.runExclusive(() => recurringCommitmentService.create(validated));
   });
 
@@ -36,6 +38,7 @@ export function registerRecurringChannels({
     const record = input as Record<string, unknown>;
     const commitmentId = parseNonEmptyString(record.commitmentId, "commitmentId");
     const validated = parseRecurringCommitmentInput(record.input);
+    assertStoredCurrenciesAvailable(validated);
     return ledgerOperationCoordinator.runExclusive(() =>
       recurringCommitmentService.update(commitmentId, validated)
     );

@@ -9,6 +9,7 @@ import {
 import { pathToFileURL } from "node:url";
 import { join } from "path";
 import { createLocalLedgerDatabase } from "../src/app/backup/localLedgerSqlite.js";
+import { assertStoredCurrenciesAvailable } from "../src/shared/currencyReleaseGate.js";
 import { createAccountLifecycleService } from "../src/app/accountLifecycleService.js";
 import { createCategoryManagementService } from "../src/app/categoryManagementService.js";
 import { createCashflowScenarioService } from "../src/app/cashflowScenarioService.js";
@@ -167,6 +168,7 @@ function createMainRuntime(): MainRuntime {
         }
       : {}),
     mortgageIdentityFingerprinter,
+    assertExistingSnapshot: assertStoredCurrenciesAvailable,
   });
   return {
     localLedgerDatabase,

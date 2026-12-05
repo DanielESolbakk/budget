@@ -13,6 +13,7 @@ import { validateCashflowScenarioRequest } from "../../src/domain/forecast/cashf
 import { validateExchangeRate } from "../../src/domain/money/exchangeRates.js";
 import { isCurrencyCode, validateMonthlyCategoryTargetInput } from "../../src/domain/types.js";
 import { validateReportingPeriodRule } from "../../src/shared/applicationPreferences.js";
+import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
 import type { LedgerChannelContext } from "./context.js";
 import {
   parseAccountBalanceCheckpointInput,
@@ -97,6 +98,7 @@ export function registerReportsChannels({
   ipcMain.handle("cashflowScenario:evaluate", (event, input: unknown) => {
     assertTrustedRenderer(event);
     const request: CashflowScenarioRequest = validateCashflowScenarioRequest(input);
+    assertStoredCurrenciesAvailable(request);
     return cashflowScenarioService.getScenario(request);
   });
 
@@ -135,6 +137,7 @@ export function registerReportsChannels({
   ipcMain.handle("exchangeRate:record", (event, input: unknown) => {
     assertTrustedRenderer(event);
     const rate = validateExchangeRate(input);
+    assertStoredCurrenciesAvailable(rate);
     return ledgerOperationCoordinator.runExclusive(() => {
       localLedgerDatabase.upsertExchangeRate(rate);
       return rate;
@@ -153,6 +156,7 @@ export function registerReportsChannels({
       throw new Error("Exchange rate import requires a CSV file.");
     }
     const rates = parseExchangeRateCsv(await readFile(filePath, "utf8"), basename(filePath));
+    assertStoredCurrenciesAvailable(rates);
     return ledgerOperationCoordinator.runExclusive(() => {
       localLedgerDatabase.upsertExchangeRates(rates);
       return rates;

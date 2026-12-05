@@ -12,8 +12,8 @@ import { createReportingPreferencesRepository } from "./reportingPreferencesRepo
 import { createCategoryRepository } from "./categoryRepository.js";
 import { ensureSchema } from "./ledgerSchema.js";
 import { insertLedgerSnapshot, loadLedgerSnapshotData as readLedgerSnapshot } from "./ledgerSnapshot.js";
-import { randomBytes, randomUUID } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { closeSync, fstatSync, mkdirSync, openSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { normalizeHouseholdSetupInput } from "../onboarding/householdSetup.js";
@@ -45,6 +45,7 @@ interface CreateLocalLedgerDatabaseOptions {
   dbPath?: string;
   seedData?: LocalLedgerSeedData;
   mortgageIdentityFingerprinter?: MortgageIdentityFingerprinter;
+  assertExistingSnapshot?: (snapshot: LedgerSnapshotData) => void;
 }
 
 let testMortgageIdentityFingerprinter: MortgageIdentityFingerprinter | undefined;
@@ -59,6 +60,83 @@ function getTestMortgageIdentityFingerprinter(): MortgageIdentityFingerprinter {
 
 function defaultLocalDatabasePath(): string {
   return process.env.BUDGET_DB_PATH ?? join(process.cwd(), "data", "local", "budget.sqlite");
+}
+
+const LEDGER_APPLICATION_ID = 0x42554447;
+const LEDGER_GENERATION = 1;
+const INCOMPATIBLE_LEDGER_MESSAGE =
+  "Incompatible or unsupported ledger database format. The existing file was not modified. " +
+  "To start fresh, choose a different database path or move the existing file yourself.";
+
+function ledgerSchemaHash(db: DatabaseSync): string {
+  const rows = db.prepare(`
+    SELECT type, name, tbl_name, sql FROM sqlite_schema
+    WHERE type IN ('table', 'index', 'view')
+      AND name NOT LIKE 'sqlite_%' AND name != 'ledger_format'
+    ORDER BY type, name
+  `).all();
+  return createHash("sha256").update(JSON.stringify(rows)).digest("hex");
+}
+
+function assertCompatibleLedger(db: DatabaseSync): void {
+  const applicationId = db.prepare("PRAGMA application_id").get()?.application_id;
+  const generation = db.prepare("PRAGMA user_version").get()?.user_version;
+  const formatTable = db.prepare(
+    "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'ledger_format'"
+  ).get();
+  if (applicationId !== LEDGER_APPLICATION_ID || generation !== LEDGER_GENERATION ||
+      formatTable === undefined) {
+    throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
+  }
+  const format = db.prepare("SELECT schema_hash FROM ledger_format").get();
+  if (format?.schema_hash !== ledgerSchemaHash(db)) {
+    throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
+  }
+}
+
+function reserveNewLedger(dbPath: string): number | undefined {
+  try {
+    return openSync(dbPath, "wx");
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") return undefined;
+    throw error;
+  }
+}
+
+function openReservedLedger(dbPath: string, reservation: number | undefined): DatabaseSync {
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(dbPath);
+    if (reservation !== undefined) {
+      const reservedFile = fstatSync(reservation, { bigint: true });
+      const openedPath = statSync(dbPath, { bigint: true });
+      if (reservedFile.dev !== openedPath.dev || reservedFile.ino !== openedPath.ino) {
+        throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
+      }
+      db.exec("PRAGMA busy_timeout = 5000");
+    }
+    return db;
+  } catch (error) {
+    db?.close();
+    throw error;
+  } finally {
+    if (reservation !== undefined) closeSync(reservation);
+  }
+}
+
+function assertExistingSnapshot(
+  db: DatabaseSync,
+  fingerprinter: MortgageIdentityFingerprinter,
+  assertion: ((snapshot: LedgerSnapshotData) => void) | undefined
+): void {
+  if (assertion === undefined || !hasHousehold(db)) return;
+  assertion(readLedgerSnapshot(db, {
+    ...createRegistryRepository(db, fingerprinter),
+    ...createMortgagePaymentDecisionRepository(db),
+    ...createExchangeRateRepository(db),
+    ...createReportingPreferencesRepository(db),
+    ...createCategoryRepository(db),
+  }, { omitReportingPeriodRule: true }));
 }
 
 function seedIfEmpty(
@@ -327,10 +405,45 @@ export function createLocalLedgerDatabase(
   const dbPath = options.dbPath ?? defaultLocalDatabasePath();
   mkdirSync(dirname(dbPath), { recursive: true });
 
-  const db = new DatabaseSync(dbPath);
+  const reservation = reserveNewLedger(dbPath);
+  const isNewLedger = reservation !== undefined;
+  if (!isNewLedger) {
+    let readOnly: DatabaseSync | undefined;
+    try {
+      readOnly = new DatabaseSync(dbPath, { readOnly: true });
+      assertCompatibleLedger(readOnly);
+      assertExistingSnapshot(readOnly, mortgageIdentityFingerprinter, options.assertExistingSnapshot);
+    } catch (error) {
+      if (error instanceof Error && "errcode" in error && typeof error.errcode === "number" &&
+        ((error.errcode & 0xff) === 11 || (error.errcode & 0xff) === 26)) {
+        throw new Error(INCOMPATIBLE_LEDGER_MESSAGE, { cause: error });
+      }
+      throw error;
+    } finally {
+      readOnly?.close();
+    }
+  }
+  const db = openReservedLedger(dbPath, reservation);
   const { listCategories, seedCategories, createCategoryRecord, updateCategoryRecordLabel } = createCategoryRepository(db);
   try {
+    if (!isNewLedger) {
+      assertCompatibleLedger(db);
+      assertExistingSnapshot(db, mortgageIdentityFingerprinter, options.assertExistingSnapshot);
+    }
     ensureSchema(db, mortgageIdentityFingerprinter);
+    if (isNewLedger) {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        db.exec("CREATE TABLE ledger_format (schema_hash TEXT NOT NULL)");
+        db.prepare("INSERT INTO ledger_format (schema_hash) VALUES (?)").run(ledgerSchemaHash(db));
+        db.exec(`PRAGMA application_id = ${LEDGER_APPLICATION_ID};
+          PRAGMA user_version = ${LEDGER_GENERATION};
+          COMMIT;`);
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    }
     if (options.seedData !== undefined) {
       seedIfEmpty(db, options.seedData, mortgageIdentityFingerprinter);
     }
@@ -351,6 +464,7 @@ export function createLocalLedgerDatabase(
       db.exec("ROLLBACK");
       throw error;
     }
+    if (isNewLedger) db.exec("PRAGMA busy_timeout = 0");
   } catch (error) {
     db.close();
     throw error;

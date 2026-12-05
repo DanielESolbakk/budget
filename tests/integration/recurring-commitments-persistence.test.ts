@@ -874,7 +874,7 @@ describe("recurring commitments in backup snapshots", () => {
     }
   });
 
-  it("restores version 9 snapshots with empty recurring collections", () => {
+  it("rejects version 9 snapshots without recurring collections", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-recurring-legacy-backup-"));
     const snapshotPath = join(directory, "legacy-backup.json");
     const snapshot = buildBackupSnapshot({
@@ -896,11 +896,7 @@ describe("recurring commitments in backup snapshots", () => {
     try {
       writeFileSync(snapshotPath, `${JSON.stringify(legacySnapshot)}\n`, "utf8");
 
-      const restored = restoreBackupSnapshot({ snapshotPath });
-
-      expect(Reflect.get(restored, "recurringCommitments")).toEqual([]);
-      expect(Reflect.get(restored, "recurringCommitmentPaymentLinks")).toEqual([]);
-      expect(Reflect.get(restored, "recurringCommitmentDecisions")).toEqual([]);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }

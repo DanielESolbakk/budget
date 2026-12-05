@@ -483,7 +483,11 @@ export function insertLedgerSnapshot(
   if (snapshot.recoveryHistory !== undefined) insertLedgerRecoveryHistory(db, snapshot.recoveryHistory);
 }
 
-export function loadLedgerSnapshotData(db: DatabaseSync, readers: LedgerSnapshotReaders): LedgerSnapshotData {
+export function loadLedgerSnapshotData(
+  db: DatabaseSync,
+  readers: LedgerSnapshotReaders,
+  options?: { omitReportingPeriodRule?: boolean }
+): LedgerSnapshotData {
   const {
     listExchangeRates,
     listHoldingRecords,
@@ -741,6 +745,8 @@ export function loadLedgerSnapshotData(db: DatabaseSync, readers: LedgerSnapshot
     recurringCommitments,
     recurringCommitmentPaymentLinks,
     recurringCommitmentDecisions,
-    reportingPeriodRule: getReportingPeriodRule(householdRow.id),
+    ...(options?.omitReportingPeriodRule
+      ? {}
+      : { reportingPeriodRule: getReportingPeriodRule(householdRow.id) }),
   };
 }

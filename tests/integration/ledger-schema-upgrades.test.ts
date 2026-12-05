@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import type { CategorizationDecision } from "../../src/domain/types.js";
 
-describe("ledger schema extraction compatibility", () => {
-  it("adds archive lifecycle state to existing accounts without changing their identity", () => {
+describe("incomplete ledger schema boundary", () => {
+  it("rejects a database missing account archive state without modifying it", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-account-archive-schema-"));
     const dbPath = join(directory, "ledger.sqlite");
     let ledger: ReturnType<typeof createLocalLedgerDatabase> | undefined;
@@ -30,13 +30,12 @@ describe("ledger schema extraction compatibility", () => {
       raw.close();
       raw = undefined;
 
-      ledger = createLocalLedgerDatabase({ dbPath });
-      expect(ledger.loadLedgerSnapshotData().accounts).toEqual([
-        { id: "acc", householdId: "hh", name: "Current", currencyCode: "NOK" },
-      ]);
+      const original = readFileSync(dbPath);
+      expect(() => createLocalLedgerDatabase({ dbPath })).toThrow(/incompatible|unsupported/i);
+      expect(readFileSync(dbPath)).toEqual(original);
       raw = new DatabaseSync(dbPath);
-      expect((raw.prepare("PRAGMA table_info(accounts)").all() as Array<{ name: string }>)
-        .map((column) => column.name)).toContain("archived_at_iso");
+      expect(raw.prepare("SELECT id, name, currency_code FROM accounts").all())
+        .toEqual([{ id: "acc", name: "Current", currency_code: "NOK" }]);
       expect(raw.prepare("PRAGMA integrity_check").get()).toMatchObject({ integrity_check: "ok" });
     } finally {
       raw?.close();
@@ -45,7 +44,7 @@ describe("ledger schema extraction compatibility", () => {
     }
   });
 
-  it("upgrades populated reconciliation, correction, undo and backup history without losing recovery data", () => {
+  it("rejects an incomplete populated recovery schema without changing it", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-recovery-schema-"));
     const dbPath = join(directory, "ledger.sqlite");
     let ledger: ReturnType<typeof createLocalLedgerDatabase> | undefined;
@@ -104,44 +103,16 @@ describe("ledger schema extraction compatibility", () => {
       `);
       raw.close();
       raw = undefined;
-      for (let reopen = 0; reopen < 2; reopen += 1) {
-        ledger = createLocalLedgerDatabase({ dbPath });
-        expect(ledger.listPendingTransactionObservations("hh")).toMatchObject([{
-          id: "pending", amountMinor: -1800, status: "reserved",
-        }]);
-        expect(ledger.listMerchantCorrectionProvenance()).toEqual([{
-          id: "correction", sourceTransactionId: "tx", merchantAlias: "kiwi",
-          categoryId: "groceries", actor: "local-user", correctedAtIso: "2026-05-01T12:00:00Z",
-        }]);
-        expect(ledger.listSameMerchantPropagationOperations()).toMatchObject([{
-          id: "propagation", changes: [{
-            transactionId: "tx", beforeCategoryId: null, afterCategoryId: "groceries",
-            beforeCategorization: categorization, afterCategorization: categorization,
-          }],
-        }]);
-        expect(ledger.listImportJobHistory("hh")).toMatchObject([{
-          id: "job", importedCount: 1, undoAvailable: true,
-        }]);
-        expect(ledger.listBackupSnapshots()).toMatchObject([{
-          snapshotPath: "synthetic-backup.json", version: "3", transactionCount: 1,
-        }]);
-        expect(ledger.loadLedgerSnapshotData().transactions).toMatchObject([{
-          id: "tx", amountMinor: -2500, categoryId: "groceries", categorization,
-        }]);
-        ledger.close();
-        ledger = undefined;
-      }
-      ledger = createLocalLedgerDatabase({ dbPath });
-      expect(ledger.undoSameMerchantPropagation("propagation")).toBe(true);
-      ledger.close();
-      ledger = createLocalLedgerDatabase({ dbPath });
-      expect(ledger.loadLedgerSnapshotData().transactions).toMatchObject([{
-        id: "tx", amountMinor: -2500, categorization,
-      }]);
-      expect(ledger.loadLedgerSnapshotData().transactions[0]).not.toHaveProperty("categoryId");
+      const original = readFileSync(dbPath);
+      expect(() => createLocalLedgerDatabase({ dbPath })).toThrow(/incompatible|unsupported/i);
+      expect(readFileSync(dbPath)).toEqual(original);
       raw = new DatabaseSync(dbPath);
-      expect(raw.prepare("SELECT reconciled_transaction_id, reconciled_at_iso FROM pending_transaction_observations").get())
-        .toEqual({ reconciled_transaction_id: null, reconciled_at_iso: null });
+      expect(raw.prepare("SELECT id, amount_minor FROM transactions").all())
+        .toEqual([{ id: "tx", amount_minor: -2500 }]);
+      expect(raw.prepare("SELECT id FROM merchant_correction_provenance").all())
+        .toEqual([{ id: "correction" }]);
+      expect(raw.prepare("SELECT id FROM pending_transaction_observations").all())
+        .toEqual([{ id: "pending" }]);
       expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(raw.prepare("PRAGMA integrity_check").get()).toMatchObject({ integrity_check: "ok" });
     } finally {
@@ -151,7 +122,7 @@ describe("ledger schema extraction compatibility", () => {
     }
   });
 
-  it("upgrades pre-history registry/import columns without losing data and remains stable on reopen", () => {
+  it("rejects incomplete registry and import columns without changing data", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-schema-upgrade-"));
     const dbPath = join(directory, "ledger.sqlite");
     let ledger: ReturnType<typeof createLocalLedgerDatabase> | undefined;
@@ -183,30 +154,14 @@ describe("ledger schema extraction compatibility", () => {
       `);
       raw.close();
       raw = undefined;
-      ledger = createLocalLedgerDatabase({ dbPath });
-      expect(ledger.loadLedgerSnapshotData()).toMatchObject({
-        transactions: [{ id: "tx", bookedAtIso: "2026-05-01", amountMinor: -2500 }],
-        importJobs: [{ id: "job", sourceName: "synthetic.csv", sourceType: "csv" }],
-        holdings: [{ id: "holding", label: "Fund", quantity: 1, costBasisMinor: 10000 }],
-      });
-      expect(ledger.listHoldingRecords("hh")[0]).not.toHaveProperty("revisions");
+      const original = readFileSync(dbPath);
+      expect(() => createLocalLedgerDatabase({ dbPath })).toThrow(/incompatible|unsupported/i);
+      expect(readFileSync(dbPath)).toEqual(original);
       raw = new DatabaseSync(dbPath);
-      const columns = (table: string) => raw!.prepare(`PRAGMA table_info(${table})`).all().map(row => row.name);
-      expect(columns("investment_holdings")).toContain("revisions_json");
-      expect(columns("holding_valuation_snapshots")).toContain("correction_json");
-      expect(columns("property_valuation_snapshots")).toContain("correction_json");
-      expect(columns("import_review_items")).toContain("source_evidence_json");
-      expect(columns("import_jobs")).toEqual(["id", "household_id", "source_type", "source_name",
-        "started_at_iso", "finished_at_iso", "adapter_id", "candidate_count", "validation_failure_count", "provenance_json"]);
-      const schema = raw.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all();
-      raw.close();
-      raw = undefined;
-      ledger.close();
-      ledger = createLocalLedgerDatabase({ dbPath });
-      raw = new DatabaseSync(dbPath);
-      expect(raw.prepare("SELECT type, name, sql FROM sqlite_schema ORDER BY type, name").all()).toEqual(schema);
       expect(raw.prepare("SELECT booked_at_iso, booked_at_millis, amount_minor FROM transactions WHERE id = 'tx'").get())
         .toMatchObject({ booked_at_iso: "2026-05-01", booked_at_millis: 1777593600000, amount_minor: -2500 });
+      expect(raw.prepare("SELECT id, cost_basis_minor FROM investment_holdings").all())
+        .toEqual([{ id: "holding", cost_basis_minor: 10000 }]);
       expect(raw.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
       expect(raw.prepare("PRAGMA integrity_check").get()).toMatchObject({ integrity_check: "ok" });
     } finally {

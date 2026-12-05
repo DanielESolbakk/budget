@@ -146,10 +146,7 @@ describe("household share defaults", () => {
       delete snapshot.properties[0].ownershipShareBasisPoints;
       delete snapshot.loanRecords[0].responsibilityShareBasisPoints;
       writeFileSync(snapshotPath, JSON.stringify(snapshot));
-      const legacy = restoreBackupSnapshot({ snapshotPath });
-      expect(legacy.properties[0]).toHaveProperty("ownershipShareBasisPoints", 10_000);
-      expect(legacy.loanRecords[0]).toHaveProperty("responsibilityShareBasisPoints", 10_000);
-      restored.replaceLedgerSnapshotData(legacy);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
       expect(createPropertyRegistry(restored).list()[0]?.valuations).toEqual(expectedProperties[0]?.valuations);
       expect(createLoanRegistry(restored).list()[0]?.balances).toEqual(expectedLoans[0]?.balances);
     } finally {
@@ -206,14 +203,15 @@ describe("household share defaults", () => {
     }
   );
 
-  it("migrates existing property and loan tables without shares to 10000", () => {
+  it("rejects incomplete property and loan tables without changing them", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-share-migration-"));
     const dbPath = join(directory, "ledger.sqlite");
     const seedData = {
       household: { id: "legacy-household", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
       accounts: [], transactions: [], importJobs: [], monthlyCategoryTargets: [],
     };
-    let database = createLocalLedgerDatabase({ dbPath, seedData });
+    const database = createLocalLedgerDatabase({ dbPath, seedData });
+    let databaseOpen = true;
     try {
       const property = createPropertyRegistry(database).create({ label: "Legacy home" });
       createLoanRegistry(database).create({
@@ -222,6 +220,7 @@ describe("household share defaults", () => {
         currencyCode: "NOK", propertyId: property.id,
       });
       database.close();
+      databaseOpen = false;
       const legacy = new DatabaseSync(dbPath);
       try {
         legacy.exec("ALTER TABLE properties DROP COLUMN ownership_share_basis_points");
@@ -229,23 +228,11 @@ describe("household share defaults", () => {
       } finally {
         legacy.close();
       }
-      database = createLocalLedgerDatabase({ dbPath, seedData });
-      expect(createPropertyRegistry(database).list()[0]).toHaveProperty("ownershipShareBasisPoints", 10_000);
-      expect(createLoanRegistry(database).list()[0]).toHaveProperty("responsibilityShareBasisPoints", 10_000);
-      const migratedProperty = createPropertyRegistry(database).list()[0]!;
-      const migratedLoan = createLoanRegistry(database).list()[0]!;
-      expect(() => createPropertyRegistry(database).updateOwnershipShare({
-        propertyId: migratedProperty.id, ownershipShareBasisPoints: 10_001,
-      })).toThrow();
-      expect(() => createLoanRegistry(database).updateResponsibilityShare({
-        loanId: migratedLoan.id, responsibilityShareBasisPoints: -1,
-      })).toThrow();
-      database.close();
-      database = createLocalLedgerDatabase({ dbPath, seedData });
-      expect(createPropertyRegistry(database).list()[0]?.ownershipShareBasisPoints).toBe(10_000);
-      expect(createLoanRegistry(database).list()[0]?.responsibilityShareBasisPoints).toBe(10_000);
+      const original = readFileSync(dbPath);
+      expect(() => createLocalLedgerDatabase({ dbPath, seedData })).toThrow(/incompatible|unsupported/i);
+      expect(readFileSync(dbPath)).toEqual(original);
     } finally {
-      database.close();
+      if (databaseOpen) database.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });

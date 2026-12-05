@@ -1,3 +1,5 @@
+import { isSupportedCurrencyCode } from "./money/currencyScales.js";
+
 export interface Household {
   id: string;
   name: string;
@@ -283,11 +285,11 @@ export interface LoanWithBalances extends LoanRecord {
   balances: LoanBalanceSnapshot[];
 }
 
-/** ISO 4217-style uppercase three-letter currency code used by an account. */
+/** Supported ISO 4217 currency code used by an account. */
 export type CurrencyCode = string;
 
 export function isCurrencyCode(value: unknown): value is CurrencyCode {
-  return typeof value === "string" && /^[A-Z]{3}$/.test(value);
+  return isSupportedCurrencyCode(value);
 }
 
 export interface ExchangeRate {

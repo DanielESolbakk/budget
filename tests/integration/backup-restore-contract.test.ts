@@ -320,7 +320,7 @@ describe("backup/restore contract", () => {
     ]);
   });
 
-  it("migrates version-1 snapshots with an empty learned-rule collection", () => {
+  it("rejects version-1 snapshots rather than migrating learned rules", () => {
     const tempDir = mkdtempSync(join(tmpdir(), "budget-backup-v1-"));
     const snapshotPath = join(tempDir, "legacy.json");
 
@@ -343,17 +343,13 @@ describe("backup/restore contract", () => {
       delete (legacySnapshot as unknown as { exchangeRates?: unknown }).exchangeRates;
       fsWriteFileSync(snapshotPath, JSON.stringify(legacySnapshot), "utf8");
 
-      const restored = restoreBackupSnapshot({ snapshotPath });
-      expect(restored.merchantCategoryRules).toEqual([]);
-      expect(restored.accountStatementCoveragePeriods).toEqual([]);
-      expect(restored.accountBalanceCheckpoints).toEqual([]);
-      expect(restored.exchangeRates).toEqual([]);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
   });
 
-  it("migrates version-2 snapshots with empty new local rate and coverage collections", () => {
+  it("rejects version-2 snapshots rather than migrating rate and coverage collections", () => {
     const legacySnapshot = buildRestoreSnapshot();
     legacySnapshot.metadata.version = "2";
     delete (legacySnapshot as unknown as { accountStatementCoveragePeriods?: unknown })
@@ -363,12 +359,7 @@ describe("backup/restore contract", () => {
     delete (legacySnapshot as unknown as { exchangeRates?: unknown }).exchangeRates;
 
     withSnapshotFile(legacySnapshot, (snapshotPath) => {
-      const restored = restoreBackupSnapshot({ snapshotPath });
-
-      expect(restored.accountStatementCoveragePeriods).toEqual([]);
-      expect(restored.accountBalanceCheckpoints).toEqual([]);
-      expect(restored.exchangeRates).toEqual([]);
-      expect(restored.merchantCategoryRules).toEqual([]);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
     });
   });
 

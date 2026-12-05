@@ -11,6 +11,7 @@ import type {
 } from "../../src/domain/backup/snapshotContract.js";
 import type { LedgerChannelContext } from "./context.js";
 import { getLocalBackupDirectory, parseNonEmptyString, parseRestoreSnapshotInput } from "./validation.js";
+import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
 export function registerRecoveryChannels({
   ipcMain,
   assertTrustedRenderer,
@@ -102,6 +103,7 @@ export function registerRecoveryChannels({
         await applyRecoveryOperationTestDelay();
         const restoreInput = parseRestoreSnapshotInput(input);
         const restored = restoreBackupSnapshot(restoreInput);
+        assertStoredCurrenciesAvailable(restored);
         const recoverySnapshot = createPreRestoreBackupSnapshot({
           outputDirectory: getLocalBackupDirectory(),
           ledgerSnapshotData: localLedgerDatabase.loadLedgerSnapshotData(),

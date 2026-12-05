@@ -466,12 +466,12 @@ describe("household category persistence", () => {
     { name: "foreign household", categories: [{ ...customCategory, householdId: "another-household" }] },
     { name: "duplicate ID", categories: [customCategory, { ...customCategory, label: "Fuel repairs" }] },
     { name: "equivalent names", categories: [customCategory, { ...customCategory, id: "category-other", label: "CAR repairs" }] },
-  ])("rejects a malformed version-13 catalog before recovery: $name", async ({ categories }) => {
+  ])("rejects a malformed current catalog before recovery: $name", async ({ categories }) => {
     await withIsolatedLedger({}, ({ ledger, directory }) => {
       const snapshotPath = join(directory, "invalid-categories.json");
       const snapshot = buildBackupSnapshot(ledger.loadLedgerSnapshotData());
       writeFileSync(snapshotPath, JSON.stringify({
-        ...snapshot, metadata: { ...snapshot.metadata, version: "13" }, categories,
+        ...snapshot, categories,
       }), "utf8");
       expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Invalid snapshot categories/i);
     });
@@ -516,7 +516,7 @@ describe("household category persistence", () => {
       const snapshot = buildBackupSnapshot(ledger.loadLedgerSnapshotData());
       writeFileSync(snapshotPath, JSON.stringify({
         ...snapshot,
-        metadata: { ...snapshot.metadata, version: "13", transactionCount: 1 },
+        metadata: { ...snapshot.metadata, transactionCount: 1 },
         transactions: [{
           id: "tx-missing", householdId: "hh-isolated", accountId: "acc-isolated",
           bookedAtIso: "2026-05-01", amountMinor: -1000, merchantRaw: "Synthetic workshop",

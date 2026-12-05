@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -331,7 +331,7 @@ describe("holding registry persistence and backup", () => {
     }
   });
 
-  it("restores version-6 snapshots without holding collections as empty history", () => {
+  it("rejects version-6 snapshots without holding collections", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-holding-legacy-snapshot-"));
     const snapshotPath = join(directory, "legacy.json");
 
@@ -350,20 +350,18 @@ describe("holding registry persistence and backup", () => {
       delete snapshot["holdingValuations"];
       writeFileSync(snapshotPath, JSON.stringify(snapshot), "utf8");
 
-      const restored = restoreBackupSnapshot({ snapshotPath });
-
-      expect(restored.holdings).toEqual([]);
-      expect(restored.holdingValuations).toEqual([]);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
   });
 
-  it("migrates version-7 holdings and valuations without losing their original data", () => {
+  it("rejects incomplete holding schemas and legacy snapshots without modifying them", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-holding-version7-"));
     const dbPath = join(directory, "ledger.sqlite");
     const snapshotPath = join(directory, "version7.json");
-    let ledger = openLedger(dbPath);
+    const ledger = openLedger(dbPath);
+    let ledgerOpen = true;
     try {
       const registry = createHoldingRegistry(ledger);
       const original = registry.create({
@@ -372,13 +370,13 @@ describe("holding registry persistence and backup", () => {
       registry.appendValuation({
         holdingId: original.id, effectiveDateIso: "2026-10-01", amountMinor: 50_000, currencyCode: "NOK",
       });
-      const expected = registry.list();
       const snapshot = buildBackupSnapshot({
         ...ledger.loadLedgerSnapshotData(), createdAtIso: "2026-11-03T09:00:00.000Z",
       });
       snapshot.metadata.version = "7";
       writeFileSync(snapshotPath, JSON.stringify(snapshot), "utf8");
       ledger.close();
+      ledgerOpen = false;
       const oldDatabase = new DatabaseSync(dbPath);
       try {
         oldDatabase.exec("ALTER TABLE investment_holdings DROP COLUMN revisions_json");
@@ -386,17 +384,14 @@ describe("holding registry persistence and backup", () => {
       } finally {
         oldDatabase.close();
       }
-      ledger = openLedger(dbPath);
-      expect(createHoldingRegistry(ledger).list()).toEqual(expected);
-      ledger.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
-      expect(createHoldingRegistry(ledger).list()).toEqual(expected);
-      createHoldingRegistry(ledger).correctHolding({
-        holdingId: original.id, label: "Corrected fund", quantity: 3,
-        costBasisMinor: 45_000, currencyCode: "NOK",
-      });
-      expect(createHoldingRegistry(ledger).list()[0]?.revisions?.[0]?.label).toBe("Legacy fund");
+      const originalDatabase = readFileSync(dbPath);
+      const originalSnapshot = readFileSync(snapshotPath);
+      expect(() => openLedger(dbPath)).toThrow(/incompatible|unsupported/i);
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/Unsupported snapshot version/);
+      expect(readFileSync(dbPath)).toEqual(originalDatabase);
+      expect(readFileSync(snapshotPath)).toEqual(originalSnapshot);
     } finally {
-      ledger.close();
+      if (ledgerOpen) ledger.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });

@@ -184,6 +184,282 @@ describe("Electron channel registration and live ledger wiring", () => {
     expect(invoke("setup:isRequired")).toBe(true);
   });
 
+  it("blocks changed-scale setup and account creation before writing", () => {
+    expect(() => invoke("setup:create", {
+      householdName: "Synthetic home", accountName: "Yen", currencyCode: "JPY",
+    })).toThrow(/currency.*(unavailable|unsupported)/i);
+    expect(invoke("setup:isRequired")).toBe(true);
+
+    createHousehold();
+    expect(() => invoke("account:create", {
+      accountName: "Dinar", currencyCode: "KWD",
+    })).toThrow(/currency.*(unavailable|unsupported)/i);
+    const accounts = invoke("account:list", getRecord(invoke("account:getCurrent"), "account context").householdId);
+    expect(accounts).toHaveLength(1);
+  });
+
+  it("explains unsupported three-letter currencies without creating an account", () => {
+    createHousehold();
+    expect(() => invoke("account:create", {
+      accountName: "Synthetic unsupported", currencyCode: "XAU",
+    })).toThrow(/currency.*not supported/i);
+    const accounts = invoke("account:list", getRecord(invoke("account:getCurrent"), "account context").householdId);
+    expect(accounts).toHaveLength(1);
+  });
+
+  it("rejects a changed-scale snapshot before creating a recovery backup", async () => {
+    createHousehold();
+    const snapshotPath = join(directory, "yen-snapshot.json");
+    createBackupSnapshot({
+      outputPath: snapshotPath,
+      household: { id: "other-hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
+      accounts: [{ id: "yen", householdId: "other-hh", name: "Yen", currencyCode: "JPY" }],
+      transactions: [],
+      importJobs: [],
+      monthlyCategoryTargets: [],
+    });
+
+    await expect(invoke("backup:restore", { snapshotPath })).rejects.toThrow(
+      /currency.*unavailable/i
+    );
+    expect(getRecord(invoke("account:getCurrent"), "account context").householdName).toBe("Synthetic home");
+    expect(invoke("backup:listSnapshots")).toEqual([]);
+  });
+
+  it("rejects an unsupported-currency snapshot without replacing the ledger", async () => {
+    createHousehold();
+    const database = createLocalLedgerDatabase({ dbPath });
+    try {
+      const metadata = database.loadRuntimeMetadata();
+      if (metadata === null || metadata.accounts[0] === undefined) throw new Error("Expected a synthetic account.");
+      database.appendTransactions([{
+        id: "protected-tx", householdId: metadata.household.id, accountId: metadata.accounts[0].id,
+        bookedAtIso: "2026-05-01", amountMinor: -10000, merchantRaw: "Synthetic NOK", currencyCode: "NOK",
+      }]);
+      const original = database.loadLedgerSnapshotData();
+      const snapshot = buildBackupSnapshot(original);
+      const snapshotPath = join(directory, "unsupported-currency.json");
+      writeFileSync(snapshotPath, JSON.stringify({
+        ...snapshot, accounts: snapshot.accounts.map(account => ({ ...account, currencyCode: "XAU" })),
+      }));
+      await expect(invoke("backup:restore", { snapshotPath })).rejects.toThrow(/invalid snapshot accounts/i);
+      expect(database.loadLedgerSnapshotData()).toEqual(original);
+      expect(database.listBackupSnapshots()).toEqual([]);
+      expect(invoke("account:getCurrent")).toMatchObject({ householdName: "Synthetic home" });
+    } finally {
+      database.close();
+    }
+  });
+
+  it.each([false, true])(
+    "rejects a changed-scale database before startup (malformed preference: %s)",
+    async (malformedPreference) => {
+      harness.appEvents.get("window-all-closed")?.();
+      const changedScalePath = join(directory, "yen-ledger.sqlite");
+      const ledger = createLocalLedgerDatabase({
+        dbPath: changedScalePath,
+        seedData: {
+          household: { id: "yen-hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
+          accounts: [{ id: "yen", householdId: "yen-hh", name: "Yen", currencyCode: "JPY" }],
+          transactions: [{
+            id: "yen-tx", householdId: "yen-hh", accountId: "yen", bookedAtIso: "2026-05-01",
+            amountMinor: -100, merchantRaw: "Synthetic yen", currencyCode: "JPY",
+          }],
+          importJobs: [],
+          monthlyCategoryTargets: [],
+        },
+      });
+
+      ledger.close();
+      const raw = new DatabaseSync(changedScalePath);
+      raw.exec("UPDATE transactions SET booked_at_millis = NULL WHERE id = 'yen-tx'");
+      if (malformedPreference) {
+        raw.prepare(`
+          INSERT INTO household_preferences (household_id, reporting_period_rule_json)
+          VALUES (?, ?)
+          ON CONFLICT(household_id) DO UPDATE SET reporting_period_rule_json = excluded.reporting_period_rule_json
+        `).run("yen-hh", JSON.stringify({ type: "unsupported" }));
+      }
+      raw.close();
+      vi.resetModules();
+      harness.handlers.clear();
+      harness.ready.length = 0;
+      harness.windows.length = 0;
+      vi.stubEnv("BUDGET_DB_PATH", changedScalePath);
+      await import("../../electron/main.js");
+      const start = harness.ready[0];
+      if (start === undefined) throw new Error("Expected an Electron startup callback.");
+
+      await expect(start()).rejects.toThrow(/currency.*unavailable/i);
+      expect(harness.windows).toHaveLength(0);
+      const after = new DatabaseSync(changedScalePath, { readOnly: true });
+      try {
+        expect(after.prepare("SELECT booked_at_millis FROM transactions WHERE id = 'yen-tx'").get())
+          .toEqual({ booked_at_millis: null });
+      } finally {
+        after.close();
+      }
+    }
+  );
+
+  it("starts with malformed reporting preferences while keeping the preference error visible", async () => {
+    createHousehold();
+    harness.appEvents.get("window-all-closed")?.();
+    const raw = new DatabaseSync(dbPath);
+    try {
+      raw.prepare(`
+        INSERT INTO household_preferences (household_id, reporting_period_rule_json)
+        SELECT id, ? FROM households WHERE true
+        ON CONFLICT(household_id) DO UPDATE SET reporting_period_rule_json = excluded.reporting_period_rule_json
+      `)
+        .run(JSON.stringify({ type: "unsupported" }));
+    } finally {
+      raw.close();
+    }
+
+    vi.resetModules();
+    harness.handlers.clear();
+    harness.ready.length = 0;
+    harness.windows.length = 0;
+    await import("../../electron/main.js");
+    const start = harness.ready[0];
+    if (start === undefined) throw new Error("Expected an Electron startup callback.");
+
+    await start();
+    expect(harness.windows).toHaveLength(1);
+    expect(() => invoke("reportingPreferences:getPeriodRule"))
+      .toThrow("Reporting period preference is malformed.");
+  });
+
+  it("blocks changed-scale registry amounts before persisting them", () => {
+    createHousehold();
+    expect(() => invoke("loanRegistry:create", {
+      label: "Synthetic loan",
+      principalMinor: 100,
+      annualInterestRateBasisPoints: 450,
+      termMonths: 12,
+      paymentAmountMinor: 10,
+      paymentFrequency: "monthly",
+      currencyCode: "JPY",
+    })).toThrow(/currency.*unavailable/i);
+    expect(invoke("loanRegistry:list")).toEqual([]);
+  });
+
+  it("blocks changed-scale recurring commitments before persisting them", () => {
+    createHousehold();
+    expect(() => invoke("recurringCommitment:create", {
+      description: "Synthetic commitment",
+      currencyCode: "KWD",
+      amountMinor: 100,
+      isVariable: false,
+      cadence: "monthly",
+      firstDueDateIso: "2026-05-01",
+      activeFromIso: "2026-05-01",
+    })).toThrow(/currency.*unavailable/i);
+    expect(invoke("recurringCommitment:schedule")).toEqual(expect.objectContaining({ commitments: [] }));
+  });
+
+  it("blocks changed-scale exchange rates before persisting them", () => {
+    createHousehold();
+    expect(() => invoke("exchangeRate:record", {
+      id: "synthetic-yen-rate",
+      currencyCode: "JPY",
+      rateNokPerUnit: "0.07",
+      effectiveDate: "2026-05-01",
+      kind: "dated",
+      source: "Synthetic",
+      provenance: "manual",
+    })).toThrow(/currency.*unavailable/i);
+    expect(invoke("exchangeRate:list")).toEqual([]);
+  });
+
+  it("blocks changed-scale forecast assumptions before calculation", () => {
+    createHousehold();
+    expect(() => invoke("cashflowScenario:evaluate", {
+      useLatestRateScenario: false,
+      assumptions: [{
+        id: "synthetic-expense",
+        kind: "one-time-expense",
+        amountMinor: 100,
+        currencyCode: "JPY",
+        occurrenceDateIso: "2026-05-15",
+      }],
+    })).toThrow(/currency.*unavailable/i);
+  });
+
+  it("blocks changed-scale CSV rows before exposing an import preview", async () => {
+    createHousehold();
+    const csvPath = join(directory, "yen.csv");
+    writeFileSync(csvPath,
+      "Utført dato;Bokført dato;Rentedato;Beskrivelse;Type;Undertype;Fra konto;Avsender;Til konto;Mottakernavn;Beløp inn;Beløp ut;Valuta;Status;Melding/KID/Fakt.nr\n" +
+      "28.05.2026;28.05.2026;28.05.2026;MERCHANT;Betaling;Innland;ACCT;;;USER;;-100;JPY;Bokført;REF\n");
+    await expect(Promise.resolve(invoke("import:csvPreview", { filePath: csvPath })))
+      .rejects.toThrow(/currency.*unavailable/i);
+    expect(await invoke("transaction:list")).toMatchObject({ transactions: [] });
+  });
+
+  it("blocks an unsupported CSV currency before any ledger or import-history write", async () => {
+    createHousehold();
+    const csvPath = join(directory, "unsupported-currency.csv");
+    writeFileSync(csvPath,
+      "Utført dato;Beskrivelse;Beløp inn;Beløp ut;Valuta\n" +
+      "20.05.2026;SYNTHETIC VALID;;12.50;NOK\n" +
+      "19.05.2026;SYNTHETIC UNSUPPORTED;;100;XAU\n");
+    await expect(Promise.resolve(invoke("import:csvPreview", { filePath: csvPath })))
+      .rejects.toThrow(/unsupported.*XAU/i);
+    expect(await invoke("transaction:list")).toMatchObject({ transactions: [] });
+    expect(invoke("import:history:list")).toEqual([]);
+    expect(invoke("importReview:list")).toEqual([]);
+  });
+
+  it("blocks changed-scale import review corrections without resolving the item", async () => {
+    createHousehold();
+    const accountState = getRecord(invoke("account:getCurrent"), "account state");
+    const accounts = accountState["accounts"];
+    if (!Array.isArray(accounts) || accounts.length === 0) throw new Error("Expected an account.");
+    const account = getRecord(accounts[0], "account");
+    const csvPath = join(directory, "review.csv");
+    writeFileSync(csvPath,
+      "Utført dato;Beskrivelse;Beløp inn;Beløp ut;Valuta\n" +
+      "20.05.2026;SYNTHETIC VALID;;12.50;NOK\n" +
+      "19.05.2026;SYNTHETIC UNRESOLVED;;not-a-number;NOK\n");
+    const id = previewId(await invoke("import:csvPreview", { filePath: csvPath }));
+    expect(await invoke("import:csv", { filePath: csvPath, previewId: id })).toMatchObject({ ok: true });
+    const items = invoke("importReview:list");
+    if (!Array.isArray(items) || items.length === 0) throw new Error("Expected an unresolved review item.");
+    const item = getRecord(items[0], "review item");
+    await expect(Promise.resolve().then(() => invoke("importReview:correct", {
+      reviewItemId: item["id"],
+      correction: {
+        bookedAtIso: "2026-05-19", amountMinor: -100, merchantRaw: "SYNTHETIC",
+        accountId: account["id"], currencyCode: "JPY",
+      },
+    }))).rejects.toThrow(/currency.*unavailable/i);
+    expect(invoke("importReview:list")).toMatchObject([{ id: item["id"], status: "unresolved" }]);
+  });
+
+  it("blocks changed-scale mortgage targets before preview", async () => {
+    createHousehold();
+    const dialogSetting = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
+    const pathsSetting = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([
+      join(process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-11-mortgage-schedule.html"),
+    ]);
+    try {
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:previewFiles", {
+        requestId: "synthetic-yen-mortgage",
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "JPY" },
+      }))).rejects.toThrow(/currency.*unavailable/i);
+      expect(invoke("loanRegistry:listSourceOnly")).toEqual([]);
+    } finally {
+      if (dialogSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
+      else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = dialogSetting;
+      if (pathsSetting === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"];
+      else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = pathsSetting;
+    }
+  });
+
   it("keeps mortgage HTML paths inside main-process file selection", async () => {
     createHousehold();
     const dialogSetting = process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
