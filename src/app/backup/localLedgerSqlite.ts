@@ -136,7 +136,7 @@ function assertExistingSnapshot(
     ...createExchangeRateRepository(db),
     ...createReportingPreferencesRepository(db),
     ...createCategoryRepository(db),
-  }));
+  }, { omitReportingPeriodRule: true }));
 }
 
 function seedIfEmpty(

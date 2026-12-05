@@ -170,14 +170,6 @@ function createMainRuntime(): MainRuntime {
     mortgageIdentityFingerprinter,
     assertExistingSnapshot: assertStoredCurrenciesAvailable,
   });
-  try {
-    if (localLedgerDatabase.hasHousehold()) {
-      assertStoredCurrenciesAvailable(localLedgerDatabase.loadLedgerSnapshotData());
-    }
-  } catch (error) {
-    localLedgerDatabase.close();
-    throw error;
-  }
   return {
     localLedgerDatabase,
     accountLifecycleService: createAccountLifecycleService(localLedgerDatabase),

@@ -251,44 +251,84 @@ describe("Electron channel registration and live ledger wiring", () => {
     }
   });
 
-  it("rejects a changed-scale database before starting the desktop runtime", async () => {
+  it.each([false, true])(
+    "rejects a changed-scale database before startup (malformed preference: %s)",
+    async (malformedPreference) => {
+      harness.appEvents.get("window-all-closed")?.();
+      const changedScalePath = join(directory, "yen-ledger.sqlite");
+      const ledger = createLocalLedgerDatabase({
+        dbPath: changedScalePath,
+        seedData: {
+          household: { id: "yen-hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
+          accounts: [{ id: "yen", householdId: "yen-hh", name: "Yen", currencyCode: "JPY" }],
+          transactions: [{
+            id: "yen-tx", householdId: "yen-hh", accountId: "yen", bookedAtIso: "2026-05-01",
+            amountMinor: -100, merchantRaw: "Synthetic yen", currencyCode: "JPY",
+          }],
+          importJobs: [],
+          monthlyCategoryTargets: [],
+        },
+      });
+
+      ledger.close();
+      const raw = new DatabaseSync(changedScalePath);
+      raw.exec("UPDATE transactions SET booked_at_millis = NULL WHERE id = 'yen-tx'");
+      if (malformedPreference) {
+        raw.prepare(`
+          INSERT INTO household_preferences (household_id, reporting_period_rule_json)
+          VALUES (?, ?)
+          ON CONFLICT(household_id) DO UPDATE SET reporting_period_rule_json = excluded.reporting_period_rule_json
+        `).run("yen-hh", JSON.stringify({ type: "unsupported" }));
+      }
+      raw.close();
+      vi.resetModules();
+      harness.handlers.clear();
+      harness.ready.length = 0;
+      harness.windows.length = 0;
+      vi.stubEnv("BUDGET_DB_PATH", changedScalePath);
+      await import("../../electron/main.js");
+      const start = harness.ready[0];
+      if (start === undefined) throw new Error("Expected an Electron startup callback.");
+
+      await expect(start()).rejects.toThrow(/currency.*unavailable/i);
+      expect(harness.windows).toHaveLength(0);
+      const after = new DatabaseSync(changedScalePath, { readOnly: true });
+      try {
+        expect(after.prepare("SELECT booked_at_millis FROM transactions WHERE id = 'yen-tx'").get())
+          .toEqual({ booked_at_millis: null });
+      } finally {
+        after.close();
+      }
+    }
+  );
+
+  it("starts with malformed reporting preferences while keeping the preference error visible", async () => {
+    createHousehold();
     harness.appEvents.get("window-all-closed")?.();
-    const changedScalePath = join(directory, "yen-ledger.sqlite");
-    const ledger = createLocalLedgerDatabase({
-      dbPath: changedScalePath,
-      seedData: {
-        household: { id: "yen-hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
-        accounts: [{ id: "yen", householdId: "yen-hh", name: "Yen", currencyCode: "JPY" }],
-        transactions: [{
-          id: "yen-tx", householdId: "yen-hh", accountId: "yen", bookedAtIso: "2026-05-01",
-          amountMinor: -100, merchantRaw: "Synthetic yen", currencyCode: "JPY",
-        }],
-        importJobs: [],
-        monthlyCategoryTargets: [],
-      },
-    });
-    ledger.close();
-    const raw = new DatabaseSync(changedScalePath);
-    raw.exec("UPDATE transactions SET booked_at_millis = NULL WHERE id = 'yen-tx'");
-    raw.close();
+    const raw = new DatabaseSync(dbPath);
+    try {
+      raw.prepare(`
+        INSERT INTO household_preferences (household_id, reporting_period_rule_json)
+        SELECT id, ? FROM households WHERE true
+        ON CONFLICT(household_id) DO UPDATE SET reporting_period_rule_json = excluded.reporting_period_rule_json
+      `)
+        .run(JSON.stringify({ type: "unsupported" }));
+    } finally {
+      raw.close();
+    }
+
     vi.resetModules();
     harness.handlers.clear();
     harness.ready.length = 0;
     harness.windows.length = 0;
-    vi.stubEnv("BUDGET_DB_PATH", changedScalePath);
     await import("../../electron/main.js");
     const start = harness.ready[0];
     if (start === undefined) throw new Error("Expected an Electron startup callback.");
 
-    await expect(start()).rejects.toThrow(/currency.*unavailable/i);
-    expect(harness.windows).toHaveLength(0);
-    const after = new DatabaseSync(changedScalePath, { readOnly: true });
-    try {
-      expect(after.prepare("SELECT booked_at_millis FROM transactions WHERE id = 'yen-tx'").get())
-        .toEqual({ booked_at_millis: null });
-    } finally {
-      after.close();
-    }
+    await start();
+    expect(harness.windows).toHaveLength(1);
+    expect(() => invoke("reportingPreferences:getPeriodRule"))
+      .toThrow("Reporting period preference is malformed.");
   });
 
   it("blocks changed-scale registry amounts before persisting them", () => {
