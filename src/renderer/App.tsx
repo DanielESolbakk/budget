@@ -101,6 +101,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
   const [reviewQueueFocusRequest, setReviewQueueFocusRequest] = React.useState(0);
   const [ledgerFilterRequest, setLedgerFilterRequest] = React.useState<ReportLedgerFilterRequest | null>(null);
   const [refreshCounter, setRefreshCounter] = React.useState(0);
+  const [mortgageRevision, setMortgageRevision] = React.useState(0);
   const [propertyRegistryRevision, setPropertyRegistryRevision] = React.useState(0);
   const [requestedPropertyId, setRequestedPropertyId] = React.useState<string | null>(null);
   const [isChangingMonth, setIsChangingMonth] = React.useState(false);
@@ -239,7 +240,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
     return () => {
       isActive = false;
     };
-  }, [refreshCounter, reportingPeriodRuleOverride]);
+  }, [refreshCounter, mortgageRevision, reportingPeriodRuleOverride]);
 
   function handleMonthChange(selection: string): void {
     if (appState.status !== "ready") return;
@@ -649,6 +650,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
                 isActive={activeWorkspace === "loans"}
                 refreshRevision={refreshCounter + propertyRegistryRevision}
                 onViewProperty={openPropertyRecord}
+                onMortgageDataChanged={() => setMortgageRevision((revision) => revision + 1)}
               />
             </section>
           )}

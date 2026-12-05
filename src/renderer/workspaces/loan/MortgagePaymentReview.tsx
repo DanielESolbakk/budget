@@ -1,4 +1,5 @@
 import React from "react";
+import { MortgageCashEventsList } from "../../MortgageCashEventsList.js";
 import { isCurrencyCode, type Account } from "../../../domain/types.js";
 import type {
   MortgageAutomaticMatchPreview,
@@ -25,7 +26,13 @@ const incompleteMessages: Record<MortgageReconciliationIncompleteReason, string>
   "unresolved-match": "At least one bank period has no confirmed or proposed link.",
 };
 
-export function MortgagePaymentReview({ loanId }: { readonly loanId: string }): React.JSX.Element {
+export function MortgagePaymentReview({
+  loanId,
+  onPaymentChanged,
+}: {
+  readonly loanId: string;
+  readonly onPaymentChanged: () => void;
+}): React.JSX.Element {
   const [isOpen, setIsOpen] = React.useState(false);
   const [accounts, setAccounts] = React.useState<readonly Account[]>([]);
   const [accountId, setAccountId] = React.useState("");
@@ -115,6 +122,7 @@ export function MortgagePaymentReview({ loanId }: { readonly loanId: string }): 
         throw new Error("Invalid mortgage payment action.");
       }
       saved = true;
+      onPaymentChanged();
       if (request !== generation.current) return;
       setPreview(null);
       setHistorical(null);
@@ -181,6 +189,7 @@ export function MortgagePaymentReview({ loanId }: { readonly loanId: string }): 
         throw new Error("Invalid historical mortgage payment action.");
       }
       saved = true;
+      onPaymentChanged();
       if (request !== generation.current) return;
       setPreview(null);
       setHistorical(null);
@@ -327,6 +336,15 @@ export function MortgagePaymentReview({ loanId }: { readonly loanId: string }): 
       </section>
       {preview !== null && (
         <>
+          {preview.cashEvents.length > 0 && (
+            <section aria-label="Mortgage obligations review">
+              <h6>Mortgage obligations</h6>
+              <p className="field-help">
+                Scheduled amounts are separate from recorded transactions. A missing link does not establish arrears.
+              </p>
+              <MortgageCashEventsList events={preview.cashEvents} showPeriod />
+            </section>
+          )}
           {preview.status === "incomplete" && (
             <>
               <p>Review is incomplete:</p>

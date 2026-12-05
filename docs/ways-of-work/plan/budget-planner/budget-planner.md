@@ -14,7 +14,7 @@ The user needs a modern local desktop tool to understand income and expenses wit
 
 - One local household user managing multiple accounts
 - Comfortable importing statements manually
-- Runs on Windows 11 Home or Pro, version 25H2 or newer. Mortgage-import performance uses an owner-approved 2-vCPU/4-GiB Windows VM proxy; this is not physical minimum-hardware evidence.
+- Runs on Windows 11 Home or Pro, version 25H2 or newer. The owner-selected mortgage performance reference is a Windows 11 25H2 PC with an Intel Core i7-13700F (16 cores, 24 logical processors) and 32 GiB RAM. For `npm run benchmark:mortgage-association` on that reference, the owner-approved limits are 5 seconds for the association workflow and 512 MiB whole-process peak RSS. Measurements on it do not establish performance on smaller devices.
 - Needs clear monthly overviews, category tracking, and forecast visibility
 - Values privacy, local control, and understandable categorization logic
 
