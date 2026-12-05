@@ -737,7 +737,7 @@ describe("mortgage reconciliation", () => {
     }
   });
 
-  it("requires explicit reconciliation after refreshing a period invalidated by a loan change", async () => {
+  it("restores a reconciled predecessor after a newer mortgage refresh is undone", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-period-reconciliation-"));
     const databasePath = join(directory, "ledger.sqlite");
     const snapshotPath = join(directory, "backup.json");
@@ -856,6 +856,52 @@ describe("mortgage reconciliation", () => {
         .toMatchObject({ invalidatedSchedulePeriodKeys: [], reconciliationCandidates: [] });
       expect(createMortgageReconciliationService(database).previewAutomaticMatches(context).matches)
         .toMatchObject([{ transactionId: "payment-a", bookedDateIso: "2026-02-01" }]);
+      expect(database.getTransactionById("payment-a")).toMatchObject({
+        bookedAtIso: "2026-02-01", amountMinor: -110000,
+      });
+
+      const laterSchedulePath = join(directory, "later-schedule.html");
+      writeFileSync(laterSchedulePath, scheduleHtml.replace("15.01.2026", "03.02.2026"), "utf8");
+      const laterPreview = await restoredImporter.previewFiles({
+        filePaths: [laterSchedulePath],
+        target: { kind: "existing", loanId: refreshedVersion.loanId },
+        attachmentConfirmed: true,
+      });
+      const laterVersion = restoredImporter.acceptPreview(
+        laterPreview.previewId, true, false, { kind: "same-loan" }
+      );
+      const laterLoans = createLoanRegistry(database, {
+        createId: (() => { let id = 0; return () => `later-loan-change-${++id}`; })(),
+        now: () => new Date("2026-12-31T12:00:00.000Z"),
+      });
+      const laterChange = laterLoans.recordChange({
+        loanId: refreshedVersion.loanId,
+        effectiveDateIso: "2026-01-30",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 550 },
+      });
+      const blockedUndo = restoredImporter.previewUndo(refreshedVersion.loanId);
+      expect(blockedUndo.conflicts).toContainEqual({
+        kind: "predecessor-invalid", periodKeys: ["2026-01"],
+      });
+      expect(() => restoredImporter.confirmUndo(blockedUndo.previewId)).toThrow(/resolve.*loan change/i);
+      const correction = laterLoans.correctChange({
+        action: "void",
+        loanId: refreshedVersion.loanId,
+        targetEventId: laterChange.id,
+      });
+      expect(() => restoredImporter.confirmUndo(blockedUndo.previewId)).toThrow(/changed after undo preview/i);
+      const undo = restoredImporter.previewUndo(refreshedVersion.loanId);
+      expect(undo).toMatchObject({
+        selectedVersionId: laterVersion.id,
+        restoredVersionId: refreshedVersion.id,
+        conflicts: [],
+      });
+      const event = restoredImporter.confirmUndo(undo.previewId);
+      expect(restoredImporter.confirmUndo(undo.previewId)).toEqual(event);
+      expect(restoredImporter.listEvidenceSummaries().find((entry) => entry.id === refreshedVersion.id))
+        .toMatchObject({ isActive: true, invalidatedSchedulePeriodKeys: [] });
+      expect(laterLoans.listChanges(refreshedVersion.loanId)).toContainEqual(laterChange);
+      expect(laterLoans.listChanges(refreshedVersion.loanId)).toContainEqual(correction);
       expect(database.getTransactionById("payment-a")).toMatchObject({
         bookedAtIso: "2026-02-01", amountMinor: -110000,
       });

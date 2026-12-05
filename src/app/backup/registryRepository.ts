@@ -127,6 +127,7 @@ export function createRegistryRepository(
     return createHash("sha256").update(JSON.stringify({
       kind: "source-only",
       loan: sourceOnlyLoan,
+      changes: listLoanChangeEvents(householdId, loanId),
       lifecycle: listMortgageEvidenceLifecycleEvents(householdId),
       paymentDecisions,
       linkedTransactions,
