@@ -288,20 +288,21 @@ test("a source-only loan change survives reload and exports with its evidence", 
     join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
     join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
   ]);
-  await window.getByRole("button", { name: "Import as incomplete loan", exact: true }).click();
+  await window.getByRole("button", { name: "Import loan from file", exact: true }).click();
   const importPanel = window.getByRole("region", {
-    name: "Mortgage evidence import for an incomplete loan",
+    name: "Import loan from file",
     exact: true,
   });
+  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
   await importPanel.getByLabel("Loan label", { exact: true }).fill("Source-only mortgage");
   await importPanel.getByLabel("Currency code", { exact: true }).fill("NOK");
-  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await importPanel.getByRole("button", { name: "Review imported loan", exact: true }).click();
   const preview = window.getByRole("region", {
     name: "Mortgage evidence preview for Source-only mortgage",
     exact: true,
   });
   await preview.getByRole("button", {
-    name: "Confirm attachment to an incomplete loan",
+    name: "Confirm attachment to this new loan",
     exact: true,
   }).click();
   await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
@@ -1350,26 +1351,27 @@ test("undoing a source-only first import preserves the loan and later protected 
     join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
   ]);
   const importPanel = window.getByRole("region", {
-    name: "Mortgage evidence import for an incomplete loan",
+    name: "Import loan from file",
     exact: true,
   });
   await window.getByRole("button", {
-    name: "Import as incomplete loan",
+    name: "Import loan from file",
+    exact: true,
+  }).click();
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
     exact: true,
   }).click();
   await importPanel.getByLabel("Loan label", { exact: true })
     .fill("Source-only undo mortgage");
   await importPanel.getByLabel("Currency code", { exact: true }).fill("NOK");
-  await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
-    exact: true,
-  }).click();
+  await importPanel.getByRole("button", { name: "Review imported loan", exact: true }).click();
   const preview = window.getByRole("region", {
     name: "Mortgage evidence preview for Source-only undo mortgage",
     exact: true,
   });
   await preview.getByRole("button", {
-    name: "Confirm attachment to an incomplete loan",
+    name: "Confirm attachment to this new loan",
     exact: true,
   }).click();
   await preview.getByRole("button", {

@@ -57,6 +57,24 @@
   color: var(--paper);
 }
 
+.household-workspace .loan-manual-entry {
+  margin-top: 1.25rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 1rem;
+}
+
+.household-workspace .loan-import-introduction {
+  max-width: 65ch;
+  margin: 0.35rem 0 1rem;
+}
+
+.household-workspace .loan-import-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
 .household-workspace .property-registry-empty,
 .household-workspace .holding-local-note,
 .household-workspace .holding-registry-empty,

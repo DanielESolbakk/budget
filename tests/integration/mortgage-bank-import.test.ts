@@ -88,6 +88,110 @@ function getRecord(value: unknown, name: string): Record<string, unknown> {
 }
 
 describe("bounded mortgage HTML file reads", () => {
+  it.each([true, false])("inspects files before loan setup without inventing currency (source currency: %s)", async (hasCurrency) => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-file-first-"));
+    const filePath = join(directory, "details.html");
+    writeFileSync(filePath, hasCurrency
+      ? VALID_DETAILS_HTML
+      : VALID_DETAILS_HTML.replace("<dt>Lånevaluta</dt><dd>NOK</dd>", ""), "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      const service = createMortgageBankImportService(database);
+      const inspection = await service.previewFiles({
+        filePaths: [filePath], target: { kind: "unassigned" }, attachmentConfirmed: false,
+      });
+      expect(inspection.documents[0]?.parsedDocument.identityDisplay.currencyCode)
+        .toBe(hasCurrency ? "NOK" : null);
+      expect(() => service.acceptPreview(inspection.previewId)).toThrow(/Choose a loan/);
+      expect(() => service.confirmAttachmentPreview(inspection.previewId)).toThrow(/Choose a loan/);
+      expect(database.listSourceOnlyLoanRecords(household.id)).toEqual([]);
+      const preview = await service.assignTarget({
+        previewId: inspection.previewId,
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+      });
+      expect(preview.reviewState).toBe("attachment-confirmation-required");
+      service.confirmAttachmentPreview(preview.previewId);
+      const accepted = service.acceptPreview(preview.previewId);
+      expect(database.listSourceOnlyLoanRecords(household.id)).toMatchObject([{
+        id: accepted.loanId, label: "Synthetic mortgage", currencyCode: "NOK",
+      }]);
+      expect(accepted.documents[0]?.parsedDocument.identityEvidence.currencyCode)
+        .toBe(hasCurrency ? "NOK" : null);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects changed or canceled file inspections before loan setup", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-inspection-stale-"));
+    const filePath = join(directory, "details.html");
+    writeFileSync(filePath, VALID_DETAILS_HTML, "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      const service = createMortgageBankImportService(database);
+      const target = { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" } as const;
+      const inspection = await service.previewFiles({
+        filePaths: [filePath], target: { kind: "unassigned" }, attachmentConfirmed: false,
+      });
+      await expect(service.assignTarget({
+        previewId: inspection.previewId,
+        target: { ...target, currencyCode: "EUR" },
+      })).rejects.toThrow(/Source currency conflicts/);
+      writeFileSync(filePath, `${VALID_DETAILS_HTML}<p>Changed source</p>`, "utf8");
+      await expect(service.assignTarget({ previewId: inspection.previewId, target }))
+        .rejects.toThrow("Mortgage source file changed after preview.");
+      const canceled = await service.previewFiles({
+        filePaths: [filePath], target: { kind: "unassigned" }, attachmentConfirmed: false,
+      });
+      service.cancelPreview(canceled.previewId);
+      await expect(service.assignTarget({ previewId: canceled.previewId, target }))
+        .rejects.toThrow(/not found or has expired/);
+      expect(database.listSourceOnlyLoanRecords(household.id)).toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["canceled", "restored"])("rejects loan setup when its context is %s during revalidation", async (change) => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-setup-context-"));
+    const filePath = join(directory, "details.html");
+    writeFileSync(filePath, VALID_DETAILS_HTML, "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      let databaseGeneration = 0;
+      const service = createMortgageBankImportService(database, {
+        getDatabaseGeneration: () => databaseGeneration,
+      });
+      const inspection = await service.previewFiles({
+        filePaths: [filePath], target: { kind: "unassigned" }, attachmentConfirmed: false,
+      });
+      const pending = service.assignTarget({
+        previewId: inspection.previewId,
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+      });
+      if (change === "canceled") service.cancelPreview(inspection.previewId);
+      else databaseGeneration += 1;
+      await expect(pending).rejects.toThrow(
+        change === "canceled" ? /not found or has expired/ : /context changed/
+      );
+      expect(database.listSourceOnlyLoanRecords(household.id)).toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("retains explicit lender payment dates across acceptance, restart and backup restore", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-due-date-"));
     const databasePath = join(directory, "ledger.sqlite");

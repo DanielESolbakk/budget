@@ -10,6 +10,7 @@ import type {
   MortgageDocumentPairingResult,
   MortgageDetailFieldEvidence,
   MortgageImportTarget,
+  MortgageImportPreviewTarget,
   MortgageSchedulePreviewDocument,
   MortgageScheduleHeaderMapping,
   MortgageImportMappingCandidate,
@@ -229,7 +230,7 @@ function sourceDateMessage(preview: MortgageBankImportPreview): string {
 
 function attachmentMessage(
   attachment: MortgageDocumentPairingResult | null,
-  target: MortgageImportTarget
+  target: MortgageImportPreviewTarget
 ): string | null {
   if (attachment === null) return null;
   if (attachment.status === "verified") {
@@ -240,7 +241,7 @@ function attachmentMessage(
       return "You confirmed this evidence belongs to the selected loan; its saved identity could not be checked.";
     }
     return target.kind === "new-source-only"
-      ? "You confirmed these documents belong to one new incomplete loan."
+      ? "You confirmed these documents belong to one new loan."
       : "You confirmed this evidence belongs to the selected loan.";
   }
   if (attachment.status === "confirmation-required") {
@@ -274,7 +275,7 @@ function formatEvidenceAmount(amountMinor: number | null, currencyCode: string |
 
 function currencyForDocumentPreview(
   document: MortgageSchedulePreviewDocument,
-  target: MortgageImportTarget,
+  target: MortgageImportPreviewTarget,
   attachment: MortgageDocumentPairingResult | null,
   savedLoanCurrencyCode: string | undefined
 ): { readonly currencyCode: string | null; readonly label: string } {
@@ -285,7 +286,7 @@ function currencyForDocumentPreview(
   if (target.kind === "new-source-only") {
     return {
       currencyCode: target.currencyCode,
-      label: `${target.currencyCode} (selected for this incomplete loan)`,
+      label: `${target.currencyCode} (selected for this loan)`,
     };
   }
   if (attachment?.status === "confirmed" && savedLoanCurrencyCode !== undefined) {
@@ -673,6 +674,11 @@ export function LoanMortgageImportPanel({
   const [sourceOnlyLabel, setSourceOnlyLabel] = React.useState("");
   const [sourceOnlyCurrencyCode, setSourceOnlyCurrencyCode] = React.useState("");
   const [propertyId, setPropertyId] = React.useState("");
+  const [setupError, setSetupError] = React.useState<string | null>(null);
+  const [setupErrorField, setSetupErrorField] = React.useState<"label" | "currencyCode" | null>(null);
+  const loanLabelRef = React.useRef<HTMLInputElement>(null);
+  const currencyCodeRef = React.useRef<HTMLInputElement>(null);
+  const setupRef = React.useRef<HTMLFieldSetElement>(null);
   const [preview, setPreview] = React.useState<MortgageBankImportPreview | null>(null);
   const [scheduleMappingFields, setScheduleMappingFields] =
     React.useState<Record<string, string>>({});
@@ -702,9 +708,6 @@ export function LoanMortgageImportPanel({
   const contextKey = JSON.stringify([
     loanId ?? null,
     loanLabel ?? null,
-    sourceOnlyLabel,
-    sourceOnlyCurrencyCode,
-    propertyId,
     properties.map((property) => property.id),
   ]);
   const cancelMortgagePreview = React.useCallback(
@@ -822,6 +825,10 @@ export function LoanMortgageImportPanel({
   }, [isWorking, preflight.requestId, preview]);
 
   React.useEffect(() => {
+    if (preview?.target.kind === "unassigned") setupRef.current?.focus();
+  }, [preview]);
+
+  React.useEffect(() => {
     const attachmentStatus = preview?.attachment?.status ?? null;
     if (
       (previousAttachmentStatusRef.current === "confirmation-required" ||
@@ -854,7 +861,7 @@ export function LoanMortgageImportPanel({
     };
   }
 
-  async function loadPreview(target: MortgageImportTarget): Promise<void> {
+  async function loadPreview(target: MortgageImportPreviewTarget): Promise<void> {
     const requestId = preflight.begin();
     let keepPreviewOpen = false;
     let wasCancelled = false;
@@ -877,6 +884,16 @@ export function LoanMortgageImportPanel({
         return;
       }
       setPreview(result);
+      setSetupError(null);
+      setSetupErrorField(null);
+      if (result.target.kind === "unassigned") {
+        const currencies = [...new Set(result.documents.flatMap((document) =>
+          document.parsedDocument.identityDisplay.currencyCode === null
+            ? []
+            : [document.parsedDocument.identityDisplay.currencyCode]
+        ))];
+        setSourceOnlyCurrencyCode(currencies.length === 1 ? currencies[0]! : "");
+      }
       setScheduleMappingFields({});
       setScheduleMappingName("");
       setSelectedMappingCandidateKey(result.mappingCandidates?.[0] === undefined
@@ -967,14 +984,42 @@ export function LoanMortgageImportPanel({
   }
 
   async function chooseFiles(): Promise<void> {
+    await loadPreview(loanId === undefined ? { kind: "unassigned" } : { kind: "existing", loanId });
+  }
+
+  async function reviewImportedLoan(): Promise<void> {
+    if (preview === null || preview.target.kind !== "unassigned") return;
     const target = currentTarget();
     if (target === null) {
-      setError(
-        "Enter a loan label and a valid three-letter currency code before importing evidence for an incomplete loan."
-      );
+      if (sourceOnlyLabel.trim().length === 0 || sourceOnlyLabel.trim().length > 100) {
+        setSetupError("Enter a name for this loan, up to 100 characters.");
+        setSetupErrorField("label");
+        loanLabelRef.current?.focus();
+      } else {
+        setSetupError("Enter a three-letter currency code, such as NOK or EUR.");
+        setSetupErrorField("currencyCode");
+        currencyCodeRef.current?.focus();
+      }
       return;
     }
-    await loadPreview(target);
+    const previewId = preview.previewId;
+    setIsWorking(true);
+    setSetupError(null);
+    setSetupErrorField(null);
+    try {
+      const result = await window.budgetApi.mortgageImport.assignTarget({ previewId, target });
+      if (!preflight.isCurrent(previewId)) {
+        await window.budgetApi.mortgageImport.cancelPreview(result.previewId);
+        return;
+      }
+      setPreview(result);
+    } catch (failure: unknown) {
+      if (preflight.isCurrent(previewId)) {
+        setSetupError(errorMessage(failure, "Unable to prepare the loan. Choose the files again to retry."));
+      }
+    } finally {
+      if (preflight.isCurrent(previewId)) setIsWorking(false);
+    }
   }
 
   async function confirmAttachment(): Promise<void> {
@@ -1128,7 +1173,7 @@ export function LoanMortgageImportPanel({
           : continuityKind === "additional-borrowing" && relatedLoanId !== ""
             ? { kind: "additional-borrowing", relatedLoanId }
             : null;
-  const canAccept = preview !== null && (
+  const canAccept = preview !== null && preview.target.kind !== "unassigned" && (
     [
       "schedule-checks-passed",
       "details-checks-passed",
@@ -1143,7 +1188,7 @@ export function LoanMortgageImportPanel({
   const selectedMappingCandidate = mappingCandidates.find((candidate) =>
     scheduleMappingCandidateKey(candidate) === selectedMappingCandidateKey
   ) ?? mappingCandidates[0];
-  const targetName = isNewSourceOnlyTarget ? "an incomplete loan" : loanLabel ?? "this loan";
+  const targetName = isNewSourceOnlyTarget ? "this new loan" : loanLabel ?? "this loan";
   const requiredReviewSteps: {
     readonly message: string;
     readonly target: "continuity" | "actions";
@@ -1247,7 +1292,7 @@ export function LoanMortgageImportPanel({
     if (preview.target.kind === "new-source-only") {
       currencyBasisMessage = `Source currency is not identified in one or more pages; figures are displayed using ${
         preview.target.currencyCode
-      }, selected for this incomplete loan. Source evidence remains currency-unknown where omitted.`;
+      }, selected for this loan. Source evidence remains currency-unknown where omitted.`;
     } else if (preview.attachment?.status === "confirmed" && loanCurrencyCode !== undefined) {
       currencyBasisMessage = `Source currency is not identified in one or more pages; figures are displayed using ${
         loanCurrencyCode
@@ -1486,23 +1531,34 @@ export function LoanMortgageImportPanel({
           disabled={isWorking}
           onClick={() => setIsOpen(true)}
         >
-          {isNewSourceOnlyTarget ? "Import as incomplete loan" : "Import mortgage evidence"}
+          {isNewSourceOnlyTarget ? "Import loan from file" : "Import mortgage evidence"}
         </button>
       ) : (
         <div
           className="loan-mortgage-import-panel"
           role="region"
-          aria-label={`Mortgage evidence import for ${targetName}`}
+          aria-label={isNewSourceOnlyTarget ? "Import loan from file" : `Mortgage evidence import for ${targetName}`}
         >
-          <h5>{isNewSourceOnlyTarget ? "Import as incomplete loan" : "Import mortgage evidence"}</h5>
-          {isNewSourceOnlyTarget && preview === null && (
-            <fieldset className="loan-create-group">
-              <legend>Incomplete loan identity</legend>
+          <h5>{isNewSourceOnlyTarget ? "Import loan from file" : "Import mortgage evidence"}</h5>
+          {preview?.target.kind === "unassigned" && (
+            <fieldset className="loan-create-group" ref={setupRef} tabIndex={-1} disabled={isWorking}>
+              <legend>Name your loan</legend>
+              <p className="loan-import-introduction">
+                {preview.documents.length === 0
+                  ? "The file needs a repayment-column mapping, which you can review next."
+                  : `Found ${preview.documents.map((document) =>
+                    document.role === "details" ? "loan details" : "a repayment plan").join(" and ")}.`}
+                {" "}Nothing has been saved. Give this loan a name, then review the imported figures.
+              </p>
               <div className="loan-create-fields">
                 <div className="loan-field">
                   <label htmlFor="mortgage-import-source-only-label">Loan label</label>
                   <input
                     id="mortgage-import-source-only-label"
+                    ref={loanLabelRef}
+                    aria-required="true"
+                    aria-invalid={setupErrorField === "label" || undefined}
+                    aria-describedby={setupErrorField === "label" ? "mortgage-import-setup-error" : undefined}
                     maxLength={100}
                     onChange={(event) => setSourceOnlyLabel(event.currentTarget.value)}
                     value={sourceOnlyLabel}
@@ -1512,6 +1568,12 @@ export function LoanMortgageImportPanel({
                   <label htmlFor="mortgage-import-source-only-currency">Currency code</label>
                   <input
                     id="mortgage-import-source-only-currency"
+                    ref={currencyCodeRef}
+                    aria-required="true"
+                    aria-invalid={setupErrorField === "currencyCode" || undefined}
+                    aria-describedby={setupErrorField === "currencyCode"
+                      ? "mortgage-import-currency-help mortgage-import-setup-error"
+                      : "mortgage-import-currency-help"}
                     maxLength={3}
                     onChange={(event) => setSourceOnlyCurrencyCode(
                       event.currentTarget.value.toUpperCase()
@@ -1519,6 +1581,11 @@ export function LoanMortgageImportPanel({
                     required
                     value={sourceOnlyCurrencyCode}
                   />
+                  <p className="loan-required-note" id="mortgage-import-currency-help">
+                    {preview.documents.some((document) => document.parsedDocument.identityDisplay.currencyCode !== null)
+                      ? "Read from the file. Check it before continuing."
+                      : "Not identified in the file. Enter a three-letter code, such as NOK or EUR; we will not assume one."}
+                  </p>
                 </div>
                 <div className="loan-field">
                   <label htmlFor="mortgage-import-source-only-property">Property (optional)</label>
@@ -1535,23 +1602,28 @@ export function LoanMortgageImportPanel({
                 </div>
               </div>
               <p className="loan-required-note">
-                The imported evidence creates this record; no principal, rate, term, payment, or
-                actual balance is entered.
+                You do not need to enter financial figures. Missing loan terms and actual balances stay unknown.
               </p>
-              <p className="loan-required-note">
-                Enter the three-letter currency code for this incomplete loan. The source may omit
-                currency; this selection does not change the source evidence.
-              </p>
+              {setupError !== null && <p className="loan-form-errors" id="mortgage-import-setup-error" role="alert">{setupError}</p>}
+              <div className="loan-import-setup-actions">
+                <button type="button" onClick={() => void reviewImportedLoan()}>
+                  {isWorking ? "Preparing review..." : "Review imported loan"}
+                </button>
+                <button className="action-secondary" type="button" onClick={() => void cancelImport()}>
+                  Cancel import
+                </button>
+              </div>
             </fieldset>
           )}
           {preview === null ? (
             <>
               <p className="loan-required-note">
-                Select the saved loan-details page, repayment-plan page, or both. A single
-                supported page can be reviewed as partial evidence.
+                {isNewSourceOnlyTarget
+                  ? "Choose saved Rogaland loan-details or repayment-plan HTML files, or both. We will read the figures for you to review before anything is saved. PDF and CSV loan files are not supported here."
+                  : "Select the saved loan-details page, repayment-plan page, or both. A single supported page can be reviewed as partial evidence."}
               </p>
               <button
-                disabled={isWorking || currentTarget() === null}
+                disabled={isWorking}
                 onClick={() => void chooseFiles()}
                 type="button"
               >
@@ -1567,7 +1639,7 @@ export function LoanMortgageImportPanel({
                 </button>
               )}
             </>
-          ) : (
+          ) : preview.target.kind === "unassigned" ? null : (
             <div
               role="region"
               className="loan-mortgage-import-preview"
@@ -2099,14 +2171,14 @@ export function LoanMortgageImportPanel({
             <p className="loan-form-errors" role="alert">{preflight.cancellationError}</p>
           )}
           {status !== null && <p className="property-registry-message" role="status">{status}</p>}
-          <button
+          {preview === null && <button
             className="action-secondary"
             disabled={isWorking}
             onClick={() => void closePanel()}
             type="button"
           >
             Close
-          </button>
+          </button>}
         </div>
       )}
     </div>

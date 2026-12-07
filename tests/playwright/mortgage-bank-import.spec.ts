@@ -170,7 +170,7 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
   await expect(preview).toContainText("****-123");
   await expect(preview).not.toContainText("loan-123");
   await expect(preview).toContainText(
-    "Imported figures remain evidence; they do not replace manually recorded terms or actual balances."
+    "Acceptance saves bank figures as evidence; manual loan terms and actual balances remain unchanged."
   );
   await expect(preview).toContainText("Source date: 2026-11-21");
   await expect(preview).toContainText("Attachment confirmation required");
@@ -764,7 +764,7 @@ test("shows and requires review of an unsupported source loan type", async ({
     .toBeVisible();
 });
 
-test("an incomplete loan is created only when mortgage evidence is accepted", async ({
+test("imports a loan file before asking for setup and creates the loan only on acceptance", async ({
   appShell,
   electronApp,
   window,
@@ -781,26 +781,31 @@ test("an incomplete loan is created only when mortgage evidence is accepted", as
   }, filePaths);
 
   const importPanel = window.getByRole("region", {
-    name: "Mortgage evidence import for an incomplete loan",
+    name: "Import loan from file",
     exact: true,
   });
   await window.getByRole("button", {
-    name: "Import as incomplete loan",
+    name: "Import loan from file",
     exact: true,
   }).click();
-  await importPanel.getByLabel("Loan label", { exact: true }).fill("Rogaland mortgage");
-  await expect(importPanel.getByText(
-    "Select the saved loan-details page, repayment-plan page, or both. A single supported page can be reviewed as partial evidence.",
-    { exact: true }
-  )).toBeVisible();
+  await expect(importPanel.getByLabel("Loan label", { exact: true })).toHaveCount(0);
   const chooseFilesButton = importPanel.getByRole("button", {
     name: "Choose mortgage HTML files",
     exact: true,
   });
-  await expect(chooseFilesButton).toBeDisabled();
-  await importPanel.getByLabel("Currency code", { exact: true }).fill("NOK");
   await expect(chooseFilesButton).toBeEnabled();
   await chooseFilesButton.click();
+  const setup = importPanel.getByRole("group", { name: "Name your loan" });
+  await expect(setup).toBeVisible();
+  await expect(setup.getByLabel("Currency code", { exact: true })).toHaveValue("NOK");
+  await setup.getByLabel("Loan label", { exact: true }).fill("s");
+  await setup.getByLabel("Currency code", { exact: true }).fill("s");
+  await setup.getByRole("button", { name: "Review imported loan", exact: true }).click();
+  await expect(setup.getByRole("alert")).toContainText("three-letter currency code");
+  await expect(setup.getByLabel("Currency code", { exact: true })).toBeFocused();
+  await setup.getByLabel("Loan label", { exact: true }).fill("Rogaland mortgage");
+  await setup.getByLabel("Currency code", { exact: true }).fill("NOK");
+  await setup.getByRole("button", { name: "Review imported loan", exact: true }).click();
 
   const preview = window.getByRole("region", {
     name: "Mortgage evidence preview for Rogaland mortgage",
@@ -820,7 +825,7 @@ test("an incomplete loan is created only when mortgage evidence is accepted", as
     globalThis as typeof globalThis & { budgetApi: BudgetApi }
   ).budgetApi.loanRegistry.listSourceOnly())).toEqual([]);
   await preview.getByRole("button", {
-    name: "Confirm attachment to an incomplete loan",
+    name: "Confirm attachment to this new loan",
     exact: true,
   }).click();
   await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
@@ -840,7 +845,7 @@ test("an incomplete loan is created only when mortgage evidence is accepted", as
   expect(acceptedVersion.importedAtIso).toBe(previewImportedAtIso);
   await expect(sourceOnlySection).toContainText(acceptedVersion.importedAtIso);
   await expect(window.getByRole("region", {
-    name: "Mortgage evidence import for an incomplete loan",
+    name: "Import loan from file",
     exact: true,
   })).toHaveCount(0);
   await expect(loans.section.getByText("Mortgage evidence version 1 saved.", { exact: true }))
@@ -998,7 +1003,7 @@ test("canceling while mortgage evidence is being read stops the pending preview"
   }]);
 });
 
-test("changing incomplete-loan context during a read allows a fresh preview", async ({
+test("canceling a first-import read allows a fresh file selection", async ({
   appShell,
   electronApp,
   window,
@@ -1014,15 +1019,13 @@ test("changing incomplete-loan context during a read allows a fresh preview", as
   }, filePaths);
 
   await window.getByRole("button", {
-    name: "Import as incomplete loan",
+    name: "Import loan from file",
     exact: true,
   }).click();
   const importPanel = window.getByRole("region", {
-    name: "Mortgage evidence import for an incomplete loan",
+    name: "Import loan from file",
     exact: true,
   });
-  await importPanel.getByLabel("Loan label", { exact: true }).fill("Initial sample");
-  await importPanel.getByLabel("Currency code", { exact: true }).fill("NOK");
   await importPanel.getByRole("button", {
     name: "Choose mortgage HTML files",
     exact: true,
@@ -1032,13 +1035,18 @@ test("changing incomplete-loan context during a read allows a fresh preview", as
     exact: true,
   })).toBeVisible();
 
-  await importPanel.getByLabel("Loan label", { exact: true }).fill("Updated sample");
+  await importPanel.getByRole("button", {
+    name: "Cancel reading mortgage evidence", exact: true,
+  }).click();
   const chooseFilesButton = importPanel.getByRole("button", {
     name: "Choose mortgage HTML files",
     exact: true,
   });
   await expect(chooseFilesButton).toBeEnabled();
   await chooseFilesButton.click();
+  const setup = importPanel.getByRole("group", { name: "Name your loan" });
+  await setup.getByLabel("Loan label", { exact: true }).fill("Updated sample");
+  await setup.getByRole("button", { name: "Review imported loan", exact: true }).click();
 
   const preview = window.getByRole("region", {
     name: "Mortgage evidence preview for Updated sample",
@@ -1072,15 +1080,13 @@ test("unsupported HTML cannot create an incomplete loan", async ({
   }, filePaths);
 
   await window.getByRole("button", {
-    name: "Import as incomplete loan",
+    name: "Import loan from file",
     exact: true,
   }).click();
   const importPanel = window.getByRole("region", {
-    name: "Mortgage evidence import for an incomplete loan",
+    name: "Import loan from file",
     exact: true,
   });
-  await importPanel.getByLabel("Loan label", { exact: true }).fill("Unsupported sample");
-  await importPanel.getByLabel("Currency code", { exact: true }).fill("NOK");
   await importPanel.getByRole("button", {
     name: "Choose mortgage HTML files",
     exact: true,
