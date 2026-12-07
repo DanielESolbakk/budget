@@ -50,6 +50,7 @@ export function LoanRegistrySection({
   isActive,
   refreshRevision,
   onViewProperty,
+  onMortgageDataChanged,
 }: LoanRegistrySectionProps): React.JSX.Element {
   const [loans, setLoans] = React.useState<LoanWithBalances[]>([]);
   const [sourceOnlyLoans, setSourceOnlyLoans] = React.useState<SourceOnlyLoanRecord[]>([]);
@@ -211,6 +212,7 @@ export function LoanRegistrySection({
     summary: MortgageEvidenceAcceptanceSummary,
     createdSourceOnly: boolean
   ): void {
+    onMortgageDataChanged();
     setMortgageEvidenceSummaries((current) => [
       ...current
         .filter((version) => version.id !== summary.id)
@@ -229,6 +231,7 @@ export function LoanRegistrySection({
   }
 
   async function refreshMortgageEvidenceSummaries(): Promise<void> {
+      onMortgageDataChanged();
       const summaries = await window.budgetApi.mortgageImport.listEvidenceSummaries();
       setMortgageEvidenceSummaries(summaries);
   }
@@ -500,6 +503,7 @@ export function LoanRegistrySection({
           actualBalanceCount={0}
           onAccepted={onMortgageEvidenceAccepted}
           onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
+          onMortgageDataChanged={onMortgageDataChanged}
         />
       )}
       {isLoanFormOpen && (
@@ -659,6 +663,7 @@ export function LoanRegistrySection({
                     actualBalanceCount={loan.balances.length}
                     onAccepted={onMortgageEvidenceAccepted}
                     onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
+                    onMortgageDataChanged={onMortgageDataChanged}
                   />
                   <HouseholdShareForm
                     recordId={loan.id}
@@ -914,6 +919,7 @@ export function LoanRegistrySection({
                     actualBalanceCount={0}
                     onAccepted={onMortgageEvidenceAccepted}
                     onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
+                    onMortgageDataChanged={onMortgageDataChanged}
                   />
                   <LoanChangeHistoryPanel
                     loanId={loan.id}

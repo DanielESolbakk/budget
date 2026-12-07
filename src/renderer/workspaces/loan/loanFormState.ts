@@ -15,6 +15,7 @@ export interface LoanRegistrySectionProps {
   isActive: boolean;
   refreshRevision: number;
   onViewProperty: (propertyId: string) => void;
+  onMortgageDataChanged: () => void;
 }
 
 export interface LoanDraft {

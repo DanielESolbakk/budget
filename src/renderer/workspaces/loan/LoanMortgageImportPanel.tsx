@@ -39,6 +39,7 @@ interface LoanMortgageImportPanelProps {
   readonly onEvidenceSummariesChanged: (
     summaries: readonly MortgageEvidenceAcceptanceSummary[]
   ) => void;
+  readonly onMortgageDataChanged: () => void;
 }
 
 type ScheduleMappingField = keyof MortgageScheduleHeaderMapping["fieldHeaders"];
@@ -627,6 +628,7 @@ export function LoanMortgageImportPanel({
   actualBalanceCount,
   onAccepted,
   onEvidenceSummariesChanged,
+  onMortgageDataChanged,
 }: LoanMortgageImportPanelProps): React.JSX.Element {
   const isNewSourceOnlyTarget = loanId === undefined;
   const [isOpen, setIsOpen] = React.useState(false);
@@ -697,6 +699,7 @@ export function LoanMortgageImportPanel({
     try {
       await window.budgetApi.mortgageImport.reconcileInvalidatedPeriod({ loanId, ...candidate });
       saved = true;
+      onMortgageDataChanged();
       setPeriodReconciliationStatus(
         `Bank period ${candidate.schedulePeriodKey} is available for payment review. No payment was confirmed.`
       );
@@ -750,6 +753,7 @@ export function LoanMortgageImportPanel({
     setUndoError(null);
     try {
       const result = await window.budgetApi.mortgageImport.confirmUndo(undoPreview.previewId);
+      onMortgageDataChanged();
       setUndoPreview(null);
       setLocallyUndoneVersionId(undoPreview.selectedVersionId);
       setUndoStatus(
@@ -1360,7 +1364,8 @@ export function LoanMortgageImportPanel({
         </section>
       )}
       {loanId !== undefined && (
-        <MortgagePaymentReview key={`${loanId}:${activeEvidence?.id ?? "none"}`} loanId={loanId} />
+        <MortgagePaymentReview key={`${loanId}:${activeEvidence?.id ?? "none"}`} loanId={loanId}
+          onPaymentChanged={onMortgageDataChanged} />
       )}
       {!isOpen ? (
         <button

@@ -20,6 +20,8 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   });
   await window.reload();
   await window.setViewportSize({ width: 390, height: 844 });
+  const dashboard = new DashboardPage(window);
+  await dashboard.selectMonth("2026-01");
   await appShell.openWorkspace("Loans");
   const loans = new LoanRegistryPage(window);
   await loans.addLoan({
@@ -86,6 +88,12 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   }).click();
   await importPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(importPreview).toBeHidden();
+  await appShell.openWorkspace("Review");
+  await expect(dashboard.monthlyTotalsSection.getByRole("list", {
+    name: "Mortgage obligations", exact: true,
+  })).toContainText("Scheduled");
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Payment review mortgage");
 
   const payment = await window.evaluate(async () => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
@@ -119,6 +127,13 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(review).toContainText("2026-01-29");
   await expect(review).toContainText("2026-02-01");
   await expect(review).toContainText("Synthetic lender payment");
+  const loanObligation = review.getByRole("list", {
+    name: "Mortgage obligations", exact: true,
+  }).getByRole("listitem");
+  await expect(loanObligation).toContainText("2026-01");
+  await expect(loanObligation).toContainText("Planned principal");
+  await expect(loanObligation).toContainText("Planned interest");
+  await expect(loanObligation).toContainText("Planned fee");
   await review.getByRole("button", { name: "Reject payment proposal", exact: true }).click();
   await expect(review.getByRole("status")).toContainText("Payment proposal rejected.");
   await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
@@ -146,6 +161,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(manualCandidate).toBeVisible();
   await manualCandidate.getByRole("button", { name: "Link this payment", exact: true }).click();
   await expect(review).toContainText("Confirmed link");
+  await expect(window.getByLabel("Application status")).toContainText("Ready for review");
   const rawCorrectedManual = new DatabaseSync(databasePath);
   try {
     rawCorrectedManual.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
@@ -163,6 +179,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await manualCandidate.getByRole("button", { name: "Relink this payment", exact: true }).click();
   await expect(review).toContainText("Confirmed link");
   await review.getByRole("button", { name: "Unlink payment", exact: true }).click();
+  await expect(window.getByLabel("Application status")).toContainText("Ready for review");
   const secondId = await window.evaluate(async () => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
     const context = await api.accounts.getCurrent();
@@ -186,6 +203,26 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(review).toContainText("Second synthetic lender payment");
   await review.getByRole("button", { name: "Confirm payment link", exact: true }).click();
   await expect(review).toContainText("Confirmed link");
+  const changes = loan.getByRole("region", {
+    name: "Real-world loan changes for Payment review mortgage", exact: true,
+  });
+  await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  const changeForm = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
+  await changeForm.getByLabel("Effective date", { exact: true }).fill("2026-02-15");
+  await changeForm.getByLabel("Change type", { exact: true }).selectOption("early-payoff");
+  await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
+  await expect(changes).toContainText("Early payoff effective 2026-02-15");
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(review).toContainText("Confirmed link");
+  await expect(review).not.toContainText("needs review");
+  await changes.getByRole("button", {
+    name: "Correct early payoff effective 2026-02-15", exact: true,
+  }).click();
+  const correction = changes.getByRole("form", { name: "Correct real-world loan change", exact: true });
+  await correction.getByLabel("Correction action", { exact: true }).selectOption("void");
+  await correction.getByRole("button", { name: "Append correction", exact: true }).click();
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(review).not.toContainText("needs review");
   const refreshPath = join(dirname(databasePath), "synthetic-refreshed-schedule.html");
   writeFileSync(refreshPath, schedule.replace("15.01.2026", "16.01.2026")
     .replace("29.01.2026", "30.01.2026"), "utf8");
@@ -217,7 +254,6 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   )).toBe(true);
 
   await appShell.openWorkspace("Review");
-  const dashboard = new DashboardPage(window);
   await dashboard.selectMonth("2026-01");
   const januaryObligations = dashboard.monthlyTotalsSection.getByRole("list", {
     name: "Mortgage obligations",
@@ -227,6 +263,9 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(januaryObligation).toContainText("Payment linked");
   await expect(januaryObligation).toContainText("Scheduled");
   await expect(januaryObligation).toContainText("Booked");
+  await expect(januaryObligation).toContainText("Planned principal");
+  await expect(januaryObligation).toContainText("Planned interest");
+  await expect(januaryObligation).toContainText("Planned fee");
   await expect(januaryObligation).toContainText("2026-02-01");
   await expect(dashboard.expenseValue).toContainText(/1\s?100,00/);
   expect(await window.evaluate(() =>
@@ -239,6 +278,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
     exact: true,
   })).toHaveCount(0);
 
+  await dashboard.selectMonth("2026-01");
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Payment review mortgage");
   const reviewedLoan = loans.loan("Payment review mortgage");
@@ -250,6 +290,11 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await reviewedLoan.getByRole("region", { name: "Mortgage evidence undo review", exact: true })
     .getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
   await expect(reviewedLoan).toContainText("No active bank plan is selected.");
+  await appShell.openWorkspace("Review");
+  await expect(januaryObligation).toContainText("Source invalidated");
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Payment review mortgage");
+  await expect(window.getByLabel("Application status")).toContainText("Ready for review");
   const corrected = new DatabaseSync(databasePath);
   try {
     corrected.prepare("UPDATE transactions SET amount_minor = ? WHERE id = ?").run(-109000, secondId);
@@ -392,6 +437,31 @@ test("shows split mortgage debits for review without recording an allocation", a
   await expect(groupReview).toContainText("Separate synthetic fee");
   await expect(groupReview).toContainText("No payment allocation has been recorded.");
   await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
+
+  await appShell.openWorkspace("Review");
+  const dashboard = new DashboardPage(window);
+  await dashboard.selectMonth("2026-01");
+  const obligation = dashboard.monthlyTotalsSection.getByRole("list", {
+    name: "Mortgage obligations", exact: true,
+  }).getByRole("listitem");
+  await expect(obligation).toContainText("Split payment needs review");
+
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Split review mortgage");
+  await review.getByLabel("Historical payment month").fill("2026-01");
+  await review.getByRole("button", { name: "Find booked payments", exact: true }).click();
+  await review.getByRole("listitem").filter({ hasText: "Synthetic principal payment" })
+    .getByRole("button", { name: "Link to loan", exact: true }).click();
+  await expect(review).toContainText("Historical loan link saved.");
+  await appShell.openWorkspace("Review");
+  await expect(obligation).toContainText("No confirmed payment link");
+
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Split review mortgage");
+  await review.getByRole("button", { name: "Unlink loan payment", exact: true }).click();
+  await expect(review).toContainText("Loan payment unlinked.");
+  await appShell.openWorkspace("Review");
+  await expect(obligation).toContainText("Split payment needs review");
 });
 
 test("links an explicit mortgage reversal and preserves both booked transactions after restart", async ({
@@ -500,4 +570,31 @@ test("links an explicit mortgage reversal and preserves both booked transactions
   ).budgetApi.review.list());
   expect(transactions.find((transaction) => transaction.id === entries.debitId)?.amountMinor).toBe(-110000);
   expect(transactions.find((transaction) => transaction.id === entries.creditId)?.amountMinor).toBe(110000);
+
+  await appShell.openWorkspace("Review");
+  const dashboard = new DashboardPage(window);
+  await dashboard.selectMonth("2026-01");
+  const obligation = dashboard.monthlyTotalsSection.getByRole("list", {
+    name: "Mortgage obligations", exact: true,
+  }).getByRole("listitem");
+  await expect(obligation).toContainText("Explicit reversal linked: Synthetic mortgage refund");
+  await expect(obligation).toContainText(/Previously linked\s+−1\s?100,00/);
+  await expect(obligation).not.toContainText(/Previously linked\s+1\s?100,00/);
+
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Reversal review mortgage");
+  const correctionLoan = loans.loan("Reversal review mortgage");
+  const correctionReview = correctionLoan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await correctionReview.getByLabel("Payment account").selectOption(entries.accountId);
+  await correctionReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await correctionReview.getByRole("button", { name: "Unlink payment", exact: true }).click();
+  await expect(correctionReview).toContainText("Payment link removed.");
+  await expect(correctionReview.getByRole("button", { name: "Relink this payment", exact: true })).toBeVisible();
+  await correctionReview.getByRole("button", { name: "Relink this payment", exact: true }).click();
+  await expect(correctionReview).toContainText("Confirmed link");
+  await appShell.openWorkspace("Review");
+  await dashboard.selectMonth("2026-01");
+  await expect(obligation).toContainText("Previously linked reversal: Synthetic mortgage refund");
+  await expect(obligation).not.toContainText("Explicit reversal linked: Synthetic mortgage refund");
+  await expect(obligation).toContainText(/Booked\s+−1\s?100,00/);
 });

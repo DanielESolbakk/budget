@@ -17,6 +17,11 @@ export interface MortgageCashEvent extends MortgageObligationIdentity {
   readonly precision: "day" | "month" | "year";
   readonly currencyCode: CurrencyCode;
   readonly amountMinor: number;
+  readonly plannedComponents: {
+    readonly principalMinor: number | null;
+    readonly interestMinor: number | null;
+    readonly feeMinor: number | null;
+  };
   readonly cashScope: {
     readonly householdId: string;
     readonly accountIds: readonly string[];
@@ -42,6 +47,7 @@ export interface MortgageCashEvent extends MortgageObligationIdentity {
       readonly reversalOfDecisionId: string;
       readonly transactionId: string;
       readonly transactionRevision: string;
+      readonly isCurrentAssociation: boolean;
       readonly bookedTransaction: {
         readonly bookedAtIso: string;
         readonly amountMinor: number;
@@ -57,6 +63,7 @@ export interface MortgageCashEvent extends MortgageObligationIdentity {
       readonly bookedAtIso: string;
       readonly amountMinor: number;
       readonly currencyCode: string | null;
+      readonly isCurrentAssociation: boolean;
     }[];
   };
 }

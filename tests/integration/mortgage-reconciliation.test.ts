@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -29,11 +30,957 @@ const scheduleHtml = `
   </table>
 `;
 
+async function createContinuityFixture(directory: string, linked: boolean) {
+  const paths = {
+    january: join(directory, "january.html"),
+    march: join(directory, "march.html"),
+    revisedJanuary: join(directory, "revised-january.html"),
+  };
+  writeFileSync(paths.january, scheduleHtml, "utf8");
+  writeFileSync(paths.march, scheduleHtml.replace("15.01.2026", "05.03.2026")
+    .replace("Januar 2026", "Mars 2026").replace("29.01.2026", "29.03.2026"), "utf8");
+  writeFileSync(paths.revisedJanuary, scheduleHtml.replace("15.01.2026", "06.05.2026")
+    .replace("<td>10,00</td><td>1 100,00</td>", "<td>11,00</td><td>1 101,00</td>"), "utf8");
+  const database = createLocalLedgerDatabase({
+    dbPath: join(directory, "ledger.sqlite"),
+    seedData: {
+      household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+      accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+      transactions: linked ? [
+        {
+          id: "payment-january", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        },
+        {
+          id: "payment-march", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-03-29", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        },
+      ] : [],
+      importJobs: [], monthlyCategoryTargets: [],
+    },
+  });
+  database.saveAccountStatementCoveragePeriod({
+    id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-01", endDateIso: "2026-06-02",
+    currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual",
+    confirmed: true, confirmedAtIso: "2026-06-03T00:00:00.000Z",
+  });
+  const importer = createMortgageBankImportService(database, {
+    createId: (() => { let id = 0; return () => `mortgage-${String(++id).padStart(4, "0")}`; })(),
+    now: () => new Date("2026-06-04T00:00:00.000Z"),
+  });
+  const firstPreview = await importer.previewFiles({
+    filePaths: [paths.january],
+    target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+    attachmentConfirmed: true,
+  });
+  const first = importer.acceptPreview(firstPreview.previewId, true);
+  const context = { householdId: "household-a", loanId: first.loanId, accountId: "account-a" };
+  const service = createMortgageReconciliationService(database);
+  const january = service.listCashEvents(context)[0];
+  if (january === undefined) throw new Error("Expected January obligation.");
+  const proposal = service.previewAutomaticMatches(context).matches
+    .find((match) => match.transactionId === "payment-january");
+  const decision = linked && proposal !== undefined ? service.confirmAutomaticMatch({ ...context, proposal }) : null;
+  if (linked && decision === null) throw new Error("Expected January payment proposal.");
+  return { database, importer, context, service, paths, first, january, decision };
+}
+
 describe("mortgage reconciliation", () => {
+  it.each(["split", "combined"] as const)(
+    "keeps the %s group review in its original month through future-only refreshes and month navigation",
+    async (kind) => {
+      const directory = mkdtempSync(join(process.cwd(), ".mortgage-group-refresh-"));
+      const reference = kind === "split" ? "loan-123" : "shared-loan-reference";
+      const firstSchedule = kind === "split" ? scheduleHtml : scheduleHtml
+        .replace("loan-123", reference).replace("1 000,00", "600,00")
+        .replace("1 100,00", "700,00").replace("99 000,00", "99 400,00");
+      const secondSchedule = scheduleHtml.replace("loan-123", reference).replace("1 000,00", "300,00")
+        .replace("1 100,00", "400,00").replace("99 000,00", "99 700,00");
+      const schedulePaths = [join(directory, "first.html"), join(directory, "second.html")];
+      writeFileSync(schedulePaths[0]!, firstSchedule, "utf8");
+      writeFileSync(schedulePaths[1]!, secondSchedule, "utf8");
+      const database = createLocalLedgerDatabase({
+        dbPath: join(directory, "ledger.sqlite"),
+        seedData: {
+          household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+          accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+          transactions: kind === "split" ? [
+            {
+              id: "payment", householdId: "household-a", accountId: "account-a",
+              bookedAtIso: "2026-02-01", amountMinor: -109000, currencyCode: "NOK",
+              merchantRaw: "Synthetic lender", sourceReference: reference, sourceType: "manual",
+            },
+            {
+              id: "fee", householdId: "household-a", accountId: "account-a",
+              bookedAtIso: "2026-02-01", amountMinor: -1000, currencyCode: "NOK",
+              merchantRaw: "Synthetic lender", sourceReference: reference, sourceType: "manual",
+            },
+          ] : [{
+            id: "combined-payment", householdId: "household-a", accountId: "account-a",
+            bookedAtIso: "2026-02-01", amountMinor: -110000, currencyCode: "NOK",
+            merchantRaw: "Synthetic lender", sourceReference: reference, sourceType: "manual",
+          }],
+          importJobs: [], monthlyCategoryTargets: [],
+        },
+      });
+      try {
+        database.saveAccountStatementCoveragePeriod({
+          id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-26", endDateIso: "2026-02-01",
+          currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual",
+          confirmed: true, confirmedAtIso: "2026-02-02T00:00:00.000Z",
+        });
+        const importer = createMortgageBankImportService(database, {
+          createId: (() => { let id = 0; return () => `group-refresh-${++id}`; })(),
+          now: () => new Date("2026-03-05T00:00:00.000Z"),
+        });
+        const initialPreview = await importer.previewFiles({
+          filePaths: [schedulePaths[0]!],
+          target: { kind: "new-source-only", label: "First synthetic loan", currencyCode: "NOK" },
+          attachmentConfirmed: true,
+        });
+        const first = importer.acceptPreview(initialPreview.previewId, true);
+        const versions = [first];
+        if (kind === "combined") {
+          const secondPreview = await importer.previewFiles({
+            filePaths: [schedulePaths[1]!],
+            target: { kind: "new-source-only", label: "Second synthetic loan", currencyCode: "NOK" },
+            attachmentConfirmed: true,
+          });
+          versions.push(importer.acceptPreview(secondPreview.previewId, true, false,
+            { kind: "additional-borrowing", relatedLoanId: first.loanId }));
+        }
+        const service = createMortgageReconciliationService(database);
+        const context = (loanId: string) => ({ householdId: "household-a", loanId, accountId: "account-a" });
+        const initialReview = service.previewAutomaticMatches(context(first.loanId)).groupReviews[0];
+        if (initialReview === undefined) throw new Error("Expected an initial group review.");
+        expect(initialReview.status).toBe(kind === "split" ? "split-review" : "combined-review");
+        expect(initialReview.obligationIds).toHaveLength(versions.length);
+        expect(initialReview.transactionIds).toEqual(kind === "split" ? ["fee", "payment"] : ["combined-payment"]);
+        const januaryObligations = versions.map((version) => {
+          const events = service.previewAutomaticMatches(context(version.loanId)).cashEvents
+            .filter((event) => event.periodStartIso === "2026-01-01");
+          if (events.length !== 1) throw new Error("Expected one January obligation per loan.");
+          return { loanId: version.loanId, obligationId: events[0]!.obligationId, sourceVersionId: version.id };
+        });
+        expect(initialReview.obligationIds).toEqual(januaryObligations.map((event) => event.obligationId).sort());
+        const transactions = database.getTransactionsForAccount("account-a");
+        const assertNavigation = (refreshedLoanIds: readonly string[]) => {
+          for (const version of versions) {
+            const preview = service.previewAutomaticMatches(context(version.loanId));
+            expect.soft(preview.groupReviews).toMatchObject([{
+              reviewId: initialReview.reviewId, status: initialReview.status,
+              obligationIds: initialReview.obligationIds, transactionIds: initialReview.transactionIds,
+            }]);
+            expect.soft(preview.matches).toEqual([]);
+            expect.soft(preview.manualCandidates).toEqual([]);
+          }
+          const january = queryHouseholdDashboardView(database, "household-a", "2026-01");
+          const february = queryHouseholdDashboardView(database, "household-a", "2026-02");
+          const march = queryHouseholdDashboardView(database, "household-a", "2026-03");
+          const januaryAgain = queryHouseholdDashboardView(database, "household-a", "2026-01");
+          if (january.state === "loading" || february.state === "loading" ||
+              march.state === "loading" || januaryAgain.state === "loading") {
+            throw new Error("Expected monthly dashboards to be ready.");
+          }
+          expect.soft(january.snapshot.monthlyTotals.expenseMinor).toBe(0);
+          expect.soft(february.snapshot.monthlyTotals.expenseMinor).toBe(110000);
+          expect.soft(march.snapshot.monthlyTotals.expenseMinor).toBe(0);
+          expect.soft(february.snapshot.mortgageCashEvents).toEqual([]);
+          expect.soft(march.snapshot.mortgageCashEvents.map((event) => event.loanId).sort())
+            .toEqual([...refreshedLoanIds].sort());
+          expect.soft(january.snapshot.mortgageCashEvents).toHaveLength(versions.length);
+          expect.soft(januaryAgain.snapshot.mortgageCashEvents).toEqual(january.snapshot.mortgageCashEvents);
+          for (const obligation of januaryObligations) {
+            expect.soft(january.snapshot.mortgageCashEvents).toContainEqual(expect.objectContaining({
+              ...obligation, periodStartIso: "2026-01-01",
+              sourceValidity: "active",
+              settlement: expect.objectContaining({
+                status: initialReview.status, reviewId: initialReview.reviewId,
+                transactionIds: [], decisionIds: [], bookedTransactions: [],
+                bookedAmountMinor: null, remainingAmountMinor: null,
+              }),
+            }));
+          }
+          expect.soft(database.getTransactionsForAccount("account-a")).toEqual(transactions);
+          expect.soft(database.listMortgagePaymentDecisions("household-a")).toEqual([]);
+        };
+        assertNavigation([]);
+        const refreshedLoanIds: string[] = [];
+        for (const [index, version] of versions.entries()) {
+          const refreshPath = join(directory, `future-${index}.html`);
+          const initialSchedule = index === 0 ? firstSchedule : secondSchedule;
+          writeFileSync(refreshPath, initialSchedule.replace("15.01.2026", "05.03.2026")
+            .replace("Januar 2026", "Mars 2026").replace("29.01.2026", "29.03.2026"), "utf8");
+          const refresh = await importer.previewFiles({
+            filePaths: [refreshPath], target: { kind: "existing", loanId: version.loanId },
+            attachmentConfirmed: true,
+          });
+          expect(refresh.refreshComparison?.status).not.toBe("comparable");
+          importer.acceptPreview(refresh.previewId, true, false, { kind: "new-baseline" });
+          refreshedLoanIds.push(version.loanId);
+          assertNavigation(refreshedLoanIds);
+        }
+      } finally {
+        database.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("preserves an existing account balance checkpoint when accepted mortgage source evidence is undone", async () => {
+    const directory = mkdtempSync(join(process.cwd(), ".mortgage-undo-checkpoint-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
+    const schedulePath = join(directory, "schedule.html");
+    writeFileSync(schedulePath, scheduleHtml, "utf8");
+    let database = createLocalLedgerDatabase({
+      dbPath: databasePath,
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: [{
+          id: "protected-payment", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }],
+        importJobs: [], monthlyCategoryTargets: [],
+      },
+    });
+    let restored: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      const checkpoint = {
+        id: "existing-checkpoint", accountId: "account-a", dateIso: "2026-01-31",
+        currencyCode: "NOK", balanceMinor: 9000000, source: "Synthetic statement",
+        recordedAtIso: "2026-02-01T12:00:00.000Z",
+      };
+      database.appendAccountBalanceCheckpoint(checkpoint);
+      const transactions = database.getTransactionsForAccount("account-a");
+      const importer = createMortgageBankImportService(database, {
+        createId: (() => { let id = 0; return () => `checkpoint-undo-${++id}`; })(),
+        now: () => new Date("2026-02-03T00:00:00.000Z"),
+      });
+      const preview = await importer.previewFiles({
+        filePaths: [schedulePath],
+        target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const accepted = importer.acceptPreview(preview.previewId, true);
+      expect(database.listAccountBalanceCheckpoints("account-a")).toEqual([checkpoint]);
+      const laterCheckpoint = {
+        id: "later-checkpoint", accountId: "account-a", dateIso: "2026-02-04",
+        currencyCode: "NOK", balanceMinor: 8750000, source: "Synthetic statement",
+        recordedAtIso: "2026-02-05T12:00:00.000Z",
+      };
+      database.appendAccountBalanceCheckpoint(laterCheckpoint);
+      const checkpoints = [checkpoint, laterCheckpoint];
+      const undo = importer.previewUndo(accepted.loanId);
+      expect(undo).toMatchObject({
+        restoredVersionId: null, conflicts: [],
+        protectedRecordCounts: { bookedTransactions: 1, accountCheckpoints: 2 },
+      });
+      importer.confirmUndo(undo.previewId);
+      expect(database.listAccountBalanceCheckpoints("account-a")).toEqual(checkpoints);
+      expect(database.getTransactionsForAccount("account-a")).toEqual(transactions);
+      expect(importer.listEvidenceSummaries()).toMatchObject([{ id: accepted.id, isActive: false }]);
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: databasePath });
+      expect(database.listAccountBalanceCheckpoints("account-a")).toEqual(checkpoints);
+      expect(database.getTransactionsForAccount("account-a")).toEqual(transactions);
+      restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect(restored.listAccountBalanceCheckpoints("account-a")).toEqual(checkpoints);
+      expect(restored.getTransactionsForAccount("account-a")).toEqual(transactions);
+    } finally {
+      restored?.close();
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it.each([
-    { kind: "early-payoff" as const, payoffAmountMinor: null },
-    { kind: "refinancing" as const, replacementLoanId: null, settlementAmountMinor: null },
-  ])("retires future obligations after a recorded $kind without erasing booked cash", async (change) => {
+    { kind: "split", transition: "undo", effectiveDate: null },
+    { kind: "split", transition: "closure", effectiveDate: "2026-01-15" },
+    { kind: "split", transition: "closure", effectiveDate: "2026-01-01" },
+    { kind: "combined", transition: "undo", effectiveDate: null },
+    { kind: "combined", transition: "closure", effectiveDate: "2026-01-15" },
+    { kind: "combined", transition: "closure", effectiveDate: "2026-01-01" },
+    { kind: "combined", transition: "undo-one", effectiveDate: null },
+    { kind: "combined", transition: "closure-one", effectiveDate: "2026-01-15" },
+    { kind: "combined", transition: "closure-one", effectiveDate: "2026-01-01" },
+  ] as const)("retains $kind review evidence after $transition $effectiveDate and recovery", async ({
+    kind, transition, effectiveDate,
+  }) => {
+    const directory = mkdtempSync(join(process.cwd(), ".mortgage-group-continuity-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
+    const firstPath = join(directory, "first.html");
+    const secondPath = join(directory, "second.html");
+    const reference = kind === "split" ? "loan-123" : "shared-loan-reference";
+    writeFileSync(firstPath, kind === "split" ? scheduleHtml : scheduleHtml
+      .replace("loan-123", reference).replace("1 000,00", "600,00")
+      .replace("1 100,00", "700,00").replace("99 000,00", "99 400,00"), "utf8");
+    writeFileSync(secondPath, scheduleHtml.replace("loan-123", reference).replace("1 000,00", "300,00")
+      .replace("1 100,00", "400,00").replace("99 000,00", "99 700,00"), "utf8");
+    let database = createLocalLedgerDatabase({
+      dbPath: databasePath,
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: kind === "split" ? [
+          {
+            id: "payment", householdId: "household-a", accountId: "account-a",
+            bookedAtIso: "2026-01-29", amountMinor: -109000, currencyCode: "NOK",
+            merchantRaw: "Synthetic lender", sourceReference: reference, sourceType: "manual",
+          },
+          {
+            id: "fee", householdId: "household-a", accountId: "account-a",
+            bookedAtIso: "2026-01-29", amountMinor: -1000, currencyCode: "NOK",
+            merchantRaw: "Synthetic lender", sourceReference: reference, sourceType: "manual",
+          },
+        ] : [{
+          id: "combined-payment", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: reference, sourceType: "manual",
+        }],
+        importJobs: [], monthlyCategoryTargets: [],
+      },
+    });
+    let restored: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      database.saveAccountStatementCoveragePeriod({
+        id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-26", endDateIso: "2026-02-01",
+        currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual",
+        confirmed: true, confirmedAtIso: "2026-02-02T00:00:00.000Z",
+      });
+      const importer = createMortgageBankImportService(database, {
+        createId: (() => { let id = 0; return () => `mortgage-${String(++id).padStart(4, "0")}`; })(),
+        now: () => new Date("2026-02-03T00:00:00.000Z"),
+      });
+      const firstPreview = await importer.previewFiles({
+        filePaths: [firstPath],
+        target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const first = importer.acceptPreview(firstPreview.previewId, true);
+      const loans = [first.loanId];
+      if (kind === "combined") {
+        const secondPreview = await importer.previewFiles({
+          filePaths: [secondPath],
+          target: { kind: "new-source-only", label: "Second synthetic loan", currencyCode: "NOK" },
+          attachmentConfirmed: true,
+        });
+        const second = importer.acceptPreview(secondPreview.previewId, true, false,
+          { kind: "additional-borrowing", relatedLoanId: first.loanId });
+        loans.push(second.loanId);
+      }
+      const context = (loanId: string) => ({ householdId: "household-a", loanId, accountId: "account-a" });
+      const service = createMortgageReconciliationService(database);
+      const initial = service.previewAutomaticMatches(context(first.loanId));
+      const review = initial.groupReviews[0];
+      if (review === undefined) throw new Error("Expected an initial group review.");
+      expect(review.status).toBe(kind === "split" ? "split-review" : "combined-review");
+      expect(review.obligationIds).toHaveLength(loans.length);
+      const originalTransactions = database.getTransactionsForAccount("account-a");
+      const status = effectiveDate === "2026-01-01" ? "superseded" : "invalidated";
+      const undoConflicts = [];
+      const affectedLoans = transition.endsWith("-one") ? loans.slice(0, 1) : loans;
+      for (const loanId of affectedLoans) {
+        if (transition.startsWith("undo")) {
+          const undo = importer.previewUndo(loanId);
+          undoConflicts.push(undo.conflicts);
+          importer.confirmUndo(undo.previewId);
+        } else {
+          if (effectiveDate === null) throw new Error("Expected a closure date.");
+          createLoanRegistry(database, {
+            createId: () => `payoff-${loanId}`,
+            now: () => new Date("2026-02-04T00:00:00.000Z"),
+          }).recordChange({
+            loanId, effectiveDateIso: effectiveDate,
+            change: { kind: "early-payoff", payoffAmountMinor: null },
+          });
+        }
+      }
+      expect(undoConflicts).toEqual(transition.startsWith("undo") ? affectedLoans.map(() => []) : []);
+      const expectedReview = {
+        reviewId: review.reviewId, status: review.status,
+        obligationIds: review.obligationIds, transactionIds: review.transactionIds,
+      };
+      for (const loanId of loans) {
+        const after = service.previewAutomaticMatches(context(loanId));
+        expect.soft(after.groupReviews).toMatchObject([expectedReview]);
+        expect.soft(after.cashEvents).toMatchObject([{
+          sourceValidity: affectedLoans.includes(loanId) ? status : "active",
+          settlement: {
+            status: review.status, reviewId: review.reviewId,
+            decisionIds: [], bookedAmountMinor: null, remainingAmountMinor: null, bookedTransactions: [],
+          },
+        }]);
+        expect.soft(after.matches).toEqual([]);
+        expect.soft(after.manualCandidates).toEqual([]);
+      }
+      expect(database.getTransactionsForAccount("account-a")).toEqual(originalTransactions);
+      expect(database.listMortgagePaymentDecisions("household-a")).toEqual([]);
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: databasePath });
+      for (const loanId of loans) {
+        expect.soft(createMortgageReconciliationService(database).previewAutomaticMatches(context(loanId)).groupReviews)
+          .toMatchObject([expectedReview]);
+      }
+      restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      for (const loanId of loans) {
+        expect.soft(createMortgageReconciliationService(restored).previewAutomaticMatches(context(loanId)).groupReviews)
+          .toMatchObject([expectedReview]);
+      }
+      expect(restored.getTransactionsForAccount("account-a")).toEqual(originalTransactions);
+      expect(restored.listMortgagePaymentDecisions("household-a")).toEqual([]);
+      const snapshot = restored.loadLedgerSnapshotData();
+      const competingPath = join(directory, "competing.html");
+      writeFileSync(competingPath, kind === "split" ? scheduleHtml
+        .replace("1 000,00", "5,00").replace("90,00", "4,00")
+        .replace("10,00", "1,00").replace("1 100,00", "10,00")
+        .replace("99 000,00", "99 995,00") : scheduleHtml.replace("loan-123", reference), "utf8");
+      const competingImporter = createMortgageBankImportService(restored, {
+        createId: (() => { let id = 0; return () => `competing-${String(++id).padStart(4, "0")}`; })(),
+        now: () => new Date("2026-02-05T00:00:00.000Z"),
+      });
+      const competingPreview = await competingImporter.previewFiles({
+        filePaths: [competingPath],
+        target: { kind: "new-source-only", label: "Competing synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const competing = competingImporter.acceptPreview(competingPreview.previewId, true, false,
+        { kind: "additional-borrowing", relatedLoanId: first.loanId });
+      const competed = createMortgageReconciliationService(restored);
+      expect.soft(competed.previewAutomaticMatches(context(first.loanId)).groupReviews).toEqual([]);
+      expect.soft(competed.previewAutomaticMatches(context(competing.loanId)).groupReviews).toEqual([]);
+      restored.replaceLedgerSnapshotData({ ...snapshot, transactions: snapshot.transactions.slice(1) });
+      expect(createMortgageReconciliationService(restored).previewAutomaticMatches(context(first.loanId)).groupReviews)
+        .toEqual([]);
+    } finally {
+      restored?.close();
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([false, true])("retains later reviews through predecessor and sequential undos (linked: %s)", async (linked) => {
+    const directory = mkdtempSync(join(process.cwd(), ".mortgage-sequential-undo-"));
+    const fixture = await createContinuityFixture(directory, linked);
+    let restored: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      const { database, importer, context, service, paths, first, january, decision } = fixture;
+      const preview = await importer.previewFiles({
+        filePaths: [paths.march], target: { kind: "existing", loanId: first.loanId },
+        attachmentConfirmed: true,
+      });
+      const marchVersion = importer.acceptPreview(preview.previewId, true, false, { kind: "new-baseline" });
+      const march = service.listCashEvents(context).find((event) => event.periodStartIso === "2026-03-01");
+      if (march === undefined) throw new Error("Expected March obligation.");
+      const proposal = service.previewAutomaticMatches(context).matches
+        .find((match) => match.transactionId === "payment-march");
+      const marchDecision = linked && proposal !== undefined
+        ? service.confirmAutomaticMatch({ ...context, proposal }) : null;
+      if (linked && marchDecision === null) throw new Error("Expected March payment proposal.");
+      const undoMarch = importer.previewUndo(first.loanId);
+      expect(undoMarch.restoredVersionId).toBe(first.id);
+      expect(undoMarch.linkedPayments.map((item) => item.decisionId).sort())
+        .toEqual(linked ? [decision!.id, marchDecision!.id].sort() : []);
+      importer.confirmUndo(undoMarch.previewId);
+      const afterMarch = service.previewAutomaticMatches(context);
+      expect.soft(afterMarch.cashEvents.filter((event) => event.periodStartIso === "2026-01-01"))
+        .toMatchObject([{ obligationId: january.obligationId, sourceVersionId: first.id, sourceValidity: "active" }]);
+      expect.soft(afterMarch.cashEvents.filter((event) => event.periodStartIso === "2026-03-01"))
+        .toMatchObject([{
+          obligationId: march.obligationId, sourceVersionId: marchVersion.id, sourceValidity: "invalidated",
+          settlement: linked
+            ? { status: "needs-review", decisionIds: [marchDecision!.id], transactionIds: ["payment-march"] }
+            : { status: "unmatched", remainingAmountMinor: null },
+        }]);
+      expect.soft(afterMarch.matches.some((match) => match.obligationId === march.obligationId)).toBe(false);
+      expect.soft(afterMarch.manualCandidates.some((match) => match.obligationId === march.obligationId)).toBe(false);
+
+      const undoJanuary = importer.previewUndo(first.loanId);
+      expect(undoJanuary.restoredVersionId).toBeNull();
+      expect(undoJanuary.linkedPayments.map((item) => item.decisionId).sort())
+        .toEqual(linked ? [decision!.id, marchDecision!.id].sort() : []);
+      importer.confirmUndo(undoJanuary.previewId);
+      const afterBoth = service.previewAutomaticMatches(context);
+      expect.soft(afterBoth.reasons).toContain("source-inactive");
+      expect.soft(afterBoth.cashEvents.map((event) => [event.obligationId, event.sourceValidity]).sort())
+        .toEqual([[january.obligationId, "invalidated"], [march.obligationId, "invalidated"]].sort());
+      expect.soft(afterBoth.matches).toEqual([]);
+      expect.soft(afterBoth.manualCandidates).toEqual([]);
+      const restarted = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+      try {
+        expect.soft(createMortgageReconciliationService(restarted).listCashEvents(context)
+          .map((event) => [event.obligationId, event.sourceValidity]).sort())
+          .toEqual([[january.obligationId, "invalidated"], [march.obligationId, "invalidated"]].sort());
+      } finally {
+        restarted.close();
+      }
+      const snapshotPath = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect.soft(createMortgageReconciliationService(restored).listCashEvents(context)
+        .map((event) => [event.obligationId, event.sourceValidity]).sort())
+        .toEqual([[january.obligationId, "invalidated"], [march.obligationId, "invalidated"]].sort());
+      expect(database.listMortgagePaymentDecisions("household-a")).toHaveLength(linked ? 2 : 0);
+      expect(database.getTransactionsForAccount("account-a")).toHaveLength(linked ? 2 : 0);
+    } finally {
+      restored?.close();
+      fixture.database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([false, true])("retains an undone review after a new plan without overriding its active period (linked: %s)", async (linked) => {
+    const directory = mkdtempSync(join(process.cwd(), ".mortgage-new-after-undo-"));
+    const fixture = await createContinuityFixture(directory, linked);
+    let restored: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      const { database, importer, context, service, paths, first, january, decision } = fixture;
+      importer.confirmUndo(importer.previewUndo(first.loanId).previewId);
+      const futurePreview = await importer.previewFiles({
+        filePaths: [paths.march], target: { kind: "existing", loanId: first.loanId },
+        attachmentConfirmed: true,
+      });
+      const future = importer.acceptPreview(futurePreview.previewId, true, false, { kind: "new-baseline" });
+      if (!linked) {
+        const snapshot = database.loadLedgerSnapshotData();
+        database.replaceLedgerSnapshotData({
+          ...snapshot,
+          transactions: [{
+            id: "payment-january", householdId: "household-a", accountId: "account-a",
+            bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
+            merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+          }],
+        });
+      }
+      const afterFuture = service.previewAutomaticMatches(context);
+      expect.soft(afterFuture.cashEvents.filter((event) => event.periodStartIso === "2026-01-01"))
+        .toMatchObject([{
+          obligationId: january.obligationId, sourceVersionId: first.id, sourceValidity: "invalidated",
+          settlement: linked ? { status: "needs-review", decisionIds: [decision!.id] }
+            : { status: "unmatched", remainingAmountMinor: null },
+        }]);
+      expect.soft(afterFuture.cashEvents.filter((event) => event.periodStartIso === "2026-03-01"))
+        .toMatchObject([{ sourceVersionId: future.id, sourceValidity: "active" }]);
+      expect.soft(afterFuture.matches.some((match) => match.obligationId === january.obligationId)).toBe(false);
+      expect.soft(afterFuture.manualCandidates.some((match) => match.obligationId === january.obligationId)).toBe(false);
+
+      const overlapPreview = await importer.previewFiles({
+        filePaths: [paths.revisedJanuary], target: { kind: "existing", loanId: first.loanId },
+        attachmentConfirmed: true,
+      });
+      const overlap = importer.acceptPreview(overlapPreview.previewId, true, false, { kind: "new-baseline" });
+      const overlapSettlement = linked ? { status: "needs-review", decisionIds: [decision!.id] }
+        : { status: "unmatched", remainingAmountMinor: null };
+      expect.soft(service.listCashEvents(context).filter((event) => event.periodStartIso === "2026-01-01"))
+        .toMatchObject([{
+          obligationId: january.obligationId, sourceVersionId: overlap.id, sourceValidity: "active", amountMinor: 110100,
+          settlement: overlapSettlement,
+        }]);
+      const undoOverlap = importer.previewUndo(first.loanId);
+      expect(undoOverlap.restoredVersionId).toBe(future.id);
+      expect(undoOverlap.linkedPayments.map((item) => item.decisionId))
+        .toEqual(linked ? [decision!.id] : []);
+      importer.confirmUndo(undoOverlap.previewId);
+      expect.soft(service.listCashEvents(context).filter((event) => event.periodStartIso === "2026-01-01"))
+        .toMatchObject([{ obligationId: january.obligationId, sourceValidity: "invalidated" }]);
+      const restarted = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+      try {
+        expect.soft(createMortgageReconciliationService(restarted).listCashEvents(context)
+          .filter((event) => event.periodStartIso === "2026-01-01"))
+          .toMatchObject([{ obligationId: january.obligationId, sourceValidity: "invalidated" }]);
+      } finally {
+        restarted.close();
+      }
+      const snapshotPath = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect.soft(createMortgageReconciliationService(restored).listCashEvents(context)
+        .filter((event) => event.periodStartIso === "2026-01-01"))
+        .toMatchObject([{ obligationId: january.obligationId, sourceValidity: "invalidated" }]);
+      expect(database.listMortgagePaymentDecisions("household-a")).toHaveLength(linked ? 1 : 0);
+      expect(database.getTransactionsForAccount("account-a")).toHaveLength(linked ? 2 : 1);
+    } finally {
+      restored?.close();
+      fixture.database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([false, true])("retains the original review identity after undo of the only plan (previously linked: %s)", async (linked) => {
+    const directory = mkdtempSync(join(process.cwd(), ".mortgage-no-active-"));
+    const schedulePath = join(directory, "schedule.html");
+    const databasePath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
+    writeFileSync(schedulePath, scheduleHtml, "utf8");
+    let database = createLocalLedgerDatabase({
+      dbPath: databasePath,
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: linked ? [{
+          id: "payment-a", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-02-01", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }] : [],
+        importJobs: [], monthlyCategoryTargets: [],
+      },
+    });
+    try {
+      database.saveAccountStatementCoveragePeriod({
+        id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-26", endDateIso: "2026-02-01",
+        currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual",
+        confirmed: true, confirmedAtIso: "2026-02-02T00:00:00.000Z",
+      });
+      const importer = createMortgageBankImportService(database, {
+        createId: (() => { let id = 0; return () => `mortgage-${++id}`; })(),
+        now: () => new Date("2026-02-03T00:00:00.000Z"),
+      });
+      const preview = await importer.previewFiles({
+        filePaths: [schedulePath],
+        target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const version = importer.acceptPreview(preview.previewId, true);
+      const context = { householdId: "household-a", loanId: version.loanId, accountId: "account-a" };
+      const service = createMortgageReconciliationService(database);
+      const original = service.previewAutomaticMatches(context).cashEvents[0];
+      if (original === undefined) throw new Error("Expected the original January obligation.");
+      const proposal = service.previewAutomaticMatches(context).matches[0];
+      const decision = linked && proposal !== undefined ? service.confirmAutomaticMatch({ ...context, proposal }) : null;
+      if (linked && decision === null) throw new Error("Expected a confirmed January payment.");
+      const undo = importer.previewUndo(version.loanId);
+      expect(undo.restoredVersionId).toBeNull();
+      importer.confirmUndo(undo.previewId);
+
+      const unresolvedStatus = expect.stringMatching(/^(unmatched|needs-review)$/);
+      const expected = {
+        obligationId: original.obligationId,
+        sourceVersionId: version.id,
+        periodStartIso: "2026-01-01",
+        collectionDate: { kind: "lender", dateIso: "2026-01-29", sourceVersionId: version.id },
+        sourceValidity: expect.stringMatching(/^(unknown|invalidated|superseded)$/),
+        settlement: linked
+          ? { status: "needs-review", transactionIds: ["payment-a"], decisionIds: [decision!.id],
+              remainingAmountMinor: null }
+          : { status: unresolvedStatus, remainingAmountMinor: null },
+      };
+      const afterUndo = service.previewAutomaticMatches(context);
+      expect.soft(afterUndo.reasons).toContain("source-inactive");
+      expect.soft(afterUndo.cashEvents).toMatchObject([expected]);
+      expect.soft(afterUndo.matches).toEqual([]);
+      expect.soft(afterUndo.manualCandidates).toEqual([]);
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: databasePath });
+      expect.soft(createMortgageReconciliationService(database).listCashEvents(context)).toMatchObject([expected]);
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      database.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect.soft(createMortgageReconciliationService(database).listCashEvents(context)).toMatchObject([expected]);
+      if (!linked) {
+        const snapshot = database.loadLedgerSnapshotData();
+        database.replaceLedgerSnapshotData({
+          ...snapshot,
+          transactions: [{
+            id: "late-payment", householdId: "household-a", accountId: "account-a",
+            bookedAtIso: "2026-02-01", amountMinor: -110000, currencyCode: "NOK",
+            merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+          }],
+        });
+      }
+      const afterLatePayment = createMortgageReconciliationService(database).previewAutomaticMatches(context);
+      expect.soft(afterLatePayment.cashEvents).toMatchObject([expected]);
+      expect.soft(afterLatePayment.matches).toEqual([]);
+      expect.soft(afterLatePayment.manualCandidates).toEqual([]);
+      const dashboard = queryHouseholdDashboardView(database, "household-a", "2026-01");
+      expect.soft(dashboard.state === "loading" ? null : dashboard.snapshot.mortgageCashEvents)
+        .toMatchObject([expected]);
+      expect(database.getTransactionsForAccount("account-a")).toHaveLength(1);
+      expect(database.listMortgagePaymentDecisions("household-a")).toHaveLength(linked ? 1 : 0);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an unresolved prior period reviewable after payoff and restore, then links a late payment once", async () => {
+    const directory = mkdtempSync(join(process.cwd(), ".mortgage-closed-unresolved-"));
+    const schedulePath = join(directory, "schedule.html");
+    const databasePath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
+    writeFileSync(schedulePath, scheduleHtml.replace("</table>", `
+      <tr><td>Februar 2026</td><td>28.02.2026</td><td>1 000,00</td>
+        <td>89,00</td><td>10,00</td><td>1 099,00</td><td>98 000,00</td></tr>
+      </table>`), "utf8");
+    let database = createLocalLedgerDatabase({
+      dbPath: databasePath,
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: [], importJobs: [], monthlyCategoryTargets: [],
+      },
+    });
+    try {
+      database.saveAccountStatementCoveragePeriod({
+        id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-26", endDateIso: "2026-02-01",
+        currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual",
+        confirmed: true, confirmedAtIso: "2026-02-02T00:00:00.000Z",
+      });
+      const importer = createMortgageBankImportService(database, {
+        createId: (() => { let id = 0; return () => `mortgage-${++id}`; })(),
+        now: () => new Date("2026-02-03T00:00:00.000Z"),
+      });
+      const preview = await importer.previewFiles({
+        filePaths: [schedulePath],
+        target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const version = importer.acceptPreview(preview.previewId, true);
+      const context = { householdId: "household-a", loanId: version.loanId, accountId: "account-a" };
+      const original = createMortgageReconciliationService(database).listCashEvents(context)[0];
+      if (original === undefined) throw new Error("Expected the original January obligation.");
+      expect(original.settlement).toMatchObject({ status: "unmatched", remainingAmountMinor: null });
+      createLoanRegistry(database, {
+        createId: () => "payoff-a",
+        now: () => new Date("2026-02-16T00:00:00.000Z"),
+      }).recordChange({
+        loanId: version.loanId, effectiveDateIso: "2026-02-15",
+        change: { kind: "early-payoff", payoffAmountMinor: null },
+      });
+      expect(createMortgageReconciliationService(database).listCashEvents(context)).toContainEqual(
+        expect.objectContaining({ obligationId: original.obligationId, sourceValidity: "active",
+          settlement: expect.objectContaining({ status: "unmatched", remainingAmountMinor: null }) })
+      );
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: databasePath });
+      expect(createMortgageReconciliationService(database).listCashEvents(context))
+        .toContainEqual(expect.objectContaining({ obligationId: original.obligationId, sourceValidity: "active" }));
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      database.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect(createMortgageReconciliationService(database).listCashEvents(context))
+        .toContainEqual(expect.objectContaining({ obligationId: original.obligationId, sourceValidity: "active" }));
+      const snapshot = database.loadLedgerSnapshotData();
+      database.replaceLedgerSnapshotData({
+        ...snapshot,
+        transactions: [{
+          id: "late-payment", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-02-01", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }],
+      });
+      const service = createMortgageReconciliationService(database);
+      const proposal = service.previewAutomaticMatches(context).manualCandidates
+        .find((entry) => entry.obligationId === original.obligationId && entry.transactionId === "late-payment");
+      if (proposal === undefined) throw new Error("Expected a late payment review for the January obligation.");
+      const decision = service.confirmManualMatch({ ...context, proposal });
+      expect(() => service.confirmManualMatch({ ...context, proposal })).toThrow(/review|changed/i);
+      expect(service.listCashEvents(context).filter((event) => event.obligationId === original.obligationId))
+        .toMatchObject([{ sourceValidity: "active",
+          settlement: { status: "booked", transactionIds: ["late-payment"], decisionIds: [decision.id] } }]);
+      expect(database.listMortgagePaymentDecisions("household-a")).toHaveLength(1);
+      expect(database.getTransactionsForAccount("account-a")).toHaveLength(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([true, false])("retains an unresolved older period across a future-only refresh, restart and restore (lender date: %s)", async (hasDueDate) => {
+    const directory = mkdtempSync(join(process.cwd(), ".mortgage-continuity-"));
+    let databasePath = join(directory, "ledger.sqlite");
+    const snapshotPath = join(directory, "backup.json");
+    const initialPath = join(directory, "initial.html");
+    const refreshPath = join(directory, "future.html");
+    const laterPath = join(directory, "later.html");
+    writeFileSync(initialPath, hasDueDate ? scheduleHtml : scheduleHtml.replace("29.01.2026", ""), "utf8");
+    writeFileSync(refreshPath, scheduleHtml.replace("15.01.2026", "05.03.2026")
+      .replace("Januar 2026", "Mars 2026").replace("29.01.2026", "29.03.2026"), "utf8");
+    writeFileSync(laterPath, scheduleHtml.replace("15.01.2026", "05.04.2026")
+      .replace("Januar 2026", "April 2026").replace("29.01.2026", "29.04.2026"), "utf8");
+    let database = createLocalLedgerDatabase({
+      dbPath: databasePath,
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: [], importJobs: [], monthlyCategoryTargets: [],
+      },
+    });
+    try {
+      database.saveAccountStatementCoveragePeriod({
+        id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-26", endDateIso: "2026-02-01",
+        currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual",
+        confirmed: true, confirmedAtIso: "2026-02-02T00:00:00.000Z",
+      });
+      let nextId = 0;
+      const importer = createMortgageBankImportService(database, {
+        createId: () => `mortgage-${++nextId}`,
+        now: () => new Date("2026-03-05T00:00:00.000Z"),
+      });
+      const initialPreview = await importer.previewFiles({
+        filePaths: [initialPath],
+        target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const initial = importer.acceptPreview(initialPreview.previewId, true);
+      const context = { householdId: "household-a", loanId: initial.loanId, accountId: "account-a" };
+      const original = createMortgageReconciliationService(database).previewAutomaticMatches(context).cashEvents[0];
+      expect(original).toMatchObject({
+        periodStartIso: "2026-01-01", sourceVersionId: initial.id,
+        collectionDate: hasDueDate ? { kind: "lender", dateIso: "2026-01-29" } : { kind: "unknown" },
+        plannedComponents: { principalMinor: 100000, interestMinor: 9000, feeMinor: 1000 },
+        settlement: { status: "unmatched", remainingAmountMinor: null },
+      });
+      if (original === undefined) throw new Error("Expected January obligation.");
+      const refreshPreview = await importer.previewFiles({
+        filePaths: [refreshPath], target: { kind: "existing", loanId: initial.loanId },
+        attachmentConfirmed: true,
+      });
+      expect(refreshPreview.refreshComparison?.status).not.toBe("comparable");
+      importer.acceptPreview(refreshPreview.previewId, true, false, { kind: "new-baseline" });
+      const afterRefresh = createMortgageReconciliationService(database).previewAutomaticMatches(context);
+      expect(afterRefresh.cashEvents.filter((event) => event.periodStartIso === "2026-01-01"))
+        .toMatchObject([{ obligationId: original.obligationId, sourceVersionId: initial.id,
+          plannedComponents: { principalMinor: 100000, interestMinor: 9000, feeMinor: 1000 },
+          settlement: { status: "unmatched", remainingAmountMinor: null } }]);
+      const laterPreview = await importer.previewFiles({
+        filePaths: [laterPath], target: { kind: "existing", loanId: initial.loanId },
+        attachmentConfirmed: true,
+      });
+      importer.acceptPreview(laterPreview.previewId, true, false, { kind: "new-baseline" });
+      expect(createMortgageReconciliationService(database).previewAutomaticMatches(context).cashEvents
+        .map((event) => event.periodStartIso).sort())
+        .toEqual(["2026-01-01", "2026-03-01", "2026-04-01"]);
+
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: databasePath });
+      expect(createMortgageReconciliationService(database).previewAutomaticMatches(context).cashEvents)
+        .toContainEqual(expect.objectContaining({ obligationId: original.obligationId }));
+      database.close();
+      databasePath = join(directory, "restored.sqlite");
+      database = createLocalLedgerDatabase({ dbPath: databasePath });
+      database.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect(createMortgageReconciliationService(database).previewAutomaticMatches(context).cashEvents)
+        .toContainEqual(expect.objectContaining({ obligationId: original.obligationId }));
+
+      const snapshot = database.loadLedgerSnapshotData();
+      database.replaceLedgerSnapshotData({
+        ...snapshot,
+        transactions: [{
+          id: "late-payment", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-02-01", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }],
+      });
+      const service = createMortgageReconciliationService(database);
+      const preview = service.previewAutomaticMatches(context);
+      const { decision, retryConfirmation } = (() => {
+        if (hasDueDate) {
+          const proposal = preview.matches.find((entry) => entry.obligationId === original.obligationId);
+          if (proposal === undefined) throw new Error("Expected late payment proposal for January.");
+          return {
+            decision: service.confirmAutomaticMatch({ ...context, proposal }),
+            retryConfirmation: () => service.confirmAutomaticMatch({ ...context, proposal }),
+          };
+        }
+        const proposal = preview.manualCandidates.find((entry) => entry.obligationId === original.obligationId);
+        if (proposal === undefined) throw new Error("Expected late manual payment proposal for January.");
+        return {
+          decision: service.confirmManualMatch({ ...context, proposal }),
+          retryConfirmation: () => service.confirmManualMatch({ ...context, proposal }),
+        };
+      })();
+      expect(retryConfirmation).toThrow(/changed|review/i);
+      expect(service.previewAutomaticMatches(context).cashEvents.filter((event) =>
+        event.obligationId === original.obligationId
+      )).toMatchObject([{
+        sourceVersionId: initial.id,
+        collectionDate: hasDueDate ? { kind: "lender", dateIso: "2026-01-29" } : { kind: "unknown" },
+        settlement: { status: "booked", transactionIds: ["late-payment"], decisionIds: [decision.id] },
+      }]);
+      expect(database.getTransactionsForAccount("account-a")).toHaveLength(1);
+      expect(database.listMortgagePaymentDecisions("household-a")).toHaveLength(1);
+      expect(createMortgageBankImportService(database).previewUndo(initial.loanId).linkedPayments)
+        .toMatchObject([{ decisionId: decision.id, transactionId: "late-payment" }]);
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: databasePath });
+      database.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      const restoredService = createMortgageReconciliationService(database);
+      expect(restoredService.previewAutomaticMatches(context).cashEvents.filter((event) =>
+        event.obligationId === original.obligationId
+      )).toMatchObject([{
+        sourceVersionId: initial.id,
+        settlement: { status: "booked", transactionIds: ["late-payment"], decisionIds: [decision.id] },
+      }]);
+
+      const restoredImporter = createMortgageBankImportService(database);
+      const undoBeforeChange = restoredImporter.previewUndo(initial.loanId);
+      const loans = createLoanRegistry(database, {
+        createId: (() => { let id = 0; return () => `continuity-change-${++id}`; })(),
+        now: () => new Date("2026-03-06T00:00:00.000Z"),
+      });
+      const payoff = loans.recordChange({
+        loanId: initial.loanId, effectiveDateIso: "2026-02-15",
+        change: { kind: "early-payoff", payoffAmountMinor: null },
+      });
+      const closed = restoredService.previewAutomaticMatches(context).cashEvents;
+      expect(closed.filter((event) => event.obligationId === original.obligationId))
+        .toMatchObject([{ sourceValidity: "active", settlement: { status: "booked" } }]);
+      expect(closed.filter((event) => event.periodStartIso === "2026-03-01"))
+        .toMatchObject([{ sourceValidity: "superseded" }]);
+      expect(() => restoredImporter.confirmUndo(undoBeforeChange.previewId)).toThrow(/changed/i);
+      expect(restoredImporter.previewUndo(initial.loanId).conflicts)
+        .toEqual(expect.arrayContaining([expect.objectContaining({ kind: "loan-change", eventId: payoff.id })]));
+      loans.correctChange({ action: "void", loanId: initial.loanId, targetEventId: payoff.id });
+      const affected = loans.recordChange({
+        loanId: initial.loanId, effectiveDateIso: "2026-01-15",
+        change: { kind: "extra-repayment", amountMinor: 50000 },
+      });
+      expect(restoredService.previewAutomaticMatches(context).cashEvents.filter((event) =>
+        event.obligationId === original.obligationId
+      )).toMatchObject([{ sourceValidity: "invalidated", settlement: { status: "needs-review" } }]);
+      expect(restoredImporter.previewUndo(initial.loanId).conflicts)
+        .toEqual(expect.arrayContaining([expect.objectContaining({
+          kind: "predecessor-invalid", periodKeys: ["2026-03"],
+        })]));
+      loans.correctChange({ action: "void", loanId: initial.loanId, targetEventId: affected.id });
+      const undo = restoredImporter.previewUndo(initial.loanId);
+      expect(undo.conflicts).toEqual([]);
+      restoredImporter.confirmUndo(undo.previewId);
+      const afterUndo = restoredService.previewAutomaticMatches(context);
+      expect(afterUndo.cashEvents.filter((event) => event.obligationId === original.obligationId))
+        .toMatchObject([{ sourceVersionId: initial.id, sourceValidity: "active" }]);
+      expect(database.getTransactionsForAccount("account-a")).toHaveLength(1);
+      expect(database.listMortgagePaymentDecisions("household-a")).toHaveLength(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    { change: { kind: "early-payoff" as const, payoffAmountMinor: null }, legacy: false, unmarked: false },
+    { change: { kind: "early-payoff" as const, payoffAmountMinor: null }, legacy: false, unmarked: true },
+    { change: { kind: "early-payoff" as const, payoffAmountMinor: null }, legacy: true, unmarked: false },
+    { change: { kind: "refinancing" as const, replacementLoanId: null, settlementAmountMinor: null }, legacy: false, unmarked: false },
+    { change: { kind: "refinancing" as const, replacementLoanId: null, settlementAmountMinor: null }, legacy: true, unmarked: false },
+  ])("retires future obligations after $change.kind while preserving earlier links (legacy: $legacy, unmarked: $unmarked)", async ({
+    change, legacy, unmarked,
+  }) => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-closure-"));
     const schedulePath = join(directory, "schedule.html");
     const schedule = scheduleHtml.replace("15.01.2026", "02.03.2026").replace("</table>", `
@@ -51,6 +998,10 @@ describe("mortgage reconciliation", () => {
         transactions: [{
           id: "payment-a", householdId: "household-a", accountId: "account-a",
           bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }, {
+          id: "payment-february", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-02-28", amountMinor: -109900, currencyCode: "NOK",
           merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
         }, {
           id: "payment-march", householdId: "household-a", accountId: "account-a",
@@ -77,18 +1028,58 @@ describe("mortgage reconciliation", () => {
       const version = importer.acceptPreview(preview.previewId, true);
       const reconciliation = createMortgageReconciliationService(database);
       const context = { householdId: "household-a", loanId: version.loanId, accountId: "account-a" };
+      let nextChangeId = 0;
+      let changeTime = "2026-04-06T00:00:00.000Z";
+      const loans = createLoanRegistry(database, {
+        createId: () => `change-${++nextChangeId}`,
+        now: () => new Date(changeTime),
+      });
+      const preexistingChange = loans.recordChange({
+        loanId: version.loanId, effectiveDateIso: "2026-04-15",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      changeTime = "2026-04-05T00:00:00.000Z";
+      const januaryProposal = reconciliation.previewAutomaticMatches(context).matches
+        .find((match) => match.transactionId === "payment-a");
+      if (januaryProposal === undefined) throw new Error("Expected a January payment proposal.");
+      let januaryDecision = reconciliation.confirmAutomaticMatch({ ...context, proposal: januaryProposal });
+      if (legacy || unmarked) {
+        const history = database.listMortgageEvidenceLifecycleEvents("household-a", version.loanId);
+        const acceptance = history.find((event) => event.kind === "accept" && event.versionId === version.id);
+        const row = database.listMortgageEvidenceVersions("household-a", version.loanId)[0]
+          ?.documents.find((document) => document.role === "schedule")?.parsedDocument.scheduleRows[0];
+        if (acceptance === undefined || row === undefined) throw new Error("Expected accepted schedule evidence.");
+        const legacyRevision = createHash("sha256").update(JSON.stringify({
+          versionId: version.id, acceptance, history,
+          changes: database.listLoanChangeEvents("household-a", version.loanId), row, accountId: "account-a",
+          coverage: database.listAccountStatementCoveragePeriods("account-a"), sourceValidity: "active",
+        })).digest("hex");
+        const obligationRevision = legacy ? legacyRevision : januaryDecision.obligationRevision.replace(/^v2:/, "");
+        januaryDecision = { ...januaryDecision, obligationRevision };
+        const rawDecision = new DatabaseSync(join(directory, "ledger.sqlite"));
+        try {
+          rawDecision.prepare("UPDATE mortgage_payment_decisions SET decision_json = ? WHERE id = ?")
+            .run(JSON.stringify(januaryDecision), januaryDecision.id);
+        } finally {
+          rawDecision.close();
+        }
+      }
+      expect(reconciliation.previewAutomaticMatches(context).associations)
+        .toContainEqual(expect.objectContaining({ transactionId: "payment-a", status: "linked" }));
       const proposal = reconciliation.previewAutomaticMatches(context).matches
         .find((match) => match.transactionId === "payment-march");
       if (proposal === undefined) throw new Error("Expected a March payment proposal.");
       const decision = reconciliation.confirmAutomaticMatch({ ...context, proposal });
-      let nextChangeId = 0;
-      const loans = createLoanRegistry(database, {
-        createId: () => `change-${++nextChangeId}`,
-        now: () => new Date("2026-04-05T00:00:00.000Z"),
-      });
+      const staleProposal = reconciliation.previewAutomaticMatches(context).matches
+        .find((match) => match.transactionId === "payment-february");
+      if (staleProposal === undefined) throw new Error("Expected a February payment proposal.");
       const recorded = loans.recordChange({
         loanId: version.loanId, effectiveDateIso: "2026-02-15", change,
       });
+      expect(reconciliation.previewAutomaticMatches(context).associations)
+        .toContainEqual(expect.objectContaining({ transactionId: "payment-a", status: "linked" }));
+      expect(() => reconciliation.confirmAutomaticMatch({ ...context, proposal: staleProposal }))
+        .toThrow(/evidence changed/i);
       const acceptance = database.listMortgageEvidenceLifecycleEvents("household-a", version.loanId)
         .find((event) => event.kind === "accept" && event.versionId === version.id);
       if (acceptance?.kind !== "accept") throw new Error("Expected an accepted bank plan.");
@@ -153,7 +1144,7 @@ describe("mortgage reconciliation", () => {
           settlement: { status: "needs-review", transactionIds: ["payment-march"] },
         },
       ]);
-      expect(database.listMortgagePaymentDecisions("household-a")).toEqual([decision]);
+      expect(database.listMortgagePaymentDecisions("household-a")).toEqual([januaryDecision, decision]);
       expect(reconciliation.previewAutomaticMatches(context).matches)
         .not.toEqual(expect.arrayContaining([expect.objectContaining({ transactionId: "payment-march" })]));
       expect(database.getTransactionById("payment-a")).toMatchObject({
@@ -168,7 +1159,51 @@ describe("mortgage reconciliation", () => {
           .find((entry) => entry.id === version.id)).toMatchObject({
           invalidatedSchedulePeriodKeys: ["2026-02"], retiredSchedulePeriodKeys: ["2026-03"],
         });
-        expect(restored.listMortgagePaymentDecisions("household-a")).toEqual([decision]);
+        expect(restored.listMortgagePaymentDecisions("household-a")).toEqual([januaryDecision, decision]);
+        const restoredReconciliation = createMortgageReconciliationService(restored);
+        const restoredAssociation = restoredReconciliation.previewAutomaticMatches(context).associations
+          .find((entry) => entry.transactionId === "payment-a");
+        expect(restoredAssociation).toMatchObject({
+          status: legacy ? "needs-review" : "linked",
+        });
+        if (legacy) {
+          if (restoredAssociation?.manualReviewProposal !== null &&
+              restoredAssociation?.manualReviewProposal !== undefined) {
+            restoredReconciliation.reconfirmManualPayment({
+              ...context, decisionId: januaryDecision.id, proposal: restoredAssociation.manualReviewProposal,
+            });
+          } else if (restoredAssociation?.reviewProposal !== null &&
+                     restoredAssociation?.reviewProposal !== undefined) {
+            restoredReconciliation.reconfirmPayment({
+              ...context, decisionId: januaryDecision.id, proposal: restoredAssociation.reviewProposal,
+            });
+          } else {
+            throw new Error("Expected a review proposal for the restored legacy link.");
+          }
+        }
+        expect(restoredReconciliation.previewAutomaticMatches(context).associations)
+          .toContainEqual(expect.objectContaining({
+            transactionId: "payment-a", status: "linked",
+          }));
+        createLoanRegistry(restored, {
+          createId: () => "restored-rate-change",
+          now: () => new Date("2026-04-07T00:00:00.000Z"),
+        }).recordChange({
+          loanId: version.loanId, effectiveDateIso: "2026-01-15",
+          change: { kind: "rate-change", annualInterestRateBasisPoints: 550 },
+        });
+        const restoredImporter = createMortgageBankImportService(restored, {
+          now: () => new Date("2026-04-08T00:00:00.000Z"),
+        });
+        const candidate = restoredImporter.listEvidenceSummaries()
+          .find((entry) => entry.id === version.id)?.reconciliationCandidates
+          .find((entry) => entry.schedulePeriodKey === "2026-01");
+        if (candidate === undefined) throw new Error("Expected January reconciliation evidence.");
+        restoredImporter.reconcileInvalidatedPeriod({ loanId: version.loanId, ...candidate });
+        const restoredPreview = restoredReconciliation.previewAutomaticMatches(context);
+        expect(restoredPreview.cashEvents[0]).toMatchObject({ sourceValidity: "active" });
+        expect(restoredPreview.associations)
+          .toContainEqual(expect.objectContaining({ transactionId: "payment-a", status: "needs-review" }));
         expect(restored.getTransactionById("payment-march")).toMatchObject({
           bookedAtIso: "2026-03-29", amountMinor: -109800,
         });
@@ -178,10 +1213,33 @@ describe("mortgage reconciliation", () => {
       const correction = loans.correctChange({
         action: "void", loanId: version.loanId, targetEventId: recorded.id,
       });
-      expect(loans.listChanges(version.loanId)).toEqual([recorded, correction]);
+      expect(loans.listChanges(version.loanId)).toEqual([recorded, correction, preexistingChange]);
+      expect(reconciliation.previewAutomaticMatches(context).associations)
+        .toContainEqual(expect.objectContaining({ transactionId: "payment-a", status: "linked" }));
+      const raw = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        raw.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+          .run("Corrected synthetic lender", "payment-a");
+        expect(reconciliation.previewAutomaticMatches(context).associations)
+          .toContainEqual(expect.objectContaining({ transactionId: "payment-a", status: "needs-review" }));
+        raw.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+          .run("Synthetic lender", "payment-a");
+      } finally {
+        raw.close();
+      }
       expect(importer.listEvidenceSummaries().find((entry) => entry.id === version.id)).toMatchObject({
         invalidatedSchedulePeriodKeys: [], retiredSchedulePeriodKeys: [],
       });
+      const laterChange = loans.recordChange({
+        loanId: version.loanId, effectiveDateIso: "2026-02-15", change,
+      });
+      const earlierCorrection = loans.correctChange({
+        action: "supersede", loanId: version.loanId, targetEventId: laterChange.id,
+        effectiveDateIso: "2026-01-15", change,
+      });
+      loans.correctChange({ action: "void", loanId: version.loanId, targetEventId: earlierCorrection.id });
+      expect(reconciliation.previewAutomaticMatches(context).associations)
+        .toContainEqual(expect.objectContaining({ transactionId: "payment-a", status: "needs-review" }));
       loans.recordChange({
         loanId: version.loanId, effectiveDateIso: "2026-01-01", change,
       });
@@ -660,7 +1718,14 @@ describe("mortgage reconciliation", () => {
       const februaryAfterUndo = queryHouseholdDashboardView(database, "household-a", "2026-02");
       expect(januaryAfterUndo.state === "loading" ? null : januaryAfterUndo.snapshot).toMatchObject({
         monthlyTotals: { expenseMinor: 0 },
-        mortgageCashEvents: [],
+        mortgageCashEvents: [{
+          obligationId: decision.obligationId,
+          sourceValidity: "invalidated",
+          settlement: {
+            status: "needs-review", transactionIds: ["payment-a"], decisionIds: [decision.id],
+            bookedAmountMinor: null, remainingAmountMinor: null,
+          },
+        }],
       });
       expect(februaryAfterUndo.state === "loading" ? null : februaryAfterUndo.snapshot).toMatchObject({
         monthlyTotals: { expenseMinor: 110000 },
@@ -1352,6 +2417,27 @@ describe("mortgage reconciliation", () => {
             reversal: { transactionId: "refund-a" },
           }],
         });
+      const restoredService = createMortgageReconciliationService(database);
+      const unlink = restoredService.unlinkPayment({ ...context, decisionId: reversalDecision.id });
+      expect(() => restoredService.unlinkPayment({ ...context, decisionId: reversalDecision.id }))
+        .toThrow(/changed|not active/i);
+      const afterUnlink = restoredService.previewAutomaticMatches(context);
+      expect(afterUnlink.associations).toEqual([]);
+      expect(afterUnlink.matches).toEqual([]);
+      expect(afterUnlink.cashEvents[0]?.settlement).toMatchObject({
+        status: "needs-review",
+        reversals: [{ decisionId: reversalDecision.id, transactionId: "refund-a", isCurrentAssociation: false }],
+      });
+      expect(database.listMortgagePaymentDecisions("household-a")).toEqual([confirmation, reversalDecision, unlink]);
+      expect(database.getTransactionById("payment-a")).toEqual(originalPayment);
+      expect(database.getTransactionById("refund-a")).toEqual(reversalPayment);
+      const manual = afterUnlink.manualCandidates.find((candidate) => candidate.transactionId === "payment-a");
+      if (manual === undefined) throw new Error("Expected an explicitly reviewable original payment.");
+      restoredService.confirmManualMatch({ ...context, proposal: manual });
+      expect(restoredService.previewAutomaticMatches(context).cashEvents[0]?.settlement).toMatchObject({
+        status: "booked",
+        reversals: [{ decisionId: reversalDecision.id, isCurrentAssociation: false }],
+      });
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
