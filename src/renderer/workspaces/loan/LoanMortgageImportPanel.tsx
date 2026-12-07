@@ -150,6 +150,44 @@ function mortgageRefreshRows(
   );
 }
 
+type MortgageRefreshRow = ReturnType<typeof mortgageRefreshRows>[number];
+
+function MortgageRefreshPeriodTable({
+  rows,
+  label,
+}: {
+  readonly rows: readonly MortgageRefreshRow[];
+  readonly label: string;
+}): React.JSX.Element {
+  return (
+    <div
+      className="loan-mortgage-refresh-table-wrap"
+      role="region"
+      aria-label={label}
+      tabIndex={0}
+    >
+      <table>
+        <thead>
+          <tr>
+            <th scope="col">Period</th>
+            <th scope="col">Change</th>
+            <th scope="col">Details</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={`${row.period}-${row.change}`}>
+              <th scope="row">{row.period}</th>
+              <td>{row.change}</td>
+              <td>{row.details}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 function reviewStateMessage(reviewState: MortgageBankImportPreview["reviewState"]): string {
   switch (reviewState) {
     case "schedule-checks-passed":
@@ -1105,6 +1143,53 @@ export function LoanMortgageImportPanel({
   const selectedMappingCandidate = mappingCandidates.find((candidate) =>
     scheduleMappingCandidateKey(candidate) === selectedMappingCandidateKey
   ) ?? mappingCandidates[0];
+  const targetName = isNewSourceOnlyTarget ? "an incomplete loan" : loanLabel ?? "this loan";
+  const requiredReviewSteps: {
+    readonly message: string;
+    readonly target: "continuity" | "actions";
+  }[] = [];
+  if (preview?.reviewState === "unsupported" && mappingCandidates.length > 0) {
+    requiredReviewSteps.push({
+      message: "Next: map the repayment schedule columns.",
+      target: "actions",
+    });
+  }
+  if (preview?.reviewState === "attachment-confirmation-required") {
+    requiredReviewSteps.push({
+      message: `Next: confirm that this evidence belongs to ${targetName}.`,
+      target: "actions",
+    });
+  }
+  if (
+    preview?.reviewState === "identity-check-unavailable" &&
+    preview.attachment?.status === "identity-check-unavailable"
+  ) {
+    requiredReviewSteps.push({
+      message: "Next: review the source references and confirm the attachment.",
+      target: "actions",
+    });
+  }
+  if (preview?.reviewState === "review-required" && !acceptPartial) {
+    requiredReviewSteps.push({
+      message: "Next: review and accept only the validated scope.",
+      target: "actions",
+    });
+  }
+  if (hasTermDifferences && !acknowledgeTermDifferences) {
+    requiredReviewSteps.push({
+      message: "Next: review and acknowledge differences from saved loan terms.",
+      target: "actions",
+    });
+  }
+  if (preview?.continuityDecisionRequired && continuityDecision === null) {
+    requiredReviewSteps.push({
+      message: "Next: complete the evidence continuity decision.",
+      target: "continuity",
+    });
+  }
+  const nextReviewStep = requiredReviewSteps[0];
+  const nextReviewAction = nextReviewStep?.message ??
+    (canAccept ? "Review the evidence details below, then accept the evidence." : null);
   const selectedMappingFields = selectedMappingCandidate === undefined
     ? undefined
     : {
@@ -1138,7 +1223,22 @@ export function LoanMortgageImportPanel({
     preview?.refreshComparison === undefined
     ? []
     : mortgageRefreshRows(preview.refreshComparison);
-  const targetName = isNewSourceOnlyTarget ? "an incomplete loan" : loanLabel ?? "this loan";
+  const changedRefreshRows = refreshRows.filter((row) => row.change !== "Unchanged");
+  const unchangedRefreshRows = refreshRows.filter((row) => row.change === "Unchanged");
+  const changedPeriodCount = new Set(changedRefreshRows.map((row) => row.period)).size;
+  const unchangedPeriodCount = new Set(unchangedRefreshRows.map((row) => row.period)).size;
+  const refreshSummary = preview?.refreshComparison == null
+    ? null
+    : refreshRows.length === 0
+      ? "No comparable schedule periods are available."
+      : [
+          changedPeriodCount > 0
+            ? `${changedPeriodCount} schedule period${changedPeriodCount === 1 ? "" : "s"} changed`
+            : null,
+          unchangedPeriodCount > 0
+            ? `${unchangedPeriodCount} unchanged period${unchangedPeriodCount === 1 ? "" : "s"}`
+            : null,
+        ].filter((part): part is string => part !== null).join("; ");
   const hasUnidentifiedSourceCurrency = preview?.documents.some((document) =>
     document.parsedDocument.identityDisplay.currencyCode === null
   ) ?? false;
@@ -1166,6 +1266,9 @@ export function LoanMortgageImportPanel({
   const showUnavailableIdentityReview =
     unavailableIdentityNeedsConfirmation ||
     preview?.identityReferenceDisclosure !== undefined;
+  const reviewNextStepHref = nextReviewStep?.target === "continuity"
+    ? `#mortgage-refresh-comparison-${preview?.previewId ?? ""}`
+    : `#mortgage-import-actions-${preview?.previewId ?? ""}`;
 
   return (
     <div className="loan-mortgage-import">
@@ -1239,18 +1342,60 @@ export function LoanMortgageImportPanel({
                     aria-busy={isUndoWorking}
                 >
                     <h5>Review mortgage evidence undo</h5>
-                    <p>
-                      Evidence version {activeEvidence.versionNumber} will no longer be selected.
-                    </p>
-                    {undoPreview.restoredVersionId === null ? (
-                      <p>No prior accepted evidence version will be selected.</p>
-                    ) : restoredEvidence === undefined ? (
-                      <p>A prior accepted evidence version will be selected again.</p>
-                    ) : (
+                    <div
+                      className="loan-mortgage-evidence-undo-summary"
+                      role="region"
+                      aria-label="Undo outcome summary"
+                    >
                       <p>
-                        Evidence version {restoredEvidence.versionNumber} will be selected again.
+                        Evidence version {activeEvidence.versionNumber} will no longer be selected.
                       </p>
-                    )}
+                      {undoPreview.restoredVersionId === null ? (
+                        <p>No active bank plan will remain.</p>
+                      ) : restoredEvidence === undefined ? (
+                        <p>A prior accepted evidence version will be selected again.</p>
+                      ) : (
+                        <p>Evidence version {restoredEvidence.versionNumber} will be selected again.</p>
+                      )}
+                      <p>
+                        The loan remains; manual terms, actual balances, booked transactions,
+                        account checkpoints and recorded loan changes stay unchanged.
+                      </p>
+                      <p>
+                        {actualBalanceCount === 0
+                          ? "No actual balance entries will be changed; repayment plans remain projections."
+                          : `${actualBalanceCount} actual balance ${
+                            actualBalanceCount === 1 ? "entry" : "entries"
+                          } will remain unchanged.`}
+                      </p>
+                      <p>
+                        {undoPreview.linkedPayments.length === 0
+                          ? "No active linked payments are recorded for this loan."
+                          : `${undoPreview.linkedPayments.length} linked payment${
+                            undoPreview.linkedPayments.length === 1 ? "" : "s"
+                          } will need review after undo.`}
+                      </p>
+                      <p>
+                        Protected records in the household: {
+                          undoPreview.protectedRecordCounts.bookedTransactions
+                        } booked transaction{
+                          undoPreview.protectedRecordCounts.bookedTransactions === 1 ? "" : "s"
+                        } and {
+                          undoPreview.protectedRecordCounts.accountCheckpoints
+                        } account checkpoint{
+                          undoPreview.protectedRecordCounts.accountCheckpoints === 1 ? "" : "s"
+                        }.
+                      </p>
+                      <p>Future forecast impacts cannot yet be assessed.</p>
+                      {undoPreview.conflicts.length > 0 && (
+                        <p role="status">
+                          Undo is blocked until {undoPreview.conflicts.length} conflict{
+                            undoPreview.conflicts.length === 1 ? "" : "s"
+                          } are resolved. Review the loan change history; do not reverse a valid
+                          change solely to enable undo.
+                        </p>
+                      )}
+                    </div>
                     <p>
                       Evidence roles in scope: {undoPreview.documentRoles.length === 0
                         ? "none"
@@ -1261,23 +1406,7 @@ export function LoanMortgageImportPanel({
                         ? "none"
                         : undoPreview.schedulePeriodKeys.join(", ")}.
                     </p>
-                    <p>
-                      {actualBalanceCount === 0
-                        ? "No actual balance entries will be changed; repayment plans remain projections."
-                        : `${actualBalanceCount} actual balance ${
-                          actualBalanceCount === 1 ? "entry" : "entries"
-                        } will remain unchanged.`}
-                    </p>
-                    <p>
-                      Only the active bank-evidence selection changes.
-                    </p>
-                    <p>
-                      Booked transactions, account checkpoints, actual balances and loan-change
-                      history remain unchanged.
-                    </p>
-                    {undoPreview.linkedPayments.length === 0 ? (
-                      <p>No active linked payments are recorded for this loan.</p>
-                    ) : (
+                    {undoPreview.linkedPayments.length > 0 && (
                       <>
                         <p>These linked payments need review after undo:</p>
                         <ul>
@@ -1308,24 +1437,8 @@ export function LoanMortgageImportPanel({
                         </ul>
                       </>
                     )}
-                    <p>Future forecast impacts cannot yet be assessed.</p>
-                    <p>
-                      Protected records in the household: {
-                        undoPreview.protectedRecordCounts.bookedTransactions
-                      } booked transaction{
-                        undoPreview.protectedRecordCounts.bookedTransactions === 1 ? "" : "s"
-                      } and {
-                        undoPreview.protectedRecordCounts.accountCheckpoints
-                      } account checkpoint{
-                        undoPreview.protectedRecordCounts.accountCheckpoints === 1 ? "" : "s"
-                      }.
-                    </p>
                     {undoPreview.conflicts.length > 0 && (
                       <>
-                        <p>
-                          Undo is blocked while these conflicts remain unresolved. Review the loan
-                          change history; do not reverse a valid change solely to enable undo.
-                        </p>
                         <ul>
                           {undoPreview.conflicts.map((conflict) => (
                             <li key={conflict.kind === "loan-change"
@@ -1461,34 +1574,65 @@ export function LoanMortgageImportPanel({
               aria-label={`Mortgage evidence preview for ${loanLabel ?? sourceOnlyLabel}`}
             >
               <h6>Mortgage evidence preview</h6>
-              <p
-                className="loan-mortgage-import-status"
-                role={preview.reviewState === "invalid" ||
-                  preview.reviewState === "identity-conflict"
-                  ? "alert"
-                  : "status"}
+              <section
+                className="loan-mortgage-review-summary"
+                aria-label="Mortgage evidence review summary"
               >
-                {preview.reviewState === "unsupported" && mappingCandidates.length > 0
-                  ? "This repayment schedule uses an unfamiliar layout. Map its columns before reviewing the evidence."
-                  : reviewStateMessage(preview.reviewState)}
-              </p>
-              <p className="loan-mortgage-import-note">
-                {sourceDateMessage(preview)}
-              </p>
-              {activeEvidence?.sourceAsOfDateIso != null &&
-                (preview.sourceAsOfDateIso === null ||
-                  preview.sourceAsOfDateIso < activeEvidence.sourceAsOfDateIso) && (
-                <p className="loan-mortgage-import-note">
-                  This evidence will be saved separately; the newer dated evidence will remain active.
+                <h6>Review before accepting</h6>
+                <p
+                  className="loan-mortgage-import-status"
+                  role={preview.reviewState === "invalid" ||
+                    preview.reviewState === "identity-conflict"
+                    ? "alert"
+                    : "status"}
+                >
+                  {preview.reviewState === "unsupported" && mappingCandidates.length > 0
+                    ? "This repayment schedule uses an unfamiliar layout. Map its columns before reviewing the evidence."
+                    : reviewStateMessage(preview.reviewState)}
                 </p>
-              )}
-              <p className="loan-mortgage-import-note">
-                Import time: {preview.importedAtIso}.
-              </p>
-              <p className="loan-mortgage-import-note">
-                Imported figures remain evidence; they do not replace manually recorded terms or
-                actual balances.
-              </p>
+                <p className="loan-mortgage-import-note">{sourceDateMessage(preview)}</p>
+                {attachmentMessage(preview.attachment, preview.target) !== null && (
+                  <p
+                    ref={attachmentStatusRef}
+                    className="loan-mortgage-import-note"
+                    role="status"
+                    tabIndex={-1}
+                  >
+                    {attachmentMessage(preview.attachment, preview.target)}
+                  </p>
+                )}
+                {refreshSummary !== null && (
+                  <p className="loan-mortgage-review-counts">{refreshSummary}</p>
+                )}
+                {nextReviewAction !== null && (
+                  <p className="loan-mortgage-review-next-step" role="status">
+                    {nextReviewAction}
+                  </p>
+                )}
+                {activeEvidence?.sourceAsOfDateIso != null &&
+                  (preview.sourceAsOfDateIso === null ||
+                    preview.sourceAsOfDateIso < activeEvidence.sourceAsOfDateIso) && (
+                  <p className="loan-mortgage-import-note">
+                    This evidence will be saved separately; the newer dated evidence will remain active.
+                  </p>
+                )}
+                <p>
+                  Acceptance saves bank figures as evidence; manual loan terms and actual balances
+                  remain unchanged.
+                </p>
+                <details className="loan-mortgage-import-metadata">
+                  <summary>Show import time</summary>
+                  <p>Import time: {preview.importedAtIso}.</p>
+                </details>
+                <a
+                  className="loan-mortgage-import-review-link"
+                  href={reviewNextStepHref}
+                >
+                  {nextReviewStep?.target === "continuity"
+                    ? "Jump to change comparison"
+                    : "Jump to review actions"}
+                </a>
+              </section>
               {selectedMappingCandidate !== undefined && (
                 <section
                   className="loan-mortgage-layout-mapping"
@@ -1578,22 +1722,6 @@ export function LoanMortgageImportPanel({
               {currencyBasisMessage !== null && (
                 <p className="loan-mortgage-import-note" role="status">
                   {currencyBasisMessage}
-                </p>
-              )}
-              <a
-                className="loan-mortgage-import-review-link"
-                href={`#mortgage-import-actions-${preview.previewId}`}
-              >
-                Jump to review actions
-              </a>
-              {attachmentMessage(preview.attachment, preview.target) !== null && (
-                <p
-                  ref={attachmentStatusRef}
-                  className="loan-mortgage-import-note"
-                  role="status"
-                  tabIndex={-1}
-                >
-                  {attachmentMessage(preview.attachment, preview.target)}
                 </p>
               )}
               {showUnavailableIdentityReview && (
@@ -1731,6 +1859,7 @@ export function LoanMortgageImportPanel({
                 )}
               {preview.refreshComparison !== null && (
                 <section
+                  id={`mortgage-refresh-comparison-${preview.previewId}`}
                   className="loan-mortgage-refresh-comparison"
                   aria-label="Mortgage refresh comparison"
                 >
@@ -1754,33 +1883,26 @@ export function LoanMortgageImportPanel({
                       })}
                     </ul>
                   )}
-                  {refreshRows.length > 0 ? (
-                    <div
-                      className="loan-mortgage-refresh-table-wrap"
-                      role="region"
-                      aria-label="Mortgage refresh periods"
-                      tabIndex={0}
-                    >
-                      <table>
-                        <thead>
-                          <tr>
-                            <th scope="col">Period</th>
-                            <th scope="col">Change</th>
-                            <th scope="col">Details</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {refreshRows.map((row) => (
-                            <tr key={`${row.period}-${row.change}`}>
-                              <th scope="row">{row.period}</th>
-                              <td>{row.change}</td>
-                              <td>{row.details}</td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : (
+                  {changedRefreshRows.length > 0 && (
+                    <MortgageRefreshPeriodTable
+                      rows={changedRefreshRows}
+                      label="Mortgage refresh periods"
+                    />
+                  )}
+                  {unchangedRefreshRows.length > 0 && (
+                    <details className="loan-mortgage-unchanged-periods">
+                      <summary>
+                        Show {unchangedPeriodCount} unchanged period{
+                          unchangedPeriodCount === 1 ? "" : "s"
+                        }
+                      </summary>
+                      <MortgageRefreshPeriodTable
+                        rows={unchangedRefreshRows}
+                        label="Unchanged mortgage periods"
+                      />
+                    </details>
+                  )}
+                  {refreshRows.length === 0 && (
                     <p className="loan-mortgage-import-note">
                       No comparable schedule periods were found.
                     </p>
@@ -1788,7 +1910,10 @@ export function LoanMortgageImportPanel({
                 </section>
               )}
               {preview.continuityDecisionRequired && (
-                <fieldset className="loan-mortgage-continuity-decision">
+                <fieldset
+                  id={`mortgage-continuity-decision-${preview.previewId}`}
+                  className="loan-mortgage-continuity-decision"
+                >
                   <legend>Evidence continuity decision</legend>
                   <label>
                     <input

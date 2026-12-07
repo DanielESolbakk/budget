@@ -297,6 +297,50 @@
   font-size: 0.9rem;
 }
 
+.loan-mortgage-review-summary {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.6rem 0 0.85rem;
+  border-block: 1px solid var(--household-border);
+  padding: 0.7rem 0;
+}
+
+.household-workspace .loan-mortgage-review-summary h6 {
+  margin: 0;
+  color: var(--household-ink);
+  font-size: 0.95rem;
+}
+
+.loan-mortgage-review-summary > p {
+  margin: 0;
+}
+
+.loan-mortgage-review-counts {
+  color: var(--household-ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-mortgage-review-next-step {
+  color: var(--household-ink);
+  font-weight: 600;
+}
+
+.loan-mortgage-import-metadata {
+  color: var(--household-muted);
+  font-size: 0.875rem;
+}
+
+.loan-mortgage-import-metadata > summary,
+.loan-mortgage-unchanged-periods > summary {
+  cursor: pointer;
+  padding: 0.35rem 0;
+}
+
+.loan-mortgage-import-metadata > p {
+  margin: 0.4rem 0 0;
+}
+
 .loan-mortgage-layout-mapping {
   display: grid;
   min-width: 0;
@@ -441,6 +485,12 @@
 
 .loan-mortgage-refresh-table-wrap tbody tr:last-child > * {
   border-bottom: 0;
+}
+
+.loan-mortgage-unchanged-periods {
+  margin-top: 0.65rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 0.35rem;
 }
 
 .loan-mortgage-continuity-decision {
@@ -607,6 +657,19 @@
 .household-workspace .loan-mortgage-evidence-undo-review h5 {
   margin: 0 0 0.5rem;
   color: var(--household-ink);
+}
+
+.loan-mortgage-evidence-undo-summary {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.65rem 0;
+  border: 1px solid var(--household-border);
+  border-radius: 6px;
+  padding: 0.7rem;
+}
+
+.loan-mortgage-evidence-undo-summary p {
+  margin: 0;
 }
 
 .loan-mortgage-evidence-undo-actions {

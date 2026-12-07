@@ -156,16 +156,36 @@ test("refresh preview compares changed periods and requires an explicit continui
 
   await setMortgageFiles([changedDetailsPath, changedSchedulePath]);
   const refreshPreview = await importMortgageFiles();
+  const reviewSummary = refreshPreview.getByRole("region", {
+    name: "Mortgage evidence review summary",
+    exact: true,
+  });
+  await expect(reviewSummary).toContainText("1 schedule period changed");
+  await expect(reviewSummary).toContainText("1 unchanged period");
+  await expect(reviewSummary).toContainText("actual balances remain unchanged");
+  await expect(reviewSummary).toContainText(
+    "Next: complete the evidence continuity decision."
+  );
   const comparison = refreshPreview.getByRole("region", {
     name: "Mortgage refresh comparison",
     exact: true,
   });
+  const changeComparisonLink = reviewSummary.getByRole("link", {
+    name: "Jump to change comparison",
+    exact: true,
+  });
+  await expect(changeComparisonLink).toBeVisible();
+  await changeComparisonLink.click();
+  await expect(comparison).toBeInViewport();
   await expect(comparison).toContainText("2026-11");
   await expect(comparison).toContainText("Changed");
   await expect(comparison.getByRole("row", { name: /2026-12 Changed/ }))
     .toContainText(/Principal: NOK\s*1\s*000,00 → NOK\s*900,00/);
   await expect(comparison.getByRole("row").nth(1)).toContainText("2026-12");
-  await expect(comparison.getByRole("row", { name: /2026-11 Unchanged/ })).toBeVisible();
+  const unchangedPeriod = comparison.getByRole("row", { name: /2026-11 Unchanged/ });
+  await expect(unchangedPeriod).toBeHidden();
+  await comparison.getByText("Show 1 unchanged period", { exact: true }).click();
+  await expect(unchangedPeriod).toBeVisible();
   await expect(comparison).toContainText("Effective annual rate: 5.25% → 5.45%");
   await expect(comparison).toContainText("Payoff date: 2050-12-15 → 2051-12-15");
   const acceptButton = refreshPreview.getByRole("button", {
@@ -1174,7 +1194,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
     name: "Mortgage evidence undo review",
     exact: true,
   });
-  await expect(undoReview).toContainText("No prior accepted evidence version will be selected");
+  await expect(undoReview).toContainText("No active bank plan will remain");
   await loans.addBalance("Undo review mortgage", {
     effectiveDate: "2026-11-21",
     amount: "99000",
@@ -1199,13 +1219,15 @@ test("undo review refreshes after a later balance entry and preserves the loan",
     name: "Mortgage evidence undo review",
     exact: true,
   });
-  await expect(refreshedUndoReview).toContainText("1 actual balance entry will remain unchanged");
-  await expect(refreshedUndoReview).toContainText(
-    "Only the active bank-evidence selection changes."
+  const undoOutcome = refreshedUndoReview.getByRole("region", {
+    name: "Undo outcome summary",
+    exact: true,
+  });
+  await expect(undoOutcome).toContainText("No active bank plan will remain");
+  await expect(undoOutcome).toContainText(
+    "The loan remains; manual terms, actual balances, booked transactions, account checkpoints and recorded loan changes stay unchanged."
   );
-  await expect(refreshedUndoReview).toContainText(
-    "Booked transactions, account checkpoints, actual balances and loan-change history remain unchanged."
-  );
+  await expect(undoOutcome).toContainText("1 actual balance entry will remain unchanged");
   await expect(refreshedUndoReview).toContainText(
     "No active linked payments are recorded for this loan."
   );
@@ -1257,6 +1279,10 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   await refreshedUndoReview.getByRole("button", { name: "Cancel undo review", exact: true }).click();
   await loan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
   const linkedUndoReview = loan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
+  await expect(linkedUndoReview.getByRole("region", {
+    name: "Undo outcome summary",
+    exact: true,
+  })).toContainText("1 linked payment will need review");
   await expect(linkedUndoReview).toContainText("These linked payments need review after undo:");
   await expect(linkedUndoReview).toContainText("2026-11-01");
   await expect(linkedUndoReview).toContainText("Synthetic protected mortgage payment");
@@ -1404,7 +1430,7 @@ test("undoing a source-only first import preserves the loan and later protected 
     exact: true,
   });
   await expect(undoReview).toContainText(
-    "No prior accepted evidence version will be selected."
+    "No active bank plan will remain."
   );
   await expect(undoReview).toContainText(
     `Protected records in the household: ${protectedRecords.bookedTransactions} booked transaction${
