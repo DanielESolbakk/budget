@@ -302,10 +302,10 @@ test("a source-only loan change survives reload and exports with its evidence", 
     exact: true,
   });
   await preview.getByRole("button", {
-    name: "Confirm attachment to this new loan",
+    name: "Confirm files for Source-only mortgage",
     exact: true,
   }).click();
-  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await preview.getByRole("button", { name: "Import loan", exact: true }).click();
   const changes = loans.sourceOnlyLoans.getByRole("region", {
     name: "Real-world loan changes for Source-only mortgage",
     exact: true,
@@ -1371,11 +1371,11 @@ test("undoing a source-only first import preserves the loan and later protected 
     exact: true,
   });
   await preview.getByRole("button", {
-    name: "Confirm attachment to this new loan",
+    name: "Confirm files for Source-only undo mortgage",
     exact: true,
   }).click();
   await preview.getByRole("button", {
-    name: "Accept mortgage evidence",
+    name: "Import loan",
     exact: true,
   }).click();
   await expect(preview).toBeHidden();

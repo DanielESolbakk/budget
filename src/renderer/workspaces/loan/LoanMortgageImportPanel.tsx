@@ -13,6 +13,7 @@ import type {
   MortgageImportPreviewTarget,
   MortgageSchedulePreviewDocument,
   MortgageScheduleHeaderMapping,
+  MortgageScheduleValidationIssue,
   MortgageImportMappingCandidate,
   MortgageTermComparison,
 } from "../../../shared/mortgageBankEvidence.js";
@@ -214,6 +215,22 @@ function reviewStateMessage(reviewState: MortgageBankImportPreview["reviewState"
   }
 }
 
+const scheduleIssueDescriptions: Record<MortgageScheduleValidationIssue["code"], string> = {
+  "incomplete-row": "Required amounts or a reliable period are missing",
+  "payment-total-mismatch": "Principal, interest and fees do not add up to the payment",
+  "closing-balance-mismatch": "The closing balance does not match the previous balance minus principal",
+  "payoff-date-closing-balance-mismatch": "The projected balance is not zero in the bank's payoff month",
+  "unreconciled-balance-increase": "The projected balance increases without an explained adjustment",
+  "opening-balance-unknown": "An opening balance is not supplied for the start of this sequence",
+  "opening-balance-period-mismatch": "The opening balance belongs to a different period",
+  "opening-balance-unsupported-source": "The opening balance could not be verified from its source",
+  "period-gap": "There is a gap between source periods",
+  "duplicate-period": "The same period appears more than once",
+  "out-of-order-period": "Periods move backward in the source",
+  "mixed-period-granularity": "The saved validation marked different period lengths for review",
+  "unsupported-sign": "A source amount has an unsupported negative sign",
+};
+
 function sourceDateMessage(preview: MortgageBankImportPreview): string {
   if (preview.reviewState === "source-date-conflict") {
     const sourceValues = [...new Set(preview.documents.flatMap((document) =>
@@ -334,6 +351,138 @@ function displaySchedulePeriod(
   return `${row.periodLabel} ${row.period.year}`;
 }
 
+function MortgageSelectedFiles({
+  preview,
+  disabled,
+  onChooseFiles,
+}: {
+  readonly preview: MortgageBankImportPreview;
+  readonly disabled: boolean;
+  readonly onChooseFiles: () => void;
+}): React.JSX.Element {
+  return (
+    <div className="loan-import-selected-files" role="group" aria-label="Selected loan files">
+      <div>
+        <p><strong>{preview.documents.length > 0
+          ? `${preview.documents.length} file${preview.documents.length === 1 ? "" : "s"} read`
+          : "File layout needs checking"}</strong></p>
+        <ul>
+          <li>Loan details: {preview.documents.some((document) => document.role === "details")
+            ? "found" : "not included"}</li>
+          <li>Repayment plan: {preview.documents.some((document) => document.role === "schedule")
+            ? "found" : "not included"}</li>
+        </ul>
+        {preview.documents.length === 1 && (
+          <p>One page is enough to continue. To include both, select both saved files together.</p>
+        )}
+      </div>
+      <button
+        type="button"
+        className="action-secondary"
+        disabled={disabled}
+        onClick={onChooseFiles}
+      >
+        Choose different files
+      </button>
+    </div>
+  );
+}
+
+function MortgageNewLoanOverview({
+  preview,
+}: {
+  readonly preview: MortgageBankImportPreview;
+}): React.JSX.Element {
+  const details = preview.documents.find((document) => document.role === "details")?.parsedDocument;
+  const schedule = preview.documents.find((document) => document.role === "schedule")?.parsedDocument;
+  const currencyCode = preview.target.kind === "new-source-only" ? preview.target.currencyCode : null;
+  const now = new Date();
+  const nextMonth = now.getMonth() === 11 ? 1 : now.getMonth() + 2;
+  const nextYear = nextMonth === 1 ? now.getFullYear() + 1 : now.getFullYear();
+  const nextPayment = schedule === undefined ? undefined : checkpointForMonth(schedule, nextYear, nextMonth);
+  const firstPayment = schedule?.scheduleRows.find((row) => row.period.granularity === "monthly");
+  const payment = nextPayment ?? firstPayment;
+  const originalAmounts = details?.detailsFields.filter((field) => field.field === "originalPrincipalMinor") ?? [];
+  const rates = details?.detailsFields.filter((field) => field.field === "nominalAnnualRateBasisPoints") ?? [];
+  const payoffDates = details?.detailsFields.filter((field) => field.field === "payoffDate") ?? [];
+  const originalAmount = originalAmounts.length === 1 ? originalAmounts[0] : undefined;
+  const rate = rates.length === 1 ? rates[0] : undefined;
+  const payoffDate = payoffDates.length === 1 ? payoffDates[0] : undefined;
+  const monthlyCount = preview.acceptedSchedulePeriodKeys.filter((period) => period.length === 7).length;
+  const annualCount = preview.acceptedSchedulePeriodKeys.filter((period) => period.length === 4).length;
+  const foundMonthlyCount = schedule?.scheduleRows.filter((row) => row.period.granularity === "monthly").length ?? 0;
+  const foundAnnualCount = schedule?.scheduleRows.filter((row) => row.period.granularity === "annual").length ?? 0;
+  const excludedCount = preview.excludedSchedulePeriodKeys.length;
+  return (
+    <section className="loan-import-overview" aria-label="Imported loan overview">
+      <dl className="loan-import-overview-figures">
+        <div>
+          <dt>{nextPayment === undefined ? "First available monthly payment" : "Next planned monthly payment"}</dt>
+          <dd>{payment === undefined
+            ? "No monthly payment identified"
+            : formatEvidenceAmount(payment.paymentMinor, currencyCode)}</dd>
+          {payment !== undefined && <dd className="loan-import-figure-context">{displaySchedulePeriod(payment)} · projected, not paid</dd>}
+        </div>
+        <div>
+          <dt>Original loan amount</dt>
+          <dd>{originalAmount?.field === "originalPrincipalMinor"
+            ? formatEvidenceAmount(originalAmount.amountMinor, currencyCode)
+            : "Not established"}</dd>
+          <dd className="loan-import-figure-context">Not your current debt</dd>
+        </div>
+        <div>
+          <dt>Nominal interest rate</dt>
+          <dd>{rate?.field === "nominalAnnualRateBasisPoints" && rate.valueBasisPoints !== null
+            ? rate.sourceValue : "Not established"}</dd>
+        </div>
+        <div>
+          <dt>Bank&apos;s payoff information</dt>
+          <dd>{payoffDate?.sourceValue ?? "Not supplied"}</dd>
+          {payoffDate?.field === "payoffDate" && payoffDate.dateIso === null && (
+            <dd className="loan-import-figure-context">As supplied; no exact date established</dd>
+          )}
+        </div>
+      </dl>
+      {schedule !== undefined && (
+        <p className="loan-import-usable-scope">
+          {preview.validation === null ? (
+            <>
+              {foundMonthlyCount} monthly instalment{foundMonthlyCount === 1 ? "" : "s"} and{" "}
+              {foundAnnualCount} annual summar{foundAnnualCount === 1 ? "y" : "ies"} found.
+              {" "}Confirm the loan below to check which periods can be used.
+            </>
+          ) : (
+            <>
+              {monthlyCount > 0 && <strong>{monthlyCount} monthly instalment{monthlyCount === 1 ? "" : "s"}</strong>}
+              {monthlyCount > 0 && annualCount > 0 && " and "}
+              {annualCount > 0 && <strong>{annualCount} annual summar{annualCount === 1 ? "y" : "ies"}</strong>}
+              {monthlyCount === 0 && annualCount === 0 ? "No schedule periods can be imported." : " can be imported."}
+              {annualCount > 0 && " Annual summaries are not extra payments."}
+            </>
+          )}
+        </p>
+      )}
+      {preview.documents.some((document) => document.parsedDocument.identityDisplay.currencyCode === null) && (
+        <p className="loan-import-figure-context">
+          Currency: {currencyCode}, selected by you; not stated in every file.
+        </p>
+      )}
+      {(preview.validation !== null && excludedCount > 0 ||
+        preview.documents.some((document) => document.parsedDocument.parseStatus === "partial")) && (
+        <p className="loan-import-review-warning" role="status">
+          {preview.validation !== null && excludedCount > 0 && (
+            <><strong>{excludedCount} period{excludedCount === 1 ? "" : "s"} will stay excluded.</strong>{" "}</>
+          )}
+          {preview.validation?.issues.some((issue) => issue.code === "opening-balance-unknown")
+            ? "The first periods lack an opening balance. "
+            : ""}
+          Review the source details for incomplete or unverified figures. Missing values stay unknown.
+        </p>
+      )}
+    </section>
+  );
+}
+
 function checkpointForMonth(
   document: MortgageSchedulePreviewDocument,
   year: number,
@@ -441,7 +590,7 @@ function MortgageScheduleCheckpoint({
                 {payoffDates.map((date, index) => (
                   <span key={`${date.sourceLabel}-${index}`}>
                     Loan-details source: {date.sourceLabel}: {date.sourceValue}
-                    {date.dateIso === null ? " (unrecognized date)" : ""}
+                    {date.dateIso === null ? " (no exact date established)" : ""}
                   </span>
                 ))}
                 <span>Source dates do not confirm payment.</span>
@@ -679,6 +828,7 @@ export function LoanMortgageImportPanel({
   const loanLabelRef = React.useRef<HTMLInputElement>(null);
   const currencyCodeRef = React.useRef<HTMLInputElement>(null);
   const setupRef = React.useRef<HTMLFieldSetElement>(null);
+  const reviewHeadingRef = React.useRef<HTMLHeadingElement>(null);
   const [preview, setPreview] = React.useState<MortgageBankImportPreview | null>(null);
   const [scheduleMappingFields, setScheduleMappingFields] =
     React.useState<Record<string, string>>({});
@@ -824,9 +974,11 @@ export function LoanMortgageImportPanel({
     }
   }, [isWorking, preflight.requestId, preview]);
 
+  const previewTargetKind = preview?.target.kind;
   React.useEffect(() => {
-    if (preview?.target.kind === "unassigned") setupRef.current?.focus();
-  }, [preview]);
+    if (previewTargetKind === "unassigned") setupRef.current?.focus();
+    if (previewTargetKind === "new-source-only") reviewHeadingRef.current?.focus();
+  }, [previewTargetKind]);
 
   React.useEffect(() => {
     const attachmentStatus = preview?.attachment?.status ?? null;
@@ -866,6 +1018,7 @@ export function LoanMortgageImportPanel({
     let keepPreviewOpen = false;
     let wasCancelled = false;
     cancelledRequestIdRef.current = null;
+    setPreview(null);
     setIsWorking(true);
     setError(null);
     setStatus(null);
@@ -1299,7 +1452,9 @@ export function LoanMortgageImportPanel({
       }, the saved loan currency you confirmed. Source evidence remains currency-unknown where omitted.`;
     }
   }
-  const confirmAttachmentLabel = preview?.target.kind === "existing" &&
+  const confirmAttachmentLabel = isNewSourceOnlyTarget
+    ? `Confirm files for ${sourceOnlyLabel}`
+    : preview?.target.kind === "existing" &&
     preview.attachment?.status === "confirmation-required" &&
     hasUnidentifiedSourceCurrency &&
     loanCurrencyCode !== undefined
@@ -1314,6 +1469,91 @@ export function LoanMortgageImportPanel({
   const reviewNextStepHref = nextReviewStep?.target === "continuity"
     ? `#mortgage-refresh-comparison-${preview?.previewId ?? ""}`
     : `#mortgage-import-actions-${preview?.previewId ?? ""}`;
+  const reviewActions = preview === null ? null : (
+    <section className={isNewSourceOnlyTarget ? "loan-import-decision" : undefined}>
+      {isNewSourceOnlyTarget && (
+        <>
+          <h6>{preview.reviewState === "attachment-confirmation-required"
+            ? "Check this is the right loan" : "Finish importing"}</h6>
+          {preview.reviewState === "attachment-confirmation-required" ? (
+            <p>Confirm these files belong to {sourceOnlyLabel} before creating the loan.</p>
+          ) : !["schedule-checks-passed", "details-checks-passed", "paired-schedule-checks-passed", "review-required"]
+            .includes(preview.reviewState) && <p role="status">{reviewStateMessage(preview.reviewState)}</p>}
+          {attachmentMessage(preview.attachment, preview.target) !== null && (
+            <p ref={attachmentStatusRef} role="status" tabIndex={-1}>
+              {preview.attachment?.status === "confirmed" || preview.attachment?.status === "verified"
+                ? `Files confirmed for ${sourceOnlyLabel}.`
+                : attachmentMessage(preview.attachment, preview.target)}
+            </p>
+          )}
+        </>
+      )}
+      {preview.reviewState === "attachment-confirmation-required" && (
+        <button
+          className={isNewSourceOnlyTarget ? "action-secondary" : undefined}
+          disabled={isWorking}
+          onClick={() => void confirmAttachment()}
+          type="button"
+        >
+          {confirmAttachmentLabel}
+        </button>
+      )}
+      {preview.reviewState === "review-required" && (
+        <label className="loan-mortgage-import-partial">
+          <input
+            checked={acceptPartial}
+            disabled={isWorking}
+            onChange={(event) => setAcceptPartial(event.currentTarget.checked)}
+            type="checkbox"
+          />
+          {isNewSourceOnlyTarget
+            ? "Import only the verified figures; leave the rest unknown."
+            : "Accept only the listed validated periods and details; excluded or missing periods remain unknown."}
+        </label>
+      )}
+      {hasTermDifferences && (
+        <label className="loan-mortgage-import-acknowledgement">
+          <input
+            checked={acknowledgeTermDifferences}
+            disabled={isWorking}
+            onChange={(event) => setAcknowledgeTermDifferences(event.currentTarget.checked)}
+            type="checkbox"
+          />
+          I reviewed the source differences. Saved loan terms and actual balances remain unchanged.
+        </label>
+      )}
+      {isNewSourceOnlyTarget && (
+        <p>
+          Creates this loan with the verified bank figures.
+          No transactions or actual balance are added; missing loan terms stay unknown.
+        </p>
+      )}
+      <div
+        id={`mortgage-import-actions-${preview.previewId}`}
+        className="loan-mortgage-import-actions"
+        role="group"
+        aria-label="Mortgage evidence review actions"
+        tabIndex={-1}
+      >
+        <button disabled={isWorking || !canAccept} onClick={() => void acceptEvidence()} type="button">
+          {isWorking ? "Saving evidence..." : isNewSourceOnlyTarget ? "Import loan" : "Accept mortgage evidence"}
+        </button>
+        <button
+          className="action-secondary"
+          disabled={isWorking}
+          onClick={() => void cancelImport()}
+          type="button"
+        >
+          Cancel import
+        </button>
+      </div>
+      {isNewSourceOnlyTarget && (
+        <p className="loan-import-figure-context">
+          Undo keeps the loan and later manual entries. Without a previous version, no bank plan remains active.
+        </p>
+      )}
+    </section>
+  );
 
   return (
     <div className="loan-mortgage-import">
@@ -1539,10 +1779,13 @@ export function LoanMortgageImportPanel({
           role="region"
           aria-label={isNewSourceOnlyTarget ? "Import loan from file" : `Mortgage evidence import for ${targetName}`}
         >
-          <h5>{isNewSourceOnlyTarget ? "Import loan from file" : "Import mortgage evidence"}</h5>
+          {!(isNewSourceOnlyTarget && preview?.target.kind === "new-source-only") && (
+            <h5>{isNewSourceOnlyTarget ? "Import loan from file" : "Import mortgage evidence"}</h5>
+          )}
           {preview?.target.kind === "unassigned" && (
             <fieldset className="loan-create-group" ref={setupRef} tabIndex={-1} disabled={isWorking}>
               <legend>Name your loan</legend>
+              <MortgageSelectedFiles preview={preview} disabled={isWorking} onChooseFiles={() => void chooseFiles()} />
               <p className="loan-import-introduction">
                 {preview.documents.length === 0
                   ? "The file needs a repayment-column mapping, which you can review next."
@@ -1642,11 +1885,17 @@ export function LoanMortgageImportPanel({
           ) : preview.target.kind === "unassigned" ? null : (
             <div
               role="region"
-              className="loan-mortgage-import-preview"
+              className={`loan-mortgage-import-preview${isNewSourceOnlyTarget ? " is-new-loan" : ""}`}
               aria-label={`Mortgage evidence preview for ${loanLabel ?? sourceOnlyLabel}`}
             >
-              <h6>Mortgage evidence preview</h6>
-              <section
+              {isNewSourceOnlyTarget ? (
+                <>
+                  <h5 ref={reviewHeadingRef} tabIndex={-1}>Review {sourceOnlyLabel}</h5>
+                  <MortgageSelectedFiles preview={preview} disabled={isWorking} onChooseFiles={() => void chooseFiles()} />
+                  <MortgageNewLoanOverview preview={preview} />
+                </>
+              ) : <h6>Mortgage evidence preview</h6>}
+              {!isNewSourceOnlyTarget && <section
                 className="loan-mortgage-review-summary"
                 aria-label="Mortgage evidence review summary"
               >
@@ -1704,7 +1953,7 @@ export function LoanMortgageImportPanel({
                     ? "Jump to change comparison"
                     : "Jump to review actions"}
                 </a>
-              </section>
+              </section>}
               {selectedMappingCandidate !== undefined && (
                 <section
                   className="loan-mortgage-layout-mapping"
@@ -1791,7 +2040,8 @@ export function LoanMortgageImportPanel({
                   </button>
                 </section>
               )}
-              {currencyBasisMessage !== null && (
+              {isNewSourceOnlyTarget && reviewActions}
+              {!isNewSourceOnlyTarget && currencyBasisMessage !== null && (
                 <p className="loan-mortgage-import-note" role="status">
                   {currencyBasisMessage}
                 </p>
@@ -1867,6 +2117,19 @@ export function LoanMortgageImportPanel({
                   )}
                 </section>
               )}
+              <details
+                className="loan-mortgage-source-review"
+                aria-label="Source details and checks"
+                open={!isNewSourceOnlyTarget}
+              >
+                <summary role="button">View source details and checks</summary>
+                {isNewSourceOnlyTarget && (
+                  <div className="loan-mortgage-import-metadata">
+                    <p>{sourceDateMessage(preview)}</p>
+                    <p>Import time: {preview.importedAtIso}.</p>
+                    {currencyBasisMessage !== null && <p>{currencyBasisMessage}</p>}
+                  </div>
+                )}
               {preview.documents.map((document, index) => (
                 <MortgageDocumentPreview
                   currency={currencyForDocumentPreview(
@@ -1888,11 +2151,20 @@ export function LoanMortgageImportPanel({
                 />
               ))}
               {preview.validation !== null && (
-                <p className="loan-mortgage-import-note" role="status">
-                  Schedule consistency: {preview.validation.status}.
-                  {preview.validation.issues.length > 0 &&
-                    ` ${preview.validation.issues.length} source rows need review.`}
-                </p>
+                <div className="loan-mortgage-import-note">
+                  <p role="status">
+                    Schedule consistency: {preview.validation.status}.
+                    {preview.validation.issues.length > 0 &&
+                      ` ${new Set(preview.validation.issues.map((issue) => issue.rowIndex)).size} source rows need review.`}
+                  </p>
+                  {preview.validation.issues.length > 0 && (
+                    <ul>
+                      {[...new Set(preview.validation.issues.map((issue) => issue.code))].map((code) => (
+                        <li key={code}>{scheduleIssueDescriptions[code]}.</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               )}
               {preview.validation !== null &&
                 preview.documents.some((document) => document.role === "schedule") && (
@@ -1929,6 +2201,14 @@ export function LoanMortgageImportPanel({
                     )}
                   </section>
                 )}
+                <p className="loan-mortgage-import-note">
+                  {preview.payoffConsistency.status === "mismatch"
+                    ? "The projected closing balance in the bank-stated payoff month is nonzero. Review the source evidence before accepting."
+                    : preview.payoffConsistency.status === "consistent"
+                      ? "The projected closing balance in the bank-stated payoff month is zero. This does not confirm payment."
+                      : "Payoff-date comparison is unverified: the available evidence does not establish a comparable monthly closing balance."}
+                </p>
+              </details>
               {preview.refreshComparison !== null && (
                 <section
                   id={`mortgage-refresh-comparison-${preview.previewId}`}
@@ -2086,13 +2366,6 @@ export function LoanMortgageImportPanel({
                   )}
                 </fieldset>
               )}
-              <p className="loan-mortgage-import-note">
-                {preview.payoffConsistency.status === "mismatch"
-                  ? "The projected closing balance in the bank-stated payoff month is nonzero. Review the source evidence before accepting."
-                  : preview.payoffConsistency.status === "consistent"
-                    ? "The projected closing balance in the bank-stated payoff month is zero. This does not confirm payment."
-                    : "Payoff-date comparison is unverified: the available evidence does not establish a comparable monthly closing balance."}
-              </p>
               {preview.termComparisons.length > 0 && (
                 <section
                   className="loan-mortgage-import-comparisons"
@@ -2108,62 +2381,7 @@ export function LoanMortgageImportPanel({
                   </ul>
                 </section>
               )}
-              {preview.reviewState === "attachment-confirmation-required" && (
-                <button
-                  disabled={isWorking}
-                  onClick={() => void confirmAttachment()}
-                  type="button"
-                >
-                  {confirmAttachmentLabel}
-                </button>
-              )}
-              {preview.reviewState === "review-required" && (
-                <label className="loan-mortgage-import-partial">
-                  <input
-                    checked={acceptPartial}
-                    onChange={(event) => setAcceptPartial(event.currentTarget.checked)}
-                    type="checkbox"
-                  />
-                  Accept only the listed validated periods and details; excluded or missing periods
-                  remain unknown.
-                </label>
-              )}
-              {hasTermDifferences && (
-                <label className="loan-mortgage-import-acknowledgement">
-                  <input
-                    checked={acknowledgeTermDifferences}
-                    onChange={(event) => setAcknowledgeTermDifferences(
-                      event.currentTarget.checked
-                    )}
-                    type="checkbox"
-                  />
-                  I reviewed the source differences. Saved loan terms and actual balances remain
-                  unchanged.
-                </label>
-              )}
-              <div
-                id={`mortgage-import-actions-${preview.previewId}`}
-                className="loan-mortgage-import-actions"
-                role="group"
-                aria-label="Mortgage evidence review actions"
-                tabIndex={-1}
-              >
-                <button
-                  disabled={isWorking || !canAccept}
-                  onClick={() => void acceptEvidence()}
-                  type="button"
-                >
-                  {isWorking ? "Saving evidence..." : "Accept mortgage evidence"}
-                </button>
-                <button
-                  className="action-secondary"
-                  disabled={isWorking}
-                  onClick={() => void cancelImport()}
-                  type="button"
-                >
-                  Cancel import
-                </button>
-              </div>
+              {!isNewSourceOnlyTarget && reviewActions}
             </div>
           )}
           {error !== null && <p className="loan-form-errors" role="alert">{error}</p>}

@@ -88,6 +88,51 @@ function getRecord(value: unknown, name: string): Record<string, unknown> {
 }
 
 describe("bounded mortgage HTML file reads", () => {
+  it("accepts verified monthly periods from a paired annual-summary bank layout without guessing missing facts", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-grouped-pair-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      const service = createMortgageBankImportService(database);
+      const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const inspection = await service.previewFiles({
+        filePaths: [
+          join(fixtures, "rogaland-2026-11-mortgage-details-rate-card.html"),
+          join(fixtures, "rogaland-2026-11-mortgage-schedule-bank-layout.html"),
+        ],
+        target: { kind: "unassigned" },
+        attachmentConfirmed: false,
+      });
+      const preview = await service.assignTarget({
+        previewId: inspection.previewId,
+        target: { kind: "new-source-only", label: "Synthetic grouped mortgage", currencyCode: "NOK" },
+      });
+      expect(() => service.acceptPreview(preview.previewId, true)).toThrow(/not ready/i);
+      const confirmed = service.confirmAttachmentPreview(preview.previewId);
+      expect(confirmed.acceptedSchedulePeriodKeys).toEqual(["2026-12"]);
+      expect(confirmed.excludedSchedulePeriodKeys).toEqual(["2026", "2026-11"]);
+      expect(() => service.acceptPreview(preview.previewId)).toThrow(/not ready/i);
+      const accepted = service.acceptPreview(preview.previewId, true);
+      expect(accepted.documents.find((document) => document.role === "details")
+        ?.parsedDocument.detailsFields).toContainEqual({
+        field: "nominalAnnualRateBasisPoints",
+        valueBasisPoints: 525,
+        sourceLabel: "Nominell rente",
+        sourceValue: "5.25 %",
+      });
+      expect(accepted.sourceAsOfDateIso).toBeNull();
+      expect(accepted.documents.map((document) =>
+        document.parsedDocument.identityEvidence.currencyCode)).toEqual([null, null]);
+      expect(createMortgageEvidenceAcceptanceSummary(accepted).monthlyObligationIdentities)
+        .toEqual([{ loanId: accepted.loanId, year: 2026, month: 12 }]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it.each([true, false])("inspects files before loan setup without inventing currency (source currency: %s)", async (hasCurrency) => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-file-first-"));
     const filePath = join(directory, "details.html");
