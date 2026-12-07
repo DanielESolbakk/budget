@@ -93,6 +93,15 @@ The application uses Electron for the desktop shell, React for the renderer, Typ
 - Categorization review isolates low-confidence and uncategorized transactions.
 - Correction actions update the transaction record and retain provenance.
 
+### Native Currency Precision Foundation
+
+- F1.3 replaces the assumption that every currency has two decimal places with an explicit, deterministic, offline currency-scale contract shared by entry, source-aware imports, domain calculations, persistence, IPC, displays, exports, and recovery. Reject unknown or unsupported scales explicitly instead of assuming two.
+- The owner confirmed there is no production data and approved a clean slate. Do not migrate old fixed-two-decimal financial records or snapshots; reject incompatible formats explicitly without silently reinterpreting, overwriting, or deleting existing files.
+- Existing compatibility and additive-migration descriptions elsewhere in these plans describe the current implementation; the F1.3 version boundary will supersede them for incompatible fixed-two-decimal databases and snapshots.
+- Specify the new database and snapshot version boundaries, explicit incompatible-format errors, atomic restore, and downgrade limitations in the implementation plan and ADR before product code is assigned. New-format backups preserve amounts, IDs, provenance, and recovery history.
+- Preserve duplicate detection and import identity for repeat imports in the new representation. Exchange conversion must account for source and NOK scales without changing the rate provenance or original value.
+- Use exact, bounded arithmetic internally; IPC and portable snapshots retain safe serializable contracts. Previously rounded-away source digits cannot be reconstructed or invented.
+
 ### Budgeting And Forecasting
 
 - Monthly budget target service stores and aggregates per-category targets.
@@ -180,6 +189,7 @@ The application uses Electron for the desktop shell, React for the renderer, Typ
 - Categorization rules and confidence logic
 - Forecast calculations
 - Export serializers
+- Native-currency parsing, scale-aware rounding, overflow, unknown codes, and exact conversion
 
 ### Integration
 
@@ -190,7 +200,8 @@ The application uses Electron for the desktop shell, React for the renderer, Typ
 - Backup restore integrity
 - No-network verification harness for protected workflows
 - Mortgage import, source-only loan persistence, atomic cancellation/revision behavior, compatible recovery/export, and bounded inert parsing
-- Snapshot v17/v18 compatibility, v19 payoff-date validation, fingerprint validation, and foreign-fingerprint preservation during restore
+- Current snapshot v17/v18 compatibility, v19 payoff-date validation, fingerprint validation, and foreign-fingerprint preservation during restore; F1.3 changes this boundary to explicitly reject incompatible fixed-two-decimal snapshots.
+- Currency-scale storage, incompatible-format rejection, new-version backup/restore, duplicate identity, imports, reports, and no-network behavior
 
 ### End-to-End
 
@@ -204,6 +215,7 @@ The application uses Electron for the desktop shell, React for the renderer, Typ
 - Restore backup
 - Import and review mortgage bank evidence in the existing loan workflow
 - Disclose source references and explicitly confirm mortgage attachment when a restored identity fingerprint cannot be checked on this installation
+- Enter and review synthetic zero-, two-, and three-decimal currencies; exercise new-format backup and explicit incompatible-snapshot rejection
 
 ## Open Technical Risks
 
@@ -215,6 +227,7 @@ The application uses Electron for the desktop shell, React for the renderer, Typ
 - Mortgage import performance profiling and platform-specific performance claims are out of scope; any future profiling requires a separate approved task.
 - Drift between seeded categories and user-corrected rules
 - Ensuring no-network verification remains meaningful in development and packaged builds
+- Old fixed-two-decimal databases and backups can be corrupted by an unversioned currency-scale change; reject incompatible formats without modifying them.
 
 ## Decisions To Lock In ADRs
 
@@ -223,3 +236,4 @@ The application uses Electron for the desktop shell, React for the renderer, Typ
 - Import review row states and correction audit schema
 - Shared validation library choice
 - Desktop test harness split for Vitest e2e smoke and Playwright runtime e2e
+- Native-currency scale, clean-slate storage, snapshot compatibility, and atomic recovery boundaries for F1.3

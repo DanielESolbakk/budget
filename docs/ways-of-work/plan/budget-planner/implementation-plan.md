@@ -66,6 +66,16 @@ Exit criteria:
 
 ## Workstream Dependencies
 
+### Approved Native Currency Precision Foundation (F1.3)
+
+The owner selected app-wide native-currency precision rather than limiting the mortgage calculator to two-decimal currencies. F1.3 (#634) belongs to the shared foundation and includes only the changes to existing workflows required to adopt that foundation, not unrelated workflow enhancements. Its implementation Stories and layer-specific Tests are planned in #635, #640, #644, and #648; issue creation alone is not delivered behavior. Complete structural validation and semantic readiness checks before assignment.
+
+The owner confirmed there is no production data and approved a clean-slate transition. First decide and document an offline scale contract and versioned database and snapshot boundaries. Old fixed-two-decimal data and snapshots are not migrated; incompatible formats must fail explicitly without automatic reinterpretation, deletion, or overwrite. Then deliver new-format persistence and backup support followed by the affected import, entry, calculation, report, and export consumers. Preserve new-format transaction identity, undo evidence, and local-only operation; gate changed-scale entry and import until all downstream consumers are ready.
+
+Use synthetic NOK 100.00, JPY 100, and KWD 1.234 cases. At a synthetic rate of NOK 0.07 per JPY, JPY 100 converts to NOK 7.00; at NOK 30 per KWD, KWD 1.234 converts to NOK 37.02. Include repeat import, failed-restore rollback, incompatible old-format rejection, safe-integer overflow, unknown currency, and no-network cases. Preserve the existing NOK behavior.
+
+Story #402 is blocked by #634 and depends on the delivered currency contract and applicable runtime seams. Do not assign a partial implementation of the blocked Story.
+
 ### Approved Mortgage Evidence Import (#264)
 
 The existing F9.2 Feature (#264) owns mortgage evidence and repayment scenarios. Its first bank-import slice is Story #539 with Unit #541, Integration #543, and Playwright #544. Later refresh, reconciliation, calculator, and reporting work remains with its separately planned Stories; household forecast consumers stay with their existing owners.
