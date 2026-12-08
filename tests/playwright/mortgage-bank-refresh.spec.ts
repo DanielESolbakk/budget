@@ -544,7 +544,7 @@ test("accepting evidence for another loan keeps the first loan's evidence active
   }
   await loans.selectLoan("First mortgage");
   await expect(loans.loan("First mortgage").getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   })).toBeVisible();
 });
@@ -614,7 +614,7 @@ test("older evidence remains separate from the active dated plan", async ({
   }
   await expect(panel).toContainText("Evidence was already accepted. No new version was created.");
   const evidence = loan.getByRole("region", { name: "Mortgage evidence for Dated mortgage" });
-  await evidence.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  await evidence.getByRole("button", { name: "Review undoing bank import", exact: true }).click();
   await expect(evidence.getByRole("region", { name: "Mortgage evidence undo review" }))
     .toContainText("Evidence version 1 will no longer be selected.");
 });
@@ -899,7 +899,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
   })).toContainText("Rate change 5.25% effective 2026-12-01");
   await expect(reloadedLoan).toContainText("Review needed for periods: 2026-12");
   await reloadedLoan.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   }).click();
   const undoReview = reloadedLoan.getByRole("region", { name: "Mortgage evidence undo review" });
@@ -935,7 +935,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
   }
   await expect(reloadedLoan).not.toContainText("Review needed for periods:");
   await reloadedLoan.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   }).click();
   const refreshedUndo = reloadedLoan.getByRole("region", {
@@ -1188,7 +1188,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   });
 
   await loan.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   }).click();
   const undoReview = loan.getByRole("region", {
@@ -1213,7 +1213,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   }).click();
 
   await loan.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   }).click();
   const refreshedUndoReview = loan.getByRole("region", {
@@ -1278,7 +1278,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   }).click();
   await expect(refreshedUndoReview.getByRole("alert")).toContainText("changed after undo preview");
   await refreshedUndoReview.getByRole("button", { name: "Cancel undo review", exact: true }).click();
-  await loan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  await loan.getByRole("button", { name: "Review undoing bank import", exact: true }).click();
   const linkedUndoReview = loan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
   await expect(linkedUndoReview.getByRole("region", {
     name: "Undo outcome summary",
@@ -1422,7 +1422,7 @@ test("undoing a source-only first import preserves the loan and later protected 
     exact: true,
   });
   const reviewUndo = evidencePanel.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   });
   await reviewUndo.focus();

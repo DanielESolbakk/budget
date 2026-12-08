@@ -282,11 +282,11 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Payment review mortgage");
   const reviewedLoan = loans.loan("Payment review mortgage");
-  await reviewedLoan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  await reviewedLoan.getByRole("button", { name: "Review undoing bank import", exact: true }).click();
   const undoReview = reviewedLoan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
   await expect(undoReview).toContainText("Second synthetic lender payment");
   await undoReview.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
-  await reviewedLoan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  await reviewedLoan.getByRole("button", { name: "Review undoing bank import", exact: true }).click();
   await reviewedLoan.getByRole("region", { name: "Mortgage evidence undo review", exact: true })
     .getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
   await expect(reviewedLoan).toContainText("No active bank plan is selected.");

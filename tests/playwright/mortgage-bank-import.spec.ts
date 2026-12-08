@@ -843,6 +843,24 @@ test("adds a loan-details PDF after reviewing a repayment-plan HTML", async ({
   await selections.getByRole("checkbox", { name: "Nominal interest rate", exact: true }).check();
   await selections.getByRole("button", { name: "Save selected loan details", exact: true }).click();
   await expect(loanDetails).toContainText("5,25");
+  const paymentAction = window.getByRole("button", { name: "Review mortgage payments", exact: true });
+  const importAction = window.getByRole("button", { name: "Import mortgage evidence", exact: true });
+  const paymentBox = await paymentAction.boundingBox();
+  const importBox = await importAction.boundingBox();
+  if (paymentBox === null || importBox === null) throw new Error("Expected visible loan actions.");
+  const horizontalGap = Math.max(importBox.x - (paymentBox.x + paymentBox.width),
+    paymentBox.x - (importBox.x + importBox.width));
+  const verticalGap = Math.max(importBox.y - (paymentBox.y + paymentBox.height),
+    paymentBox.y - (importBox.y + importBox.height));
+  expect(Math.max(horizontalGap, verticalGap)).toBeGreaterThanOrEqual(8);
+  const actions = window.getByRole("region", { name: "Optional loan actions", exact: true });
+  await expect(actions).toContainText("You do not need to use these actions");
+  await expect(actions).toContainText("match existing account transactions");
+  await expect(actions).toContainText("review another bank file");
+  await expect(actions).toContainText("review undoing the imported bank plan");
+  await expect(actions.getByRole("button", {
+    name: "Review undoing bank import", exact: true,
+  })).toBeVisible();
 });
 
 test("imports a loan file before asking for setup and creates the loan only on acceptance", async ({

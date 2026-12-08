@@ -499,6 +499,8 @@ function MortgageReviewedTerms({
     }
   }
 
+  if (choices.length === 0 && status === null && error === null) return <></>;
+
   return (
     <div className="loan-reviewed-terms">
       {choices.length > 0 && (
@@ -1851,20 +1853,10 @@ export function LoanMortgageImportPanel({
     </section>
   );
 
-  return (
-    <div className="loan-mortgage-import">
-      {activeEvidence !== undefined && (
-        <MortgageSavedBankInformation
-          evidence={activeEvidence}
-          loanLabel={loanLabel ?? sourceOnlyLabel}
-          currencyCode={loanCurrencyCode}
-          sourceOnlyLoan={sourceOnlyLoan}
-          onReviewedTermsSaved={onReviewedTermsSaved}
-        />
-      )}
-      {hasEvidenceHistory && (
-        <section
-          className="loan-mortgage-evidence-undo"
+  const evidenceUndo = hasEvidenceHistory && (
+        <div
+          role="region"
+          className="loan-mortgage-action loan-mortgage-evidence-undo"
           aria-label={`Mortgage evidence for ${loanLabel ?? sourceOnlyLabel}`}
         >
           {activeEvidence === undefined ? (
@@ -1917,13 +1909,17 @@ export function LoanMortgageImportPanel({
               )}
               {undoStatus !== null && <p role="status">{undoStatus}</p>}
               {undoPreview === null ? (
-                <button
+                <>
+                  <p>You can review undoing the imported bank plan. The loan will remain.</p>
+                  <button
                     type="button"
+                    className="action-secondary"
                     disabled={isUndoWorking}
                     onClick={() => void reviewEvidenceUndo()}
-                >
-                    Review mortgage evidence undo
-                </button>
+                  >
+                    Review undoing bank import
+                  </button>
+                </>
               ) : (
                 <section
                     className="loan-mortgage-evidence-undo-review"
@@ -2064,15 +2060,42 @@ export function LoanMortgageImportPanel({
             </>
           )}
           {undoPreview === null && undoError !== null && <p role="alert">{undoError}</p>}
-        </section>
+        </div>
+  );
+
+  return (
+    <div className="loan-mortgage-import">
+      {activeEvidence !== undefined && (
+        <MortgageSavedBankInformation
+          evidence={activeEvidence}
+          loanLabel={loanLabel ?? sourceOnlyLabel}
+          currencyCode={loanCurrencyCode}
+          sourceOnlyLoan={sourceOnlyLoan}
+          onReviewedTermsSaved={onReviewedTermsSaved}
+        />
       )}
-      {loanId !== undefined && (
-        <MortgagePaymentReview key={`${loanId}:${activeEvidence?.id ?? "none"}`} loanId={loanId}
-          onPaymentChanged={onMortgageDataChanged} />
-      )}
+      <div
+        className={loanId === undefined ? undefined : "loan-mortgage-follow-up"}
+        role={loanId === undefined ? undefined : "region"}
+        aria-label={loanId === undefined ? undefined : "Optional loan actions"}
+      >
+        {loanId !== undefined && (
+          <>
+            <h5>Optional loan actions</h5>
+            <p>You do not need to use these actions to keep the information already saved.</p>
+            <div className="loan-mortgage-action">
+              <p>You can match existing account transactions to this loan.</p>
+              <MortgagePaymentReview key={`${loanId}:${activeEvidence?.id ?? "none"}`} loanId={loanId}
+                onPaymentChanged={onMortgageDataChanged} />
+            </div>
+          </>
+        )}
+        <div className={loanId === undefined ? undefined : "loan-mortgage-action"}>
+          {loanId !== undefined && <p>You can review another bank file before importing it.</p>}
       {!isOpen ? (
         <button
           type="button"
+          className={loanId === undefined ? undefined : "action-secondary"}
           disabled={isWorking}
           onClick={() => setIsOpen(true)}
         >
@@ -2707,6 +2730,9 @@ export function LoanMortgageImportPanel({
           </button>}
         </div>
       )}
+        </div>
+        {evidenceUndo}
+      </div>
     </div>
   );
 }
