@@ -127,6 +127,13 @@
   padding-top: 1rem;
 }
 
+.loan-import-overview .loan-reviewed-terms {
+  margin: 0 0 1.5rem;
+  border: 0;
+  padding: 0 0 1.25rem;
+  border-bottom: 1px solid var(--household-border);
+}
+
 .loan-reviewed-terms fieldset {
   margin: 0;
   border: 0;
@@ -138,29 +145,31 @@
 }
 
 .loan-reviewed-term-choice {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.4rem 1rem;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.75rem;
   margin-block: 0.75rem;
-}
-
-.loan-reviewed-term-choice label {
-  display: flex;
-  min-height: 44px;
-  align-items: center;
-  gap: 0.6rem;
+  border: 1px solid var(--household-border);
+  border-radius: 6px;
+  padding: 0.8rem;
+  cursor: pointer;
 }
 
 .loan-reviewed-term-choice input[type="checkbox"] {
   width: 1.15rem;
   height: 1.15rem;
   min-height: 0;
-  margin: 0;
+  margin: 0.15rem 0 0;
 }
 
-.loan-reviewed-term-choice span {
+.loan-reviewed-term-content {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
 
@@ -458,6 +467,35 @@
 
 .loan-source-only-record > p {
   margin: 0.6rem 0 0;
+}
+
+.loan-source-only-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+
+.loan-source-only-meta > div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.household-workspace .loan-source-only-meta dd {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.household-workspace .loan-saved-details {
+  margin: 1rem 0 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.household-workspace .loan-saved-details p {
+  margin: 0.35rem 0 0;
 }
 
 .loan-mortgage-import {
@@ -834,7 +872,7 @@
   margin-top: 0.75rem;
 }
 
-.loan-mortgage-evidence-history > li {
+.loan-mortgage-evidence-history li {
   margin-top: 0.45rem;
   overflow-wrap: anywhere;
 }

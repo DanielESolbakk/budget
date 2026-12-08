@@ -57,7 +57,7 @@ export class LoanRegistryPage {
 
   get sourceOnlyLoans() {
     return this.section.getByRole("region", {
-      name: "Source-only loan records",
+      name: "Imported loans needing details",
       exact: true,
     });
   }

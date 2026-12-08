@@ -393,8 +393,17 @@ function MortgageSavedBankInformation({
   );
   return (
     <section className="loan-import-overview" aria-label={`Bank information for ${loanLabel}`}>
-      <h5>Bank information</h5>
-      <p>These are figures from your accepted bank files, not confirmed payments or updated loan terms.</p>
+      {sourceOnlyLoan !== undefined && onReviewedTermsSaved !== undefined &&
+        evidence.reviewedTermsRevision !== undefined && (
+        <MortgageReviewedTerms
+          key={evidence.id}
+          loan={sourceOnlyLoan}
+          evidence={evidence}
+          onSaved={onReviewedTermsSaved}
+        />
+      )}
+      <h5>Figures from your bank files</h5>
+      <p>These figures come from the files you imported. They are not confirmed payments or updated loan terms.</p>
       <dl className="loan-import-overview-figures">
         <div><dt>Original loan amount</dt><dd>{detail("originalPrincipalMinor")}</dd></div>
         <div><dt>Nominal interest rate</dt><dd>{detail("nominalAnnualRateBasisPoints")}</dd></div>
@@ -418,19 +427,10 @@ function MortgageSavedBankInformation({
           : `Bank source date: ${evidence.sourceAsOfDateIso}.`}
         {" "}No actual balance was added by this import.
       </p>
-      {sourceOnlyLoan !== undefined && onReviewedTermsSaved !== undefined &&
-        evidence.reviewedTermsRevision !== undefined && (
-        <MortgageReviewedTerms
-          key={evidence.id}
-          loan={sourceOnlyLoan}
-          evidence={evidence}
-          onSaved={onReviewedTermsSaved}
-        />
-      )}
       {evidence.excludedSchedulePeriodKeys.length > 0 && (
         <p className="loan-import-review-warning">
-          Not included in the verified plan: {evidence.excludedSchedulePeriodKeys.join(", ")}.
-          Review the original files for these periods.
+          Some periods could not be verified and are not included in the plan:{" "}
+          {evidence.excludedSchedulePeriodKeys.join(", ")}. Review the original files for these periods.
         </p>
       )}
     </section>
@@ -451,6 +451,7 @@ function MortgageReviewedTerms({
   const [status, setStatus] = React.useState<string | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const statusRef = React.useRef<HTMLParagraphElement>(null);
+  const descriptionId = React.useId();
   React.useEffect(() => {
     if (status !== null) statusRef.current?.focus();
   }, [status]);
@@ -469,6 +470,10 @@ function MortgageReviewedTerms({
         (field === "originalPrincipalMinor" ? value === 0 : value < 0 || value > 10_000)) return [];
     return [{ field, label, entry }];
   });
+  const negativePrincipal = choices.some(({ field, entry }) =>
+    field === "originalPrincipalMinor" &&
+    "amountMinor" in entry && entry.amountMinor !== null && entry.amountMinor < 0
+  );
 
   async function save(): Promise<void> {
     if (working || selected.length === 0 || evidence.reviewedTermsRevision === undefined) return;
@@ -498,32 +503,43 @@ function MortgageReviewedTerms({
     <div className="loan-reviewed-terms">
       {choices.length > 0 && (
         <fieldset disabled={working}>
-          <legend>Save reviewed loan details</legend>
-          <p>Choose only figures you want to save. Existing details are never replaced.</p>
+          <legend>Review bank details to save</legend>
+          <p>Only selected details will be saved to this loan. Existing details will not be replaced.</p>
           {choices.map(({ field, label, entry }) => (
-            <div className="loan-reviewed-term-choice" key={field}>
-              <label>
-                <input
-                  type="checkbox"
-                  checked={selected.includes(field)}
-                  onChange={(event) => {
-                    const checked = event.currentTarget.checked;
-                    setSelected((current) => checked
-                      ? [...current, field]
-                      : current.filter((value) => value !== field));
-                  }}
-                />
-                {label}
-              </label>
-              <span>{entry.sourceValue}</span>
-            </div>
+            <label className="loan-reviewed-term-choice" key={field}>
+              <input
+                type="checkbox"
+                aria-label={label}
+                aria-describedby={`${descriptionId}-${field}-value${
+                  field === "originalPrincipalMinor" && negativePrincipal
+                    ? ` ${descriptionId}-principal-note`
+                    : field === "nominalAnnualRateBasisPoints"
+                      ? ` ${descriptionId}-rate-note`
+                      : ""
+                }`}
+                checked={selected.includes(field)}
+                onChange={(event) => {
+                  const checked = event.currentTarget.checked;
+                  setSelected((current) => checked
+                    ? [...current, field]
+                    : current.filter((value) => value !== field));
+                }}
+              />
+              <span className="loan-reviewed-term-content">
+                <span>{label}</span>
+                <strong id={`${descriptionId}-${field}-value`}>{entry.sourceValue}</strong>
+              </span>
+            </label>
           ))}
-          {choices.some(({ field, entry }) => field === "originalPrincipalMinor" &&
-            "amountMinor" in entry && entry.amountMinor !== null && entry.amountMinor < 0) && (
-            <p>The bank shows a negative amount; the loan amount will be saved as positive.</p>
+          {negativePrincipal && (
+            <p id={`${descriptionId}-principal-note`}>
+              The bank shows a negative amount; it will be saved as a positive amount.
+            </p>
           )}
           {choices.some(({ field }) => field === "nominalAnnualRateBasisPoints") && (
-            <p>The nominal rate is the bank&apos;s stated rate, not necessarily the original rate.</p>
+            <p id={`${descriptionId}-rate-note`}>
+              The nominal rate is the bank&apos;s stated rate, not necessarily the original rate.
+            </p>
           )}
           <button type="button" disabled={selected.length === 0} onClick={() => void save()}>
             {working ? "Saving..." : "Save selected loan details"}

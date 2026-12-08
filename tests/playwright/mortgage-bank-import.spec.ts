@@ -815,8 +815,19 @@ test("adds a loan-details PDF after reviewing a repayment-plan HTML", async ({
   await expect(saved).toContainText("5,25 %");
   await expect(saved).toContainText("100 000");
   await expect(saved).toContainText("No actual balance was added");
-  const selections = saved.getByRole("group", { name: "Save reviewed loan details", exact: true });
+  const selections = saved.getByRole("group", { name: "Review bank details to save", exact: true });
+  await expect(selections).toContainText("Only selected details will be saved");
+  await expect(selections.getByRole("button", {
+    name: "Save selected loan details", exact: true,
+  })).toBeDisabled();
   const principalChoice = selections.getByRole("checkbox", { name: "Original loan amount", exact: true });
+  await expect(principalChoice.locator("..")).toContainText("100 000");
+  await expect(principalChoice).toHaveAccessibleDescription(/100 000.*saved as a positive amount/);
+  await expect(selections.getByRole("checkbox", {
+    name: "Nominal interest rate", exact: true,
+  })).toHaveAccessibleDescription(/5,25.*not necessarily the original rate/);
+  await expect(selections).toContainText("saved as a positive amount");
+  await expect(selections).toContainText("not necessarily the original rate");
   await principalChoice.focus();
   await window.keyboard.press("Space");
   await expect(principalChoice).toBeChecked();
@@ -826,6 +837,9 @@ test("adds a loan-details PDF after reviewing a repayment-plan HTML", async ({
   });
   await expect(loanDetails).toContainText("100 000");
   await expect(loanDetails).toContainText("Nominal interest rate: Not saved");
+  await expect(selections.getByRole("checkbox", {
+    name: "Original loan amount", exact: true,
+  })).toHaveCount(0);
   await selections.getByRole("checkbox", { name: "Nominal interest rate", exact: true }).check();
   await selections.getByRole("button", { name: "Save selected loan details", exact: true }).click();
   await expect(loanDetails).toContainText("5,25");
@@ -908,7 +922,7 @@ test("imports a loan file before asking for setup and creates the loan only on a
   await preview.getByRole("button", { name: "Import loan", exact: true }).click();
 
   const sourceOnlySection = loans.section.getByRole("region", {
-    name: "Source-only loan records",
+    name: "Imported loans needing details",
     exact: true,
   });
 
@@ -929,6 +943,7 @@ test("imports a loan file before asking for setup and creates the loan only on a
   const acceptedVersion = acceptedEvidence[0];
   if (acceptedVersion === undefined) throw new Error("Expected accepted mortgage evidence.");
   expect(acceptedVersion.importedAtIso).toBe(previewImportedAtIso);
+  await sourceOnlySection.getByText("Import history and source dates", { exact: true }).click();
   await expect(sourceOnlySection).toContainText(acceptedVersion.importedAtIso);
   await expect(window.getByRole("region", {
     name: "Import loan from file",
