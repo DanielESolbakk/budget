@@ -236,6 +236,16 @@ export function LoanRegistrySection({
       setMortgageEvidenceSummaries(summaries);
   }
 
+  async function refreshReviewedLoanTerms(): Promise<void> {
+    const [refreshedLoans, refreshedEvidence] = await Promise.all([
+      window.budgetApi.loanRegistry.listSourceOnly(),
+      window.budgetApi.mortgageImport.listEvidenceSummaries(),
+    ]);
+    setSourceOnlyLoans(refreshedLoans);
+    setMortgageEvidenceSummaries(refreshedEvidence);
+    onMortgageDataChanged();
+  }
+
   function cancelLoanForm(): void {
     if (isSaving) return;
     const hasDraft =
@@ -889,6 +899,26 @@ export function LoanRegistrySection({
                     </div>
                   </dl>
                   <p>No actual balance or complete loan terms are recorded.</p>
+                  <section aria-label={`Saved loan details for ${loan.label}`} className="loan-saved-details">
+                    <h5>Saved loan details</h5>
+                    <p>Original loan amount: {loan.reviewedTerms?.originalPrincipalMinor === undefined
+                      ? "Not saved"
+                      : `${formatAmount(loan.reviewedTerms.originalPrincipalMinor.value, loan.currencyCode)} · bank evidence version ${
+                        mortgageEvidenceSummaries.find((version) =>
+                          version.id === loan.reviewedTerms?.originalPrincipalMinor?.sourceVersionId
+                        )?.versionNumber ?? "unavailable"
+                      }`}</p>
+                    <p>Nominal interest rate: {loan.reviewedTerms?.nominalAnnualRateBasisPoints === undefined
+                      ? "Not saved"
+                      : `${new Intl.NumberFormat("nb-NO", {
+                        minimumFractionDigits: 2, maximumFractionDigits: 2,
+                      }).format(loan.reviewedTerms.nominalAnnualRateBasisPoints.value / 100)} % · bank evidence version ${
+                        mortgageEvidenceSummaries.find((version) =>
+                          version.id === loan.reviewedTerms?.nominalAnnualRateBasisPoints?.sourceVersionId
+                        )?.versionNumber ?? "unavailable"
+                      }`}</p>
+                    <p>The stated rate is not necessarily the original rate.</p>
+                  </section>
                   {mortgageEvidenceSummaries.some((version) => version.loanId === loan.id) && (
                     <ul className="loan-mortgage-evidence-history">
                       {mortgageEvidenceSummaries
@@ -915,6 +945,8 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
+                    sourceOnlyLoan={loan}
+                    onReviewedTermsSaved={refreshReviewedLoanTerms}
                     relatedLoans={[...loans, ...sourceOnlyLoans]}
                     properties={properties}
                     evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>

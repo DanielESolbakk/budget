@@ -183,12 +183,20 @@ export interface SourceOnlyLoanRecordInput {
   propertyId?: string;
 }
 
+export type ReviewedMortgageTermField = "originalPrincipalMinor" | "nominalAnnualRateBasisPoints";
+
+export type ReviewedMortgageTerms = Partial<Record<ReviewedMortgageTermField, {
+  value: number;
+  sourceVersionId: string;
+}>>;
+
 export interface SourceOnlyLoanRecord extends SourceOnlyLoanRecordInput {
   id: string;
   householdId: string;
   createdAtIso: string;
   responsibilityShareBasisPoints: number;
   recordStatus: "source-only";
+  reviewedTerms?: ReviewedMortgageTerms;
 }
 
 export interface LoanBalanceInput {

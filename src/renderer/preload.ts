@@ -113,6 +113,7 @@ import type {
   MortgageImportTarget,
   MortgageImportPreviewTarget,
   MortgageScheduleHeaderMapping,
+  SaveReviewedMortgageTermsRequest,
 } from "../shared/mortgageBankEvidence.js";
 import type {
   TransactionCategoryEditContext,
@@ -196,6 +197,7 @@ export interface MortgageImportApi {
     target: MortgageImportPreviewTarget;
     requestId: string;
   }) => Promise<MortgageBankImportPreview | null>;
+  addFile: (input: { previewId: string; requestId: string }) => Promise<MortgageBankImportPreview | null>;
   assignTarget: (input: {
     previewId: string;
     target: MortgageImportTarget;
@@ -218,6 +220,7 @@ export interface MortgageImportApi {
     continuityDecision?: MortgageEvidenceContinuityDecision
   ) => Promise<MortgageEvidenceAcceptanceSummary>;
   cancelPreview: (previewId: string) => Promise<boolean>;
+  saveReviewedTerms: (input: SaveReviewedMortgageTermsRequest) => Promise<void>;
   reconcileInvalidatedPeriod: (
     input: MortgageEvidencePeriodReconciliationRequest
   ) => Promise<MortgageEvidencePeriodReconciliationEvent>;
@@ -556,6 +559,10 @@ const budgetApi: BudgetApi = {
   mortgageImport: {
     previewFiles: (input) =>
       ipcRenderer.invoke("mortgageImport:previewFiles", input),
+    addFile: (input) =>
+      ipcRenderer.invoke("mortgageImport:addFile", input),
+    saveReviewedTerms: (input) =>
+      ipcRenderer.invoke("mortgageImport:saveReviewedTerms", input),
     assignTarget: (input) =>
       ipcRenderer.invoke("mortgageImport:assignTarget", input),
     applyScheduleMapping: (input) =>

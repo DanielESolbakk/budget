@@ -129,6 +129,7 @@ graph TD
 - F9.1 (#267) owns the manual asset and liability registry.
 - F9.2 (#264) remains the owner of mortgage evidence and repayment scenarios. Its first bank-import slice is #539; later refresh, reconciliation, calculator, and reporting Stories retain their existing owners.
 - #539 imports verified saved Rogaland HTML into an existing or explicitly incomplete loan. Tests #541, #543, and #544 own Unit, Integration, and Playwright verification respectively.
+- #654 adds a Rogaland loan-details PDF and explicitly reviewed partial terms without overwriting existing values. Tests #655, #656, and #657 own Unit, Integration, and Playwright verification respectively.
 - Household forecast and monthly reporting consumers remain with their existing Feature/Story owners; mortgage import does not absorb those responsibilities.
 - Use deterministic tests to verify bounded mortgage HTML parsing and cancellation. Do not add timed mortgage benchmarks, runner-profile gates, or platform-specific performance claims to this Story.
 

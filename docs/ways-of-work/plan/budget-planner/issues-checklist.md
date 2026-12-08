@@ -75,6 +75,7 @@
 - [ ] Preserve E9 #251 and F9.2 #264 ownership; keep reporting and forecast consumers with their existing owners
 - [ ] Deliver S9.2.4 #539 as the first verified Rogaland mortgage evidence import slice
 - [ ] Deliver the linked Unit #541, Integration #543, and Playwright #544 verification in their planned layers
+- [ ] Deliver #654 and its linked Unit #655, Integration #656, and Playwright #657 coverage for mixed-format review and non-overwriting partial terms
 - [x] Keep mortgage import bounded through deterministic parser limits and tests; timed benchmarks, runner-profile gates, and platform-specific performance claims are out of scope for #539.
 - [ ] Preserve explicit source-only/incomplete loan state, unknown actual balances, manual corrections, and the separation between bank projections and transactions
 

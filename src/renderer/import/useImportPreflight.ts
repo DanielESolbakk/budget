@@ -58,6 +58,13 @@ export function useImportPreflight(
     return next;
   }
 
+  function resume(id: string): void {
+    activeRequest.current = id;
+    setRequestId(id);
+    setProgress(null);
+    setCancellationError(null);
+  }
+
   function isCurrent(id: string): boolean {
     return mounted.current && activeRequest.current === id;
   }
@@ -86,5 +93,5 @@ export function useImportPreflight(
     }
   }
 
-  return { requestId, progress, cancellationError, begin, isCurrent, finish, cancel };
+  return { requestId, progress, cancellationError, begin, resume, isCurrent, finish, cancel };
 }

@@ -42,6 +42,7 @@ import {
   validateLoanChangeInput,
 } from "../../domain/loanChangeEvents.js";
 import { isIsoCalendarDate } from "../../domain/date/calendarDate.js";
+import { selectReviewedMortgageTerms } from "../../domain/loanRecordValidation.js";
 import {
   parseRogalandMortgageSourceDate,
   validateMortgageScheduleHeaderMapping,
@@ -928,6 +929,46 @@ export function validateSourceOnlyLoanRecords(
       invalidSnapshot(snapshotPath, "source-only loan records");
     }
     sourceOnlyIds.add(loan.id);
+  }
+}
+
+export function validateReviewedMortgageTermSources(
+  loans: readonly SourceOnlyLoanRecord[],
+  versions: readonly MortgageEvidenceVersion[],
+  snapshotPath: string,
+  supportsReviewedTerms: boolean
+): void {
+  for (const loan of loans) {
+    const terms: unknown = loan.reviewedTerms;
+    if (terms === undefined) continue;
+    if (!supportsReviewedTerms || !isRecord(terms) || Object.keys(terms).length === 0) {
+      invalidSnapshot(snapshotPath, "reviewed mortgage terms");
+    }
+    for (const [field, term] of Object.entries(terms)) {
+      if ((field !== "originalPrincipalMinor" && field !== "nominalAnnualRateBasisPoints") ||
+          !isRecord(term) || Object.keys(term).length !== 2 ||
+          !isNonEmptyString(term.sourceVersionId) || typeof term.value !== "number") {
+        invalidSnapshot(snapshotPath, "reviewed mortgage terms");
+      }
+      const source = versions.find((version) =>
+        version.id === term.sourceVersionId && version.loanId === loan.id && version.householdId === loan.householdId
+      );
+      const details = source?.documents.filter((document) => document.role === "details") ?? [];
+      if (details.length !== 1 || details[0]?.parsedDocument.parseStatus === "unsupported" ||
+          details[0]?.parsedDocument.identityEvidence.conflicts.length !== 0 ||
+          (details[0]?.parsedDocument.identityEvidence.currencyCode != null &&
+            details[0].parsedDocument.identityEvidence.currencyCode !== loan.currencyCode)) {
+        invalidSnapshot(snapshotPath, "reviewed mortgage term source");
+      }
+      try {
+        const selected = selectReviewedMortgageTerms(
+          details[0]!.parsedDocument.detailsFields, term.sourceVersionId, [field]
+        );
+        if (selected[field]?.value !== term.value) throw new Error("Source value does not match.");
+      } catch (error) {
+        throw new Error(`Invalid snapshot reviewed mortgage term source: ${snapshotPath}`, { cause: error });
+      }
+    }
   }
 }
 

@@ -28,6 +28,7 @@ import type {
   LoanChangeHistoryEntry,
   LoanRecord,
   SourceOnlyLoanRecord,
+  ReviewedMortgageTerms,
   PropertyRecord,
   PropertyValuationSnapshot,
 } from "../../domain/types.js";
@@ -77,6 +78,7 @@ type RegistryRepository = Pick<LocalLedgerDatabase,
   | "createLoanRecord"
   | "createSourceOnlyLoanRecord"
   | "listSourceOnlyLoanRecords"
+  | "saveReviewedMortgageTerms"
   | "updateLoanResponsibilityShare"
   | "listLoanRecords"
   | "appendLoanBalanceSnapshot"
@@ -938,6 +940,9 @@ export function createRegistryRepository(
   }
 
   function createSourceOnlyLoanRecord(loan: SourceOnlyLoanRecord): void {
+    if (loan.reviewedTerms !== undefined) {
+      throw new Error("Reviewed terms must be saved from accepted mortgage evidence.");
+    }
     if (
       loan.id.trim().length === 0 ||
       loan.householdId.trim().length === 0 ||
@@ -971,9 +976,11 @@ export function createRegistryRepository(
   }
 
   function listSourceOnlyLoanRecords(householdId: string): SourceOnlyLoanRecord[] {
+    const hasReviewedTerms = db.prepare("PRAGMA table_info(source_only_loan_records)").all()
+      .some((column) => column.name === "reviewed_terms_json");
     return db.prepare(`
       SELECT id, household_id, label, currency_code, property_id, created_at_iso,
-        responsibility_share_basis_points
+        responsibility_share_basis_points, ${hasReviewedTerms ? "reviewed_terms_json" : "NULL AS reviewed_terms_json"}
       FROM source_only_loan_records
       WHERE household_id = ?
       ORDER BY label COLLATE NOCASE, id
@@ -986,6 +993,7 @@ export function createRegistryRepository(
         property_id: string | null;
         created_at_iso: string;
         responsibility_share_basis_points: number;
+        reviewed_terms_json: string | null;
       };
       return {
         id: sourceOnlyLoan.id,
@@ -996,8 +1004,40 @@ export function createRegistryRepository(
         createdAtIso: sourceOnlyLoan.created_at_iso,
         responsibilityShareBasisPoints: sourceOnlyLoan.responsibility_share_basis_points,
         recordStatus: "source-only",
+        ...(sourceOnlyLoan.reviewed_terms_json === null ? {} : {
+          reviewedTerms: JSON.parse(sourceOnlyLoan.reviewed_terms_json) as ReviewedMortgageTerms,
+        }),
       };
     });
+  }
+
+  function saveReviewedMortgageTerms(
+    householdId: string,
+    loanId: string,
+    expectedRevision: string,
+    terms: ReviewedMortgageTerms,
+    validateCurrent: () => void
+  ): void {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (getMortgageEvidenceRevision(loanId, householdId) !== expectedRevision) {
+        throw new Error("Loan evidence changed; review the source again.");
+      }
+      validateCurrent();
+      const loan = listSourceOnlyLoanRecords(householdId).find((candidate) => candidate.id === loanId);
+      if (loan === undefined) throw new Error("Source-only loan was not found.");
+      for (const field of Object.keys(terms)) {
+        if (Object.prototype.hasOwnProperty.call(loan.reviewedTerms ?? {}, field)) {
+          throw new Error(`The reviewed ${field} is already populated.`);
+        }
+      }
+      db.prepare("UPDATE source_only_loan_records SET reviewed_terms_json = ? WHERE id = ? AND household_id = ?")
+        .run(JSON.stringify({ ...loan.reviewedTerms, ...terms }), loanId, householdId);
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   function updateLoanResponsibilityShare(loanId: string, basisPoints: number): void {
@@ -1186,6 +1226,7 @@ export function createRegistryRepository(
     createLoanRecord,
     createSourceOnlyLoanRecord,
     listSourceOnlyLoanRecords,
+    saveReviewedMortgageTerms,
     updateLoanResponsibilityShare,
     listLoanRecords,
     appendLoanBalanceSnapshot,

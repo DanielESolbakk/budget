@@ -836,8 +836,8 @@ export function parseRogalandMortgageSourceDate(value: string): string | null {
   return dateIso !== null && isIsoCalendarDate(dateIso) ? dateIso : null;
 }
 
-function parseSourceDateEvidence(document: HtmlNode): MortgageHtmlParseResult["sourceDateEvidence"] {
-  const candidates = collectDetailsPairs(document)
+function parseSourceDateEvidence(pairs: readonly { sourceLabel: string; sourceValue: string }[]): MortgageHtmlParseResult["sourceDateEvidence"] {
+  const candidates = pairs
     .filter(({ sourceLabel }) => SOURCE_AS_OF_DATE_LABELS.has(normalizeLabel(sourceLabel)));
   const dates = candidates.map(({ sourceValue }) => parseRogalandMortgageSourceDate(sourceValue));
   const distinctDates = new Set(dates.filter((date): date is string => date !== null));
@@ -854,11 +854,11 @@ function normalizeLoanReference(value: string): string {
   return value.trim().toUpperCase().replace(/\s+/g, "");
 }
 
-function parseIdentityEvidence(document: HtmlNode): MortgageDocumentIdentityEvidence {
+function parseIdentityEvidence(pairs: readonly { sourceLabel: string; sourceValue: string }[]): MortgageDocumentIdentityEvidence {
   const loanReferenceValues: string[] = [];
   const loanPartReferenceValues: string[] = [];
   const currencyValues: string[] = [];
-  for (const { sourceLabel, sourceValue } of collectDetailsPairs(document)) {
+  for (const { sourceLabel, sourceValue } of pairs) {
     const normalizedLabel = normalizeLabel(sourceLabel);
     if (LOAN_REFERENCE_LABELS.has(normalizedLabel) && sourceValue.trim() !== "") {
       loanReferenceValues.push(sourceValue.trim());
@@ -897,12 +897,12 @@ function parseIdentityEvidence(document: HtmlNode): MortgageDocumentIdentityEvid
 }
 
 function parseDetails(
-  document: HtmlNode,
+  pairs: readonly { sourceLabel: string; sourceValue: string }[],
   identityEvidence: MortgageDocumentIdentityEvidence,
   sourceDateEvidence: MortgageHtmlParseResult["sourceDateEvidence"]
 ): MortgageHtmlParseResult {
   const detailsFields: MortgageDetailFieldEvidence[] = [];
-  for (const { sourceLabel, sourceValue } of collectDetailsPairs(document)) {
+  for (const { sourceLabel, sourceValue } of pairs) {
     const field = detailFieldForLabel(sourceLabel);
     if (field === null) continue;
     if (field === "payoffDate") {
@@ -975,6 +975,12 @@ function parseDetails(
   };
 }
 
+export function parseRogalandMortgageDetailsPairs(
+  pairs: readonly { sourceLabel: string; sourceValue: string }[]
+): MortgageHtmlParseResult {
+  return parseDetails(pairs, parseIdentityEvidence(pairs), parseSourceDateEvidence(pairs));
+}
+
 function parseOpeningBalanceEvidence(
   document: HtmlNode,
   firstPeriod: MortgageSchedulePeriod | undefined
@@ -1027,8 +1033,9 @@ export function parseRogalandMortgageHtml(
   const document = parse(source, { treeAdapter: createBoundedTreeAdapter(limits) });
   assertWithinStructuralLimits(document, limits);
   const role = scheduleMapping?.role ?? classifyRole(document);
-  const identityEvidence = parseIdentityEvidence(document);
-  const sourceDateEvidence = parseSourceDateEvidence(document);
+  const pairs = collectDetailsPairs(document);
+  const identityEvidence = parseIdentityEvidence(pairs);
+  const sourceDateEvidence = parseSourceDateEvidence(pairs);
   if (mappingInvalid) {
     return {
       parseStatus: "unsupported",
@@ -1040,7 +1047,7 @@ export function parseRogalandMortgageHtml(
       scheduleRows: [],
     };
   }
-  if (role === "details") return parseDetails(document, identityEvidence, sourceDateEvidence);
+  if (role === "details") return parseDetails(pairs, identityEvidence, sourceDateEvidence);
   if (role !== "schedule") {
     return {
       parseStatus: "unsupported",
@@ -1183,7 +1190,7 @@ export function parseRogalandMortgageMinorUnits(_source: string): number | null 
     .replace(/[\u00a0\u202f]/g, " ")
     .trim()
     .replace(/\u2212/g, "-")
-    .replace(/\s+kr$/iu, "");
+    .replace(/\s+k\s*r$/iu, "");
   const match = NORWEGIAN_AMOUNT_PATTERN.exec(normalized);
   if (match === null) return null;
 

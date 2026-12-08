@@ -90,6 +90,19 @@
   margin: 0 0 0.4rem;
 }
 
+.loan-import-file-content {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.loan-import-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
 .loan-import-selected-files ul {
   display: flex;
   flex-wrap: wrap;
@@ -105,6 +118,50 @@
   border: 0;
   padding: 0;
   background: transparent;
+}
+
+.loan-saved-details,
+.loan-reviewed-terms {
+  margin-block: 1.25rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 1rem;
+}
+
+.loan-reviewed-terms fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.loan-reviewed-terms legend {
+  font-weight: 700;
+}
+
+.loan-reviewed-term-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  margin-block: 0.75rem;
+}
+
+.loan-reviewed-term-choice label {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.loan-reviewed-term-choice input[type="checkbox"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  margin: 0;
+}
+
+.loan-reviewed-term-choice span {
+  font-variant-numeric: tabular-nums;
 }
 
 .loan-import-overview-figures {
@@ -1023,6 +1080,10 @@
 @media (max-width: 680px) {
   .loan-import-overview-figures {
     gap: 1rem;
+  }
+
+  .loan-import-overview-figures > div:last-child {
+    grid-column: 1 / -1;
   }
 
   .workspace-subnavigation[aria-label="Household tools"] {

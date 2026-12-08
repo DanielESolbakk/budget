@@ -80,6 +80,8 @@ Story #402 is blocked by #634 and depends on the delivered currency contract and
 
 The existing F9.2 Feature (#264) owns mortgage evidence and repayment scenarios. Its first bank-import slice is Story #539 with Unit #541, Integration #543, and Playwright #544. Later refresh, reconciliation, calculator, and reporting work remains with its separately planned Stories; household forecast consumers stay with their existing owners.
 
+Story #654 extends reviewed imports with a local loan-details PDF, one-at-a-time file selection, and explicit non-overwriting partial loan terms. Unit #655, Integration #656, and Playwright #657 own the associated tests. Preserve field provenance, backup/restore, and evidence lifecycle; unknown terms and actual balances remain unknown.
+
 Keep mortgage HTML parsing within deterministic file, character, element, and depth limits exercised by tests. These limits are input-safety guardrails, not device-performance claims. Do not add timed mortgage benchmarks or runner-profile requirements to this Story; profiling requires a separately approved task if a concrete performance problem emerges.
 
 Retain an explicitly labeled unsupported loan-product type as partial source evidence, without deriving a repayment model from it. The additive evidence shape is included in snapshot v17, while v16 snapshots remain restorable.

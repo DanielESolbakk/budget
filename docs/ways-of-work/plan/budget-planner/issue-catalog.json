@@ -546,6 +546,30 @@
       "type": "test",
       "title": "Playwright coverage for importing verified Rogaland mortgage evidence",
       "parentKeys": ["S9.2.4"]
+    },
+    {
+      "key": "S9.2.10",
+      "type": "story",
+      "title": "Review and save available mortgage terms from bank files",
+      "parentKeys": ["F9.2"]
+    },
+    {
+      "key": "T9.2.10.1",
+      "type": "test",
+      "title": "Unit coverage for reviewed mortgage terms and PDF parsing",
+      "parentKeys": ["S9.2.10"]
+    },
+    {
+      "key": "T9.2.10.2",
+      "type": "test",
+      "title": "Integration coverage for reviewed mortgage term persistence",
+      "parentKeys": ["S9.2.10"]
+    },
+    {
+      "key": "T9.2.10.3",
+      "type": "test",
+      "title": "Playwright coverage for reviewing and saving mortgage terms",
+      "parentKeys": ["S9.2.10"]
     }
   ]
 }

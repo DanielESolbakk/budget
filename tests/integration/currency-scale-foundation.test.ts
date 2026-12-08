@@ -13,7 +13,7 @@ import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlit
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 
 describe("currency-scale database boundary", () => {
-  it("reopens the previous amounts and undo history after a failed version 27 restore", () => {
+  it("reopens the previous amounts and undo history after a failed version 28 restore", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-currency-restore-failure-"));
     const dbPath = join(directory, "ledger.sqlite");
     const snapshotPath = join(directory, "backup.json");
@@ -146,7 +146,7 @@ describe("currency-scale database boundary", () => {
       expect(before.transactions).toEqual(expect.arrayContaining(transactions));
       createBackupSnapshot({ ...before, outputPath: snapshotPath });
       const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as { metadata: { version: string } };
-      expect(snapshot.metadata.version).toBe("27");
+      expect(snapshot.metadata.version).toBe("28");
       const recovered = restoreBackupSnapshot({ snapshotPath });
       restored = createLocalLedgerDatabase({ dbPath: restoredPath });
       restored.replaceLedgerSnapshotData(recovered);

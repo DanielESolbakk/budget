@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { test, expect } from "./fixtures/electron.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
 import type { BudgetApi } from "../../src/renderer/preload.js";
+import { createSyntheticPdfWithText } from "../helpers/createSyntheticPdf.js";
 
 function getRecord(value: unknown, name: string): Record<string, unknown> {
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -89,11 +90,11 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
     exact: true,
   });
   await expect(importPanel.getByText(
-    "Select the saved loan-details page, repayment-plan page, or both. A single supported page can be reviewed as partial evidence.",
+    "Choose a loan-details PDF or HTML page, a repayment-plan HTML page, or both. One supported file can be reviewed as partial evidence.",
     { exact: true }
   )).toBeVisible();
   const chooseFilesButton = importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   });
   await expect(chooseFilesButton).toBeEnabled();
@@ -257,7 +258,7 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
     name: "Mortgage evidence import for Rogaland mortgage",
     exact: true,
   }).getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const replayPreview = window.getByRole("region", {
@@ -349,7 +350,7 @@ test("requires review when the payoff month has a nonzero projected balance", as
     name: "Mortgage evidence import for Payoff review",
     exact: true,
   });
-  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await panel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   const preview = window.getByRole("region", {
     name: "Mortgage evidence preview for Payoff review",
     exact: true,
@@ -412,7 +413,7 @@ test("requires disclosure before confirming an identity check from another insta
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   let preview = window.getByRole("region", {
@@ -467,7 +468,7 @@ test("requires disclosure before confirming an identity check from another insta
     process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(paths);
   }, filePaths);
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   preview = window.getByRole("region", {
@@ -585,7 +586,7 @@ test("shows full-year monthly sums beside the annual mortgage summary", async ({
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
 
@@ -651,7 +652,7 @@ test("uses saved currency only after confirming the sanitized Rogaland bank layo
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const preview = window.getByRole("region", {
@@ -732,7 +733,7 @@ test("shows and requires review of an unsupported source loan type", async ({
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const preview = window.getByRole("region", {
@@ -764,6 +765,72 @@ test("shows and requires review of an unsupported source loan type", async ({
     .toBeVisible();
 });
 
+test("adds a loan-details PDF after reviewing a repayment-plan HTML", async ({
+  appShell,
+  electronApp,
+  window,
+}, testInfo) => {
+  const detailsPath = testInfo.outputPath("loan-details.pdf");
+  writeFileSync(detailsPath, createSyntheticPdfWithText([
+    "Rogaland Sparebank",
+    "Lånedetaljer",
+    "Nominell rente",
+    "5,25 %",
+    "Opprinnelig lånebeløp -100 000,00",
+    "Nedbetalt dato August 2051",
+  ].join("\n")));
+  const schedulePath = join(
+    process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-11-mortgage-schedule.html"
+  );
+  await electronApp.evaluate((_, path: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([path]);
+  }, schedulePath);
+  await appShell.openWorkspace("Loans");
+  await window.getByRole("button", { name: "Import loan from file", exact: true }).click();
+  const panel = window.getByRole("region", { name: "Import loan from file", exact: true });
+  await panel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
+  const setup = panel.getByRole("group", { name: "Name your loan" });
+  await setup.getByLabel("Loan label", { exact: true }).fill("Synthetic mortgage");
+  await setup.getByLabel("Currency code", { exact: true }).fill("NOK");
+  await setup.getByRole("button", { name: "Review imported loan", exact: true }).click();
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Synthetic mortgage", exact: true,
+  });
+  await expect(preview).toContainText("Loan details: not included");
+  await electronApp.evaluate((_, path: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([path]);
+  }, detailsPath);
+  await preview.getByRole("button", { name: "Add another file", exact: true }).click();
+  await expect(preview).toContainText("Loan details: found");
+  await expect(preview).toContainText("5,25 %");
+  await preview.getByRole("button", { name: "Confirm files for Synthetic mortgage", exact: true }).click();
+  await preview.getByRole("checkbox", {
+    name: "Import only the verified figures; leave the rest unknown.", exact: true,
+  }).check();
+  await preview.getByRole("button", { name: "Import loan", exact: true }).click();
+  const saved = window.getByRole("region", {
+    name: "Bank information for Synthetic mortgage", exact: true,
+  });
+  await expect(saved).toContainText("5,25 %");
+  await expect(saved).toContainText("100 000");
+  await expect(saved).toContainText("No actual balance was added");
+  const selections = saved.getByRole("group", { name: "Save reviewed loan details", exact: true });
+  const principalChoice = selections.getByRole("checkbox", { name: "Original loan amount", exact: true });
+  await principalChoice.focus();
+  await window.keyboard.press("Space");
+  await expect(principalChoice).toBeChecked();
+  await selections.getByRole("button", { name: "Save selected loan details", exact: true }).click();
+  const loanDetails = window.getByRole("region", {
+    name: "Saved loan details for Synthetic mortgage", exact: true,
+  });
+  await expect(loanDetails).toContainText("100 000");
+  await expect(loanDetails).toContainText("Nominal interest rate: Not saved");
+  await selections.getByRole("checkbox", { name: "Nominal interest rate", exact: true }).check();
+  await selections.getByRole("button", { name: "Save selected loan details", exact: true }).click();
+  await expect(loanDetails).toContainText("5,25");
+});
+
 test("imports a loan file before asking for setup and creates the loan only on acceptance", async ({
   appShell,
   electronApp,
@@ -790,7 +857,7 @@ test("imports a loan file before asking for setup and creates the loan only on a
   }).click();
   await expect(importPanel.getByLabel("Loan label", { exact: true })).toHaveCount(0);
   const chooseFilesButton = importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   });
   await expect(chooseFilesButton).toBeEnabled();
@@ -848,6 +915,14 @@ test("imports a loan file before asking for setup and creates the loan only on a
   await expect(sourceOnlySection).toContainText("Rogaland mortgage");
   await expect(sourceOnlySection)
     .toContainText("No actual balance or complete loan terms are recorded.");
+  const savedBankInformation = sourceOnlySection.getByRole("region", {
+    name: "Bank information for Rogaland mortgage",
+    exact: true,
+  });
+  await expect(savedBankInformation).toContainText("Original loan amount");
+  await expect(savedBankInformation).toContainText("100 000");
+  await expect(savedBankInformation).toContainText("Nominal interest rate");
+  await expect(savedBankInformation).toContainText("Not supplied");
   const acceptedEvidence = await window.evaluate(() => (
     globalThis as typeof globalThis & { budgetApi: BudgetApi }
   ).budgetApi.mortgageImport.listEvidenceSummaries());
@@ -910,7 +985,7 @@ test("reviews saved bank pages together while keeping unverifiable periods out o
   ]);
   await window.getByRole("button", { name: "Import loan from file", exact: true }).click();
   const panel = window.getByRole("region", { name: "Import loan from file", exact: true });
-  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await panel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   await panel.getByLabel("Loan label", { exact: true }).fill("Saved bank mortgage");
   await panel.getByLabel("Currency code", { exact: true }).fill("NOK");
   await panel.getByRole("button", { name: "Review imported loan", exact: true }).click();
@@ -983,7 +1058,7 @@ test("canceling a mortgage preview does not persist evidence or change the loan"
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const preview = window.getByRole("region", {
@@ -1046,7 +1121,7 @@ test("canceling while mortgage evidence is being read stops the pending preview"
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const cancelReadButton = importPanel.getByRole("button", {
@@ -1097,7 +1172,7 @@ test("canceling a first-import read allows a fresh file selection", async ({
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   await expect(importPanel.getByRole("button", {
@@ -1109,7 +1184,7 @@ test("canceling a first-import read allows a fresh file selection", async ({
     name: "Cancel reading mortgage evidence", exact: true,
   }).click();
   const chooseFilesButton = importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   });
   await expect(chooseFilesButton).toBeEnabled();
@@ -1158,7 +1233,7 @@ test("unsupported HTML cannot create an incomplete loan", async ({
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   await expect(importPanel.getByRole("alert"))
@@ -1245,7 +1320,7 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   }).click();
   await setMortgageFile(originalPath);
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
 
@@ -1310,7 +1385,7 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
 
   await setMortgageFile(reorderedPath);
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   preview = window.getByRole("region", {
@@ -1341,7 +1416,7 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   ]), "utf8");
   await setMortgageFile(incompatiblePath);
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   preview = window.getByRole("region", {
@@ -1392,7 +1467,7 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   ]), "utf8");
   await setMortgageFile(stalePath);
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   preview = window.getByRole("region", {

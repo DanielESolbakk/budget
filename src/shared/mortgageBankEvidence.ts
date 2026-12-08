@@ -197,6 +197,13 @@ export interface MortgageEvidenceDocumentVersion {
   readonly identityFingerprint?: MortgageEvidenceIdentityFingerprint;
 }
 
+export interface SaveReviewedMortgageTermsRequest {
+  readonly loanId: string;
+  readonly sourceVersionId: string;
+  readonly expectedReviewRevision: string;
+  readonly fields: readonly ("originalPrincipalMinor" | "nominalAnnualRateBasisPoints")[];
+}
+
 export interface MortgageEvidenceVersion {
   readonly id: string;
   readonly loanId: string;
@@ -464,6 +471,7 @@ export interface MortgageEvidenceAcceptanceSummary {
   readonly loanId: string;
   readonly versionNumber: number;
   readonly isActive: boolean;
+  readonly reviewedTermsRevision?: string;
   /** Source-period identities, not evidence that an obligation is payable or settled. */
   readonly monthlyObligationIdentities: readonly {
     readonly loanId: string;
@@ -473,6 +481,8 @@ export interface MortgageEvidenceAcceptanceSummary {
   readonly sourceAsOfDateIso: string | null;
   readonly importedAtIso: string;
   readonly documentRoles: readonly Exclude<MortgageSourceRole, "unknown">[];
+  readonly documents: readonly MortgageBankImportPreviewDocument[];
+  readonly excludedSchedulePeriodKeys: readonly string[];
   readonly attachment: MortgageDocumentPairingResult;
   readonly termDifferenceCount: number;
   readonly termDifferencesAcknowledged: boolean;

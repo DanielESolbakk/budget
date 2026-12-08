@@ -1,10 +1,13 @@
 import { isIsoCalendarDate } from "./date/calendarDate.js";
 import { isCurrencyCode } from "./types.js";
+import type { MortgageDetailFieldEvidence } from "../shared/mortgageBankEvidence.js";
 import type {
   LoanBalanceInput,
   LoanPaymentFrequency,
   LoanRecordInput,
   SourceOnlyLoanRecordInput,
+  ReviewedMortgageTermField,
+  ReviewedMortgageTerms,
 } from "./types.js";
 
 const PAYMENT_FREQUENCIES: readonly LoanPaymentFrequency[] = [
@@ -34,6 +37,34 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isPaymentFrequency(value: unknown): value is LoanPaymentFrequency {
   return PAYMENT_FREQUENCIES.some((frequency) => frequency === value);
+}
+
+export function selectReviewedMortgageTerms(
+  fields: readonly MortgageDetailFieldEvidence[],
+  sourceVersionId: string,
+  selected: readonly ReviewedMortgageTermField[]
+): ReviewedMortgageTerms {
+  if (!sourceVersionId || selected.length === 0 || new Set(selected).size !== selected.length) {
+    throw new Error("Select at least one distinct field from a saved source.");
+  }
+  const result: ReviewedMortgageTerms = {};
+  for (const field of selected) {
+    const matches = fields.filter((evidence) => evidence.field === field);
+    if (matches.length > 1) throw new Error(`The ${field} source value is ambiguous.`);
+    const evidence = matches[0];
+    let value: number | null = null;
+    if (evidence?.field === "originalPrincipalMinor") {
+      value = evidence.amountMinor === null ? null : Math.abs(evidence.amountMinor);
+    } else if (evidence?.field === "nominalAnnualRateBasisPoints") {
+      value = evidence.valueBasisPoints;
+    }
+    if (value === null || !Number.isSafeInteger(value) ||
+      (field === "originalPrincipalMinor" ? value <= 0 : value < 0 || value > 10_000)) {
+      throw new Error(`The ${field} source value is unavailable or invalid.`);
+    }
+    result[field] = { value, sourceVersionId };
+  }
+  return result;
 }
 
 export function validateLoanRecordInput(

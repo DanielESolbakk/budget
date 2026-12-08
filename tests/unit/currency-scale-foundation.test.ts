@@ -25,7 +25,7 @@ describe("currency-scale validation", () => {
 });
 
 describe("currency-scale snapshot boundary", () => {
-  it("accepts version 27 and rejects unsupported version 28 snapshots", () => {
+  it("accepts native-scale versions 27 and 28 and rejects unsupported version 29 snapshots", () => {
     const snapshot = buildBackupSnapshot({
       household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
       accounts: [{ id: "acc", householdId: "hh", name: "Current", currencyCode: "NOK" }],
@@ -35,13 +35,15 @@ describe("currency-scale snapshot boundary", () => {
       createdAtIso: "2026-05-01T00:00:00Z",
     });
 
-    expect(snapshot.metadata.version).toBe("27");
-    expect(validateBackupSnapshot(snapshot, "synthetic-v27.json")).toMatchObject({
-      metadata: { version: "27" },
+    expect(snapshot.metadata.version).toBe("28");
+    expect(validateBackupSnapshot(snapshot, "synthetic-v28.json")).toMatchObject({
+      metadata: { version: "28" },
     });
+    const previousSnapshot = { ...snapshot, metadata: { ...snapshot.metadata, version: "27" } };
+    expect(validateBackupSnapshot(previousSnapshot, "synthetic-v27.json").metadata.version).toBe("27");
 
-    const unsupportedSnapshot = { ...snapshot, metadata: { ...snapshot.metadata, version: "28" } };
-    expect(() => validateBackupSnapshot(unsupportedSnapshot, "synthetic-v28.json")).toThrow(
+    const unsupportedSnapshot = { ...snapshot, metadata: { ...snapshot.metadata, version: "29" } };
+    expect(() => validateBackupSnapshot(unsupportedSnapshot, "synthetic-v29.json")).toThrow(
       /unsupported snapshot version/i
     );
   });

@@ -79,7 +79,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   const panel = window.getByRole("region", {
     name: "Mortgage evidence import for Payment review mortgage", exact: true,
   });
-  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await panel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   const importPreview = window.getByRole("region", {
     name: "Mortgage evidence preview for Payment review mortgage", exact: true,
   });
@@ -231,7 +231,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   }, refreshPath);
   const importButton = loan.getByRole("button", { name: "Import mortgage evidence", exact: true });
   if (await importButton.isVisible()) await importButton.click();
-  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await panel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   await importPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
   await importPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(importPreview).toBeHidden();
@@ -369,7 +369,7 @@ test("shows split mortgage debits for review without recording an allocation", a
   const importPanel = window.getByRole("region", {
     name: "Mortgage evidence import for Split review mortgage", exact: true,
   });
-  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await importPanel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   const importPreview = window.getByRole("region", {
     name: "Mortgage evidence preview for Split review mortgage", exact: true,
   });
@@ -503,7 +503,7 @@ test("links an explicit mortgage reversal and preserves both booked transactions
   const importPanel = window.getByRole("region", {
     name: "Mortgage evidence import for Reversal review mortgage", exact: true,
   });
-  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await importPanel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   const importPreview = window.getByRole("region", {
     name: "Mortgage evidence preview for Reversal review mortgage", exact: true,
   });
