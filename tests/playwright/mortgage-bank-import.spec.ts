@@ -954,7 +954,7 @@ test("imports a loan file before asking for setup and creates the loan only on a
   await expect(savedBankInformation).toContainText("Original loan amount");
   await expect(savedBankInformation).toContainText("100 000");
   await expect(savedBankInformation).toContainText("Nominal interest rate");
-  await expect(savedBankInformation).toContainText("Not supplied");
+  await expect(savedBankInformation).toContainText("Not found in these files");
   const acceptedEvidence = await window.evaluate(() => (
     globalThis as typeof globalThis & { budgetApi: BudgetApi }
   ).budgetApi.mortgageImport.listEvidenceSummaries());
@@ -1004,16 +1004,24 @@ test("reviews saved bank pages together while keeping unverifiable periods out o
   appShell,
   electronApp,
   window,
-}) => {
+}, testInfo) => {
   await window.setViewportSize({ width: 390, height: 844 });
   await window.clock.install({ time: new Date("2026-11-21T12:00:00.000Z") });
   await appShell.openWorkspace("Loans");
   const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const detailsPath = testInfo.outputPath("loan-details-with-payment.html");
+  writeFileSync(detailsPath, readFileSync(join(fixtures, "rogaland-2026-11-mortgage-details-rate-card.html"), "utf8")
+    .replace("</body>", `
+      <div class="loan-details-interest"><span class="loan-details-interest__label--small">Effektiv rente 5.75 %
+        <button>Eksempel 9.99 %</button></span></div>
+      <dl><dt>Trekkdato</dt><dd>Den 15. hver måned<button>Endre trekkdato</button></dd>
+        <dt>Terminbeløp</dt><dd>12 345,67 kr</dd></dl>
+    </body>`), "utf8");
   await electronApp.evaluate((_, paths: string[]) => {
     process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
     process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(paths);
   }, [
-    join(fixtures, "rogaland-2026-11-mortgage-details-rate-card.html"),
+    detailsPath,
     join(fixtures, "rogaland-2026-11-mortgage-schedule-bank-layout.html"),
   ]);
   await window.getByRole("button", { name: "Import loan from file", exact: true }).click();
@@ -1029,6 +1037,16 @@ test("reviews saved bank pages together while keeping unverifiable periods out o
     .toContainText("2 files read");
   const overview = preview.getByRole("region", { name: "Imported loan overview", exact: true });
   await expect(overview).toContainText("5.25 %");
+  await expect(overview).toContainText("5.75 %");
+  await expect(overview).toContainText("12 345,67 kr");
+  await expect(overview).toContainText("Den 15. hver måned");
+  await expect(overview).toContainText("Not proof of payment");
+  const paymentLines = await overview.getByText("12 345,67 kr", { exact: true }).evaluate((element) => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    return range.getClientRects().length;
+  });
+  expect(paymentLines).toBe(1);
   await expect(overview).toContainText("desember 2050");
   await expect(overview).toContainText("2 monthly instalments and 1 annual summary found");
   await expect(overview).not.toContainText("will stay excluded");
@@ -1051,6 +1069,13 @@ test("reviews saved bank pages together while keeping unverifiable periods out o
   }).check();
   await expect(importButton).toBeEnabled();
   await importButton.click();
+  const bankInformation = window.getByRole("region", {
+    name: "Bank information for Saved bank mortgage", exact: true,
+  });
+  await expect(bankInformation).toContainText("5.75 %");
+  await expect(bankInformation).toContainText("12 345,67 kr");
+  await expect(bankInformation).toContainText("Den 15. hver måned");
+  await expect(bankInformation).toContainText("not confirmed payments");
   const accepted = await window.evaluate(() => (
     globalThis as typeof globalThis & { budgetApi: BudgetApi }
   ).budgetApi.mortgageImport.listEvidenceSummaries());

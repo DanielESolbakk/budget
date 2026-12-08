@@ -17,7 +17,8 @@ function semanticDocumentKey(document: MortgageEvidenceDocumentVersion): string 
       field.field === "unsupportedProductType" ||
       ("amountMinor" in field && field.amountMinor === null) ||
       ("valueBasisPoints" in field && field.valueBasisPoints === null) ||
-      ("dateIso" in field && field.dateIso === null)
+      ("dateIso" in field && field.dateIso === null) ||
+      ("dayOfMonth" in field && field.dayOfMonth === null)
     ) ||
     parsed.scheduleRows.some((row) =>
       row.period.granularity === "unknown" ||
@@ -34,6 +35,7 @@ function semanticDocumentKey(document: MortgageEvidenceDocumentVersion): string 
     if ("amountMinor" in field) return { field: field.field, value: field.amountMinor };
     if ("valueBasisPoints" in field) return { field: field.field, value: field.valueBasisPoints };
     if ("dateIso" in field) return { field: field.field, value: field.dateIso };
+    if ("dayOfMonth" in field) return { field: field.field, value: field.dayOfMonth };
     return { field: field.field, value: field.sourceValue };
   }).map((field) => JSON.stringify(field)).sort();
   const opening = parsed.openingBalanceEvidence;
@@ -172,6 +174,19 @@ function compareDetails(
         entry.field === field ? [entry.valueBasisPoints] : []
       ));
       return values.size === 1 ? [...values][0] ?? null : null;
+    };
+    const oldValue = value(previous);
+    const newValue = value(candidate);
+    if (oldValue !== newValue) changes.push({ field, previous: oldValue, current: newValue });
+  }
+  for (const field of ["paymentAmountMinor", "paymentDayOfMonth"] as const) {
+    const value = (fields: readonly MortgageDetailFieldEvidence[]): number | null => {
+      const matches = fields.filter((entry) => entry.field === field);
+      if (matches.length !== 1) return null;
+      const entry = matches[0]!;
+      if (entry.field === "paymentAmountMinor") return entry.amountMinor;
+      if (entry.field === "paymentDayOfMonth") return entry.dayOfMonth;
+      return null;
     };
     const oldValue = value(previous);
     const newValue = value(candidate);

@@ -8,7 +8,7 @@ import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlit
 import type { CategorizationDecision } from "../../src/domain/types.js";
 
 describe("incomplete ledger schema boundary", () => {
-  it("migrates a previous ledger atomically and preserves source-only loans through reopen", () => {
+  it.each([1, 2])("migrates a generation %i ledger atomically and preserves source-only loans through reopen", (generation) => {
     const directory = mkdtempSync(join(tmpdir(), "budget-reviewed-terms-migration-"));
     const dbPath = join(directory, "ledger.sqlite");
     let ledger: ReturnType<typeof createLocalLedgerDatabase> | undefined;
@@ -27,7 +27,8 @@ describe("incomplete ledger schema boundary", () => {
       ledger.close();
       ledger = undefined;
       raw = new DatabaseSync(dbPath);
-      raw.exec("ALTER TABLE source_only_loan_records DROP COLUMN reviewed_terms_json; PRAGMA user_version = 1;");
+      if (generation === 1) raw.exec("ALTER TABLE source_only_loan_records DROP COLUMN reviewed_terms_json;");
+      raw.exec(`PRAGMA user_version = ${generation};`);
       const schema = raw.prepare(`
         SELECT type, name, tbl_name, sql FROM sqlite_schema
         WHERE type IN ('table', 'index', 'view')
@@ -51,7 +52,7 @@ describe("incomplete ledger schema boundary", () => {
       ledger.close();
       ledger = undefined;
       raw = new DatabaseSync(dbPath, { readOnly: true });
-      expect(raw.prepare("PRAGMA user_version").get()?.user_version).toBe(2);
+      expect(raw.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
       expect(raw.prepare("PRAGMA integrity_check").get()).toMatchObject({ integrity_check: "ok" });
       raw.close();
       raw = undefined;

@@ -44,6 +44,7 @@ import {
 import { isIsoCalendarDate } from "../../domain/date/calendarDate.js";
 import { selectReviewedMortgageTerms } from "../../domain/loanRecordValidation.js";
 import {
+  parseRogalandMortgagePaymentDay,
   parseRogalandMortgageSourceDate,
   validateMortgageScheduleHeaderMapping,
 } from "../../domain/import/rogalandMortgageHtml.js";
@@ -207,7 +208,8 @@ function isMortgageTermComparison(value: unknown): boolean {
 function isMortgageHtmlParseResult(
   value: unknown,
   role: unknown,
-  limits: MortgageHtmlParseLimits
+  limits: MortgageHtmlParseLimits,
+  supportsPaymentEvidence: boolean
 ): value is MortgageHtmlParseResult {
   if (
     (role !== "details" && role !== "schedule") ||
@@ -265,7 +267,9 @@ function isMortgageHtmlParseResult(
     ) {
       return false;
     }
-    if (field.field === "originalPrincipalMinor" || field.field === "remainingPrincipalMinor") {
+    if (field.field === "originalPrincipalMinor" || field.field === "remainingPrincipalMinor" ||
+        field.field === "paymentAmountMinor") {
+      if (field.field === "paymentAmountMinor" && !supportsPaymentEvidence) return false;
       return isNullableSafeInteger(field.amountMinor);
     }
     if (
@@ -276,6 +280,10 @@ function isMortgageHtmlParseResult(
     }
     if (field.field === "payoffDate") {
       return field.dateIso === parseRogalandMortgageSourceDate(field.sourceValue);
+    }
+    if (field.field === "paymentDayOfMonth") {
+      return supportsPaymentEvidence &&
+        field.dayOfMonth === parseRogalandMortgagePaymentDay(field.sourceValue);
     }
     if (field.field === "unsupportedProductType") return true;
     return false;
@@ -976,7 +984,8 @@ export function validateMortgageEvidenceVersions(
   value: unknown[],
   householdId: string,
   loanIds: Set<string>,
-  snapshotPath: string
+  snapshotPath: string,
+  supportsPaymentEvidence = true
 ): asserts value is MortgageEvidenceVersion[] {
   const versionIds = new Set<string>();
   const lastVersionByLoan = new Map<string, number>();
@@ -1046,7 +1055,7 @@ export function validateMortgageEvidenceVersions(
           document.identityFingerprint,
           parserLimits.maxElements + 1
         ) ||
-        !isMortgageHtmlParseResult(document.parsedDocument, document.role, parserLimits)
+        !isMortgageHtmlParseResult(document.parsedDocument, document.role, parserLimits, supportsPaymentEvidence)
       ) {
         invalidSnapshot(snapshotPath, "mortgage evidence documents");
       }

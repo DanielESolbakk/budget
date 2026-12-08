@@ -353,6 +353,22 @@ function displaySchedulePeriod(
   return `${row.periodLabel} ${row.period.year}`;
 }
 
+function displayBankDetail(
+  fields: readonly MortgageDetailFieldEvidence[],
+  field: MortgageDetailFieldEvidence["field"]
+): string {
+  const matches = fields.filter((entry) => entry.field === field);
+  if (matches.length === 0) return "Not found in these files";
+  if (matches.length > 1) return "Multiple values; review the bank document";
+  const entry = matches[0]!;
+  if ("amountMinor" in entry && entry.amountMinor === null ||
+      "valueBasisPoints" in entry && entry.valueBasisPoints === null ||
+      "dayOfMonth" in entry && entry.dayOfMonth === null) {
+    return "Could not be read";
+  }
+  return entry.sourceValue;
+}
+
 function MortgageSavedBankInformation({
   evidence,
   loanLabel,
@@ -368,17 +384,8 @@ function MortgageSavedBankInformation({
 }): React.JSX.Element {
   const details = evidence.documents.find((document) => document.role === "details")?.parsedDocument;
   const schedule = evidence.documents.find((document) => document.role === "schedule")?.parsedDocument;
-  function detail(field: MortgageDetailFieldEvidence["field"]): string {
-    const matches = details?.detailsFields.filter((entry) => entry.field === field) ?? [];
-    if (matches.length === 0) return "Not supplied";
-    if (matches.length > 1) return "Multiple values; review the bank document";
-    const entry = matches[0]!;
-    if ("amountMinor" in entry && entry.amountMinor === null ||
-        "valueBasisPoints" in entry && entry.valueBasisPoints === null) {
-      return "Could not be read";
-    }
-    return entry.sourceValue;
-  }
+  const fields = details?.detailsFields ?? [];
+  const detail = (field: MortgageDetailFieldEvidence["field"]) => displayBankDetail(fields, field);
   const excluded = new Set([
     ...evidence.excludedSchedulePeriodKeys,
     ...evidence.invalidatedSchedulePeriodKeys,
@@ -409,6 +416,12 @@ function MortgageSavedBankInformation({
         <div><dt>Nominal interest rate</dt><dd>{detail("nominalAnnualRateBasisPoints")}</dd></div>
         <div><dt>Effective interest rate</dt><dd>{detail("effectiveAnnualRateBasisPoints")}</dd></div>
         <div><dt>Bank&apos;s payoff information</dt><dd>{detail("payoffDate")}</dd></div>
+        {fields.some((field) => field.field === "paymentAmountMinor") && (
+          <div><dt>Bank-stated payment</dt><dd>{detail("paymentAmountMinor")}</dd></div>
+        )}
+        {fields.some((field) => field.field === "paymentDayOfMonth") && (
+          <div><dt>Bank-stated debit timing</dt><dd>{detail("paymentDayOfMonth")}</dd></div>
+        )}
         <div>
           <dt>Planned monthly payment</dt>
           <dd>{payment === undefined
@@ -651,6 +664,7 @@ function MortgageNewLoanOverview({
   const originalAmount = originalAmounts.length === 1 ? originalAmounts[0] : undefined;
   const rate = rates.length === 1 ? rates[0] : undefined;
   const payoffDate = payoffDates.length === 1 ? payoffDates[0] : undefined;
+  const fields = details?.detailsFields ?? [];
   const monthlyCount = preview.acceptedSchedulePeriodKeys.filter((period) => period.length === 7).length;
   const annualCount = preview.acceptedSchedulePeriodKeys.filter((period) => period.length === 4).length;
   const foundMonthlyCount = schedule?.scheduleRows.filter((row) => row.period.granularity === "monthly").length ?? 0;
@@ -678,6 +692,25 @@ function MortgageNewLoanOverview({
           <dd>{rate?.field === "nominalAnnualRateBasisPoints" && rate.valueBasisPoints !== null
             ? rate.sourceValue : "Not established"}</dd>
         </div>
+        {fields.some((field) => field.field === "effectiveAnnualRateBasisPoints") && (
+          <div>
+            <dt>Effective interest rate</dt>
+            <dd>{displayBankDetail(fields, "effectiveAnnualRateBasisPoints")}</dd>
+          </div>
+        )}
+        {fields.some((field) => field.field === "paymentAmountMinor") && (
+          <div>
+            <dt>Bank-stated payment</dt>
+            <dd>{displayBankDetail(fields, "paymentAmountMinor")}</dd>
+            <dd className="loan-import-figure-context">Not proof of payment; the amount may have changed.</dd>
+          </div>
+        )}
+        {fields.some((field) => field.field === "paymentDayOfMonth") && (
+          <div>
+            <dt>Bank-stated debit timing</dt>
+            <dd>{displayBankDetail(fields, "paymentDayOfMonth")}</dd>
+          </div>
+        )}
         <div>
           <dt>Bank&apos;s payoff information</dt>
           <dd>{payoffDate?.sourceValue ?? "Not supplied"}</dd>
@@ -2555,9 +2588,19 @@ export function LoanMortgageImportPanel({
                           ? "Payoff date"
                           : change.field === "nominalAnnualRateBasisPoints"
                             ? "Nominal annual rate"
-                            : "Effective annual rate";
+                            : change.field === "effectiveAnnualRateBasisPoints"
+                              ? "Effective annual rate"
+                              : change.field === "paymentAmountMinor"
+                                ? "Bank-stated payment"
+                                : "Bank-stated debit day";
                         const display = (value: string | number | null): string =>
-                          value === null ? "unknown" : typeof value === "number" ? `${value / 100}%` : value;
+                          value === null ? "unknown"
+                            : typeof value === "string" ? value
+                              : change.field === "paymentAmountMinor"
+                                ? formatEvidenceAmount(value, loanCurrencyCode ?? null)
+                                : change.field === "paymentDayOfMonth"
+                                  ? String(value)
+                                  : `${value / 100}%`;
                         return (
                           <li key={change.field}>
                             {label}: {display(change.previous)} → {display(change.current)}

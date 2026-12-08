@@ -92,7 +92,7 @@ interface MortgageDetailFieldEvidenceBase {
 
 export type MortgageDetailFieldEvidence =
   | (MortgageDetailFieldEvidenceBase & {
-      readonly field: "originalPrincipalMinor" | "remainingPrincipalMinor";
+      readonly field: "originalPrincipalMinor" | "remainingPrincipalMinor" | "paymentAmountMinor";
       readonly amountMinor: number | null;
     })
   | (MortgageDetailFieldEvidenceBase & {
@@ -102,6 +102,10 @@ export type MortgageDetailFieldEvidence =
   | (MortgageDetailFieldEvidenceBase & {
       readonly field: "payoffDate";
       readonly dateIso: string | null;
+    })
+  | (MortgageDetailFieldEvidenceBase & {
+      readonly field: "paymentDayOfMonth";
+      readonly dayOfMonth: number | null;
     })
   | (MortgageDetailFieldEvidenceBase & {
       readonly field: "unsupportedProductType";
@@ -349,6 +353,11 @@ export interface MortgageBankRefreshComparison {
   readonly detailChanges?: readonly (
     | {
         readonly field: "nominalAnnualRateBasisPoints" | "effectiveAnnualRateBasisPoints";
+        readonly previous: number | null;
+        readonly current: number | null;
+      }
+    | {
+        readonly field: "paymentAmountMinor" | "paymentDayOfMonth";
         readonly previous: number | null;
         readonly current: number | null;
       }

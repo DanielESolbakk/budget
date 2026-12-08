@@ -28,7 +28,7 @@ import type { MortgageIdentityFingerprinter } from "./mortgageIdentityFingerprin
 
 export { createMortgageIdentityFingerprinter } from "./mortgageIdentityFingerprint.js";
 
-export const ROGALAND_MORTGAGE_PARSER_VERSION = "4" as const;
+export const ROGALAND_MORTGAGE_PARSER_VERSION = "5" as const;
 
 const NORWEGIAN_AMOUNT_PATTERN = /^(-?)(\d{1,3}([ .])\d{3}(?:\3\d{3})*|\d+)(?:,(\d{1,2}))?$/;
 const IGNORED_TAGS = new Set(["aside", "footer", "header", "iframe", "nav", "noscript", "script", "style", "template"]);
@@ -57,6 +57,8 @@ const REMAINING_PRINCIPAL_LABELS = new Set([
 ]);
 const NOMINAL_RATE_LABELS = new Set(["nominell rente", "nominell arlig rente"]);
 const EFFECTIVE_RATE_LABELS = new Set(["effektiv rente", "effektiv arlig rente"]);
+const PAYMENT_AMOUNT_LABELS = new Set(["terminbelop"]);
+const PAYMENT_DAY_LABELS = new Set(["trekkdato"]);
 const PAYOFF_DATE_LABELS = new Set(["nedbetalt dato"]);
 const SCHEDULE_DUE_DATE_LABELS = new Set(["forfallsdato"]);
 const UNSUPPORTED_PRODUCT_TYPE_LABELS = new Set([
@@ -310,6 +312,12 @@ function textContent(node: HtmlNode): string {
   if ("value" in node) return node.value;
   if (isElement(node) && IGNORED_TAGS.has(node.tagName)) return "";
   return childNodes(node).map(textContent).join("");
+}
+
+function detailValueText(node: HtmlNode): string {
+  if ("value" in node) return node.value;
+  if (isElement(node) && (node.tagName === "button" || IGNORED_TAGS.has(node.tagName))) return "";
+  return childNodes(node).map(detailValueText).join("");
 }
 
 function normalizeLabel(value: string): string {
@@ -760,6 +768,8 @@ function detailFieldForLabel(label: string): MortgageDetailFieldEvidence["field"
   }
   if (NOMINAL_RATE_LABELS.has(normalized)) return "nominalAnnualRateBasisPoints";
   if (EFFECTIVE_RATE_LABELS.has(normalized)) return "effectiveAnnualRateBasisPoints";
+  if (PAYMENT_AMOUNT_LABELS.has(normalized)) return "paymentAmountMinor";
+  if (PAYMENT_DAY_LABELS.has(normalized)) return "paymentDayOfMonth";
   if (PAYOFF_DATE_LABELS.has(normalized)) return "payoffDate";
   if (UNSUPPORTED_PRODUCT_TYPE_LABELS.has(normalized)) return "unsupportedProductType";
   return null;
@@ -771,6 +781,12 @@ function parseRateBasisPoints(value: string): number | null {
   return rate === undefined || !/^-?\d+(?:[.,]\d{1,2})?$/.test(rate)
     ? null
     : parseRogalandMortgageMinorUnits(rate.replace(".", ","));
+}
+
+export function parseRogalandMortgagePaymentDay(value: string): number | null {
+  const match = /^den\s+(\d{1,2})\.\s+hver\s+måned$/iu.exec(value.trim());
+  const day = match === null ? null : Number(match[1]);
+  return day !== null && day >= 1 && day <= 31 ? day : null;
 }
 
 function collectDetailsPairs(document: HtmlNode): { sourceLabel: string; sourceValue: string }[] {
@@ -803,7 +819,7 @@ function collectDetailsPairs(document: HtmlNode): { sourceLabel: string; sourceV
       if (definition !== undefined && isElement(definition) && definition.tagName === "dd") {
         pairs.push({
           sourceLabel: textContent(term).trim(),
-          sourceValue: textContent(definition).trim(),
+          sourceValue: detailValueText(definition).trim(),
         });
       }
     }
@@ -820,6 +836,17 @@ function collectDetailsPairs(document: HtmlNode): { sourceLabel: string; sourceV
       if (value?.tagName !== "span") continue;
       pairs.push({ sourceLabel, sourceValue: textContent(value).trim() });
     }
+  }
+  for (const label of collectElements(document, (element) =>
+    element.tagName === "span" &&
+    element.attrs.some((attribute) => attribute.name === "class" &&
+      attribute.value.split(/\s+/u).includes("loan-details-interest__label--small"))
+  )) {
+    const directText = childNodes(label)
+      .filter((child) => "value" in child)
+      .map(textContent).join("").trim();
+    const match = /^(Effektiv rente)\s+(.+)$/iu.exec(directText);
+    if (match !== null) pairs.push({ sourceLabel: match[1]!, sourceValue: match[2]! });
   }
   return pairs;
 }
@@ -916,6 +943,15 @@ function parseDetails(
       }
       continue;
     }
+    if (field === "paymentDayOfMonth") {
+      detailsFields.push({
+        field,
+        dayOfMonth: parseRogalandMortgagePaymentDay(sourceValue),
+        sourceLabel,
+        sourceValue,
+      });
+      continue;
+    }
     if (field === "unsupportedProductType") {
       detailsFields.push({ field, sourceLabel, sourceValue });
       continue;
@@ -924,6 +960,13 @@ function parseDetails(
       detailsFields.push({
         field,
         valueBasisPoints: parseRateBasisPoints(sourceValue),
+        sourceLabel,
+        sourceValue,
+      });
+    } else if (field === "paymentAmountMinor") {
+      detailsFields.push({
+        field,
+        amountMinor: parseRogalandMortgageMinorUnits(sourceValue),
         sourceLabel,
         sourceValue,
       });
@@ -958,6 +1001,7 @@ function parseDetails(
   const hasUnknownValue = detailsFields.some((field) => {
     if (field.field === "unsupportedProductType") return true;
     if (field.field === "payoffDate") return field.dateIso === null;
+    if (field.field === "paymentDayOfMonth") return field.dayOfMonth === null;
     return "amountMinor" in field ? field.amountMinor === null : field.valueBasisPoints === null;
   });
   const parseStatus = hasDuplicateField || hasUnknownValue || identityEvidence.conflicts.length > 0 ||

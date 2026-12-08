@@ -1146,11 +1146,8 @@
 
 @media (max-width: 680px) {
   .loan-import-overview-figures {
+    grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
-  }
-
-  .loan-import-overview-figures > div:last-child {
-    grid-column: 1 / -1;
   }
 
   .workspace-subnavigation[aria-label="Household tools"] {

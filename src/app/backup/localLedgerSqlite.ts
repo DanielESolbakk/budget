@@ -63,8 +63,8 @@ function defaultLocalDatabasePath(): string {
 }
 
 const LEDGER_APPLICATION_ID = 0x42554447;
-const LEDGER_GENERATION = 2;
-const PREVIOUS_LEDGER_GENERATION = 1;
+const LEDGER_GENERATION = 3;
+const PREVIOUS_LEDGER_GENERATIONS = [1, 2];
 const INCOMPATIBLE_LEDGER_MESSAGE =
   "Incompatible or unsupported ledger database format. The existing file was not modified. " +
   "To start fresh, choose a different database path or move the existing file yourself.";
@@ -86,7 +86,7 @@ function assertCompatibleLedger(db: DatabaseSync): void {
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'ledger_format'"
   ).get();
   if (applicationId !== LEDGER_APPLICATION_ID ||
-      (generation !== LEDGER_GENERATION && generation !== PREVIOUS_LEDGER_GENERATION) ||
+      (generation !== LEDGER_GENERATION && !PREVIOUS_LEDGER_GENERATIONS.includes(Number(generation))) ||
       formatTable === undefined) {
     throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
   }
@@ -437,7 +437,7 @@ export function createLocalLedgerDatabase(
         const columns = db.prepare("PRAGMA table_info(source_only_loan_records)").all();
         const generation = db.prepare("PRAGMA user_version").get()?.user_version;
         const hasReviewedTerms = columns.some((column) => column.name === "reviewed_terms_json");
-        if (generation === LEDGER_GENERATION && !hasReviewedTerms) {
+        if (generation !== 1 && !hasReviewedTerms) {
           throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
         }
         if (!hasReviewedTerms) {
