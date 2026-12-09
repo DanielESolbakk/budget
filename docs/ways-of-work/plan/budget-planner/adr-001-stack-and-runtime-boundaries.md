@@ -10,7 +10,13 @@ Accepted
 
 ## Context
 
-Budget Planner is a Windows-first desktop product for one local household user. The first release must support digital PDF statements, CSV import, and manual transaction entry while keeping transaction content on-device by default.
+Budget is a Windows-first desktop household-finance suite for one local household
+user. Budgeting is the core first product slice and must support digital PDF
+statements, CSV import, and manual transaction entry while keeping transaction
+content on-device by default. The separate
+[suite and truth-boundary decision](adr-003-household-finance-suite-boundaries.md)
+governs how asset, liability, mortgage-evidence, and planning capabilities fit
+without changing this runtime stack.
 
 The repository is LLM-developer-first, so the architecture must reduce ambiguity and encourage deterministic implementation and testability.
 

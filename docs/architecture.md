@@ -6,6 +6,12 @@ in the README is generated independently and may not reflect these corrections.
 The [application and renderer boundaries](../README.md#application-and-renderer-boundaries)
 document the authoritative rules.
 
+The product-level capability, ownership, and financial-truth boundaries are
+defined by
+[ADR-003](ways-of-work/plan/budget-planner/adr-003-household-finance-suite-boundaries.md).
+This diagram is a runtime view; it does not imply that every represented or
+planned capability belongs to one release.
+
 ```mermaid
 flowchart TD
 

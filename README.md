@@ -1,6 +1,9 @@
-# Budget Planner
+# Budget
 
-Windows-first, local-first budget planning software for a household user managing multiple accounts on one machine.
+**Budget** is a Windows-first, local-first household-finance suite for one
+household user managing multiple accounts on one machine. Budgeting is the
+primary entry point; the product also has explicit domains for household
+assets, liabilities, mortgage evidence, and recovery.
 
 ## Getting Started
 
@@ -214,18 +217,21 @@ symlink equivalence. Safe minor-unit addition guards the sum while callers own
 input validation and error messages. Digital PDF extraction uses `pdfjs-dist`;
 the unused `pdf-parse` and font packages are not runtime dependencies.
 
-This project is building a desktop application that:
+Budget is a local-first household-finance suite whose core product is
+budgeting. It:
 
 - runs locally with a graphical user interface
 - keeps transaction content on-device by default
 - supports digital PDF bank statements, CSV imports, and manual transaction entry
 - categorizes transactions using merchant normalization and deterministic rules before any smarter local automation is introduced
 - provides budgeting, forecasting, search, review, backup, and export workflows
+- keeps ledger transactions, bank projections, imported mortgage evidence, and manually recorded valuations as distinct sources of financial truth
 
 ## Current Direction
 
 - Stack: Electron, React, TypeScript, and SQLite
-- Scope: one local household user managing multiple accounts
+- Product boundary: one local household user managing multiple accounts through budgeting, household registries, mortgage evidence, and data-safety workflows
+- Release boundary: product positioning does not make every planned suite feature part of one release; Epic/Feature/Story planning and readiness still govern delivery
 - Import model: digital text PDFs, CSVs, and manual entry first
 - Categorization strategy: rules-first with confidence scoring and review flows
 - Privacy model: no bank APIs, no cloud processing of transaction content, no telemetry by default

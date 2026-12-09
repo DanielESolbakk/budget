@@ -1,8 +1,14 @@
-# Budget Planner Technical Breakdown
+# Budget Technical Breakdown
 
 ## Architecture Summary
 
-The application uses Electron for the desktop shell, React for the renderer, TypeScript for application code, and SQLite for local persistence. The Electron main process and service layer own business logic. The renderer is limited to presentation and user interaction.
+Budget uses Electron for the desktop shell, React for the renderer, TypeScript
+for application code, and SQLite for local persistence. It is a modular
+monolith for a local-first household-finance suite: household ledger, planning,
+registry, mortgage-evidence, and data-safety capabilities share infrastructure
+but retain separate source-of-truth contracts. The Electron main process and
+service layer own business logic. The renderer is limited to presentation and
+user interaction.
 
 ## Runtime Boundaries
 

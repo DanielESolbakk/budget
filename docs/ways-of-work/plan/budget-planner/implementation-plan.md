@@ -1,4 +1,4 @@
-# Budget Planner Implementation Plan
+# Budget Implementation Plan
 
 ## Objective
 
