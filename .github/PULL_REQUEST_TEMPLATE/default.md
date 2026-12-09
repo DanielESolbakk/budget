@@ -65,6 +65,12 @@ Follow-up risk issue: #
 
 ## Test Evidence
 
+<!--
+For Playwright coverage changes from an audit, record the scoped guarantee,
+decision, surviving assertions, exact commands and fault results, timing
+limits, and when the decision should be revisited.
+-->
+
 Commands run and passing:
 
 - [ ] npm run lint
