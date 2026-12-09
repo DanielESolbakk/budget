@@ -281,6 +281,10 @@ Historical versions 1-12 remain readable with their existing capabilities; resto
 
 ## Architecture at a glance
 
+Start with the [capability map](docs/capability-map.md) for product boundaries,
+record ownership, and dependencies. The diagram below is a generated technical
+overview.
+
 [![Architecture diagram of danielesolbakk/budget](https://gitdiagram.com/danielesolbakk/budget/diagram.png)](https://gitdiagram.com/danielesolbakk/budget?utm_source=readme&utm_medium=picture)
 
 This generated diagram is an overview, not the source of truth for runtime
