@@ -11,6 +11,8 @@ defined by
 [ADR-003](ways-of-work/plan/budget-planner/adr-003-household-finance-suite-boundaries.md).
 This diagram is a runtime view; it does not imply that every represented or
 planned capability belongs to one release.
+For the product view, see the [capability map](capability-map.md), which
+shows who owns financial records, who uses them, and what recovery preserves.
 
 ```mermaid
 flowchart TD
