@@ -1,4 +1,4 @@
-# Budget Planner Issues Checklist
+# Budget Issues Checklist
 
 ## Pre-Creation Checklist
 
