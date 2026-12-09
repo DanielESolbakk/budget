@@ -43,8 +43,10 @@ different sources of truth into one ledger model.
 
 - **Primary job:** help one household understand cashflow, category targets,
   and near-term planning from a local, reviewable transaction ledger.
-- **Suite job:** preserve a broader view of household assets, liabilities, and
-  mortgage evidence without weakening the ledger's provenance rules.
+- **Suite job:** support household net worth through asset and liability records,
+  dated valuations, and mortgage evidence without weakening the ledger's
+  provenance rules. Net-worth forecasting and offline value refresh require
+  separate approval and readiness; neither is a first-release commitment.
 - **Brand:** Budget remains the product name; "household-finance suite"
   describes its scope rather than a rename.
 - **Deployment:** one local desktop user on one machine, with no baseline cloud
@@ -155,7 +157,7 @@ defines the capability and record-authority rules used by this PRD.
 - Existing manual corrections and user-owned loan associations are preserved. Conflicts show both values and provenance and do not overwrite disputed fields.
 - Import preview distinguishes source-as-of dates from import time and shows coverage, limitations, and source-linked checkpoints before revision-checked acceptance.
 
-## Truth And Lifecycle Boundaries
+### Truth And Lifecycle Boundaries
 
 - A transaction is booked or manually entered financial activity associated
   with the ledger and its import or correction provenance.
@@ -165,8 +167,9 @@ defines the capability and record-authority rules used by this PRD.
   activity without rewriting either source.
 - A valuation snapshot is a user-entered amount and effective date for an asset;
   it is not a live quote, transaction, or legal ownership record.
-- A forecast or target is derived planning state. It can consume authoritative
-  records but must remain distinguishable from those records.
+- A budget target is a user-set planning input compared with actuals.
+  A calculated forecast is derived from records and assumptions. Neither
+  represents booked activity or an actual balance.
 - A backup snapshot preserves each record type and its relationships. A
   restored view must rehydrate runtime state from the same authoritative
   ledger, not continue using pre-restore values.

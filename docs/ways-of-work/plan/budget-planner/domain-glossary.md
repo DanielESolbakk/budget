@@ -14,7 +14,7 @@ Use these terms consistently in planning docs, code, tests, and issue templates.
 | merchant alias | A normalized merchant representation used to map raw merchant text to stable names. | Supports deterministic categorization. |
 | categorization rule | A deterministic rule that maps transaction signals to categories and confidence. | Refined by user corrections. |
 | import job | A tracked import execution for CSV, PDF, or manual batch activity. | Must include status and provenance metadata. |
-| budget target | A planned amount for a category within a time period, typically monthly. | Compared against actuals. |
+| budget target | A user-set amount for a category within a time period, typically monthly. | A planning input compared against actuals, not a calculated forecast. |
 | forecast assumption | An explicit input used by forecasting logic, such as recurring amounts or growth assumptions. | Must remain auditable. |
 | backup snapshot | A user-initiated exportable backup of local household-finance records for recovery. | Must preserve record-class distinctions and avoid vendor lock-in. |
 | actual balance checkpoint | A user- or source-confirmed balance measurement recorded for a liability or account context. | It is not inferred from a bank repayment plan. |

@@ -55,7 +55,7 @@ The suite has these bounded domains:
 | --- | --- |
 | Household ledger | Households, accounts, booked/manual transactions, import provenance, categorization, corrections, and review |
 | Budgeting and planning | Category targets, recurring commitments, assumptions, reporting periods, and calculated forecasts |
-| Household registry | Manual asset, liability, property, loan, holding, valuation, and change records |
+| Household registry | Manual asset, liability, property, loan, holding, valuation, and change records that support household net worth |
 | Mortgage evidence | Inert source documents, parsed lender evidence, bank-plan versions, schedule periods, obligations, and payment decisions |
 | Data safety | Backup, restore, transaction export, schema compatibility, and portable record recovery |
 
@@ -72,7 +72,9 @@ The following record classes are not interchangeable:
 - A mortgage payment decision associates evidence with reviewed transaction
   activity without rewriting either source.
 - A manually entered valuation is a dated household record, not a live quote.
-- A forecast or target is derived planning state.
+- A budget target is a user-set planning input, not a calculated result.
+- A calculated forecast is derived from records and assumptions, not a booked
+  transaction or an actual balance.
 - A backup snapshot preserves records and provenance; restore rehydrates
   authoritative state rather than merging it with stale runtime values.
 
