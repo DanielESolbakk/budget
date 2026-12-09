@@ -64,6 +64,9 @@ including their effective dates and provenance, in the household snapshot.
 
 ## Keeping the map current
 
+See the [architecture risk register](architecture-risks.md) for current
+checks, coverage limits, and containment criteria at these boundaries.
+
 - Update it when a change adds a capability dependency, moves record authority,
   or changes which records survive backup and restore. Routine file movement
   needs link maintenance, not a new domain.
