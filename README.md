@@ -273,6 +273,14 @@ Historical versions 1-12 remain readable with their existing capabilities; resto
 - Planning and policy source of truth for AI work lives in plan and repository AI instructions.
   Learn more: [plan.md](plan.md), [.github/copilot-instructions.md](.github/copilot-instructions.md), [.github/instructions/style.instructions.md](.github/instructions/style.instructions.md), [.github/instructions/planning.instructions.md](.github/instructions/planning.instructions.md), [.github/instructions/testing.instructions.md](.github/instructions/testing.instructions.md), [.github/instructions/playwright.instructions.md](.github/instructions/playwright.instructions.md)
 
+## Architecture at a glance
+
+[![Architecture diagram of danielesolbakk/budget](https://gitdiagram.com/danielesolbakk/budget/diagram.png)](https://gitdiagram.com/danielesolbakk/budget?utm_source=readme&utm_medium=picture)
+
+This generated diagram is an overview, not the source of truth for runtime
+boundaries. See the [maintained architecture diagram and notes](docs/architecture.md)
+and the boundary details below.
+
 ## Application and renderer boundaries
 
 - [Shared modules](src/shared/) own pure household setup validation, spendable-cash request types, and deterministic dashboard contracts/composition. They do not load Electron, files, or SQLite. The old application setup/dashboard entry points re-export these contracts for compatibility; setup validation retains a single error-class identity.
