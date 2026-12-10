@@ -19,13 +19,18 @@ Audit a guarantee, not a file. A passing replacement and similar test names do n
 | Objective | Evidence |
 | --- | --- |
 | Coverage placement | Trace the starting state, production path, exact assertion, and failure consequence. Compare only plausible replacements. Classify assertions as duplicate, deliberate overlap, or unique to the runtime. |
-| Reliability | Start with the observed failure signature. Trace its cause and verify the replacement avoids the implicated operation. Clean repeats alone do not establish that a flake is gone. |
+| Reliability | Before editing, cite the observed failure and trace its stack or reproduction to the implicated operation. Trace the candidate's call path too: if it still reaches that operation or the path is unverified, leave reliability open. Clean repeats do not establish that a flake is gone. |
 | PR latency | Split comparable Windows runs into setup, test time, and retries. Choose a scope large enough to matter. Report job wall-clock deltas against normal variation; summed case durations are not savings. |
 
-For a move or consolidation, run the original and proposed checks unmodified by faults first. Then run both against the same credible faults, one at a time, in a disposable checkout with synthetic data. Count a detection only when the intended assertion fails; an earlier failure does not verify a later check. Remove faults and rerun the affected checks. Preserve unique runtime outcomes and get approval before removing or reducing standalone coverage. If replacement evidence is unavailable, keep coverage and state the gap.
+For a move or consolidation, list each guarantee to carry over before editing. Compare clean baselines and the same credible faults on the original and candidate, one fault at a time in a disposable checkout with synthetic data. Count only failures at the intended assertion. Reuse verified results for unchanged paths and assertions; run only missing or invalidated checks. Remove faults and rerun affected checks. Preserve unique runtime outcomes and get approval before reducing coverage. If replacement evidence is missing, keep coverage and state the gap.
 
 **Example:** For CSV re-import, break Skip to compare count and UI assertions. Separately commit an extra row while reporting success to test durable readback. Change dashboard income only after re-import to reach the final dashboard assertion. A failure on the first import does not prove the last two checks.
 
 ## Record and stop
 
-Put the guarantee, decision, surviving assertions, exact commands and fault results, timing limits, and reopening trigger in the PR's **Test Evidence**. For a read-only audit, report those fields without editing the PR unless authorized. Stop at the agreed scope. Local Copilot runs focused checks; GitHub Actions runs the configured suite. Fault trials are opt-in, not a new CI lane.
+Record separate verdicts for **coverage** and **reliability** in the PR's **Test Evidence**:
+
+- **Coverage:** Each guarantee, its surviving assertion, and `fault-verified`, `baseline-only`, or `untested`.
+- **Reliability:** Failure evidence, implicated operation, candidate call path, and `avoids the operation` or `open`. Avoiding one operation does not prove CI flake elimination.
+
+Include exact commands, results, timing limits, and when to revisit. For a read-only audit, report without editing the PR. Stop at the agreed scope. GitHub Actions runs the configured suite; fault trials are opt-in.
