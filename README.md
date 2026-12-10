@@ -256,6 +256,8 @@ Data safety also offers a separate versioned JSON export of loan records, balanc
 
 A successful restore (including undo restore) clears unsaved property, loan, and investment drafts and resets the exchange-rate views. The rate book reloads from the restored ledger; open a report again to recalculate it. Ordinary refreshes do not reset those drafts.
 
+Restore also clears unsaved recurring commitment edits and removes the previous schedule's actions until the restored schedule loads. Refreshing commitments without restoring keeps the current draft.
+
 Historical versions 1-12 remain readable with their existing capabilities; restoring them initializes default categories without inferring custom categories from old references or inventing missing undo evidence. Split allocations are validated against the household catalog rather than a fixed category list. Version 1 discards merchant rules; versions 2+ require them. Coverage/rates are required from version 3, properties from 4, loans from 6, holdings from 7, household shares from 9, and recurring collections from 10. Earlier absent registry collections normalize to empty arrays; pending observations remain optional. Snapshot and list queries deliberately retain their different ordering and household scopes, and financial data remains local.
 
 ## AI Oversight Snapshot

@@ -545,6 +545,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
             isChangingMonth={isChangingMonth}
             isRefreshing={isRefreshing}
             refreshKey={refreshCounter}
+            ledgerReplacementRevision={ledgerReplacementRevision}
             monthChangeError={monthChangeError}
             refreshError={refreshError}
             onMonthChange={handleMonthChange}
