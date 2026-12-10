@@ -1,15 +1,17 @@
 import type { RecurringCommitment } from "../../src/domain/types.js";
 import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
-import type { LedgerChannelContext } from "./context.js";
+import { assertDatabaseGeneration, type LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString, parseRecurringCommitmentInput, parseRecurringCommitmentPaymentLinkInput } from "./validation.js";
 export function registerRecurringChannels({
   ipcMain,
   assertTrustedRenderer,
+  runtimeState,
   recurringCommitmentService,
   ledgerOperationCoordinator
 }: Pick<LedgerChannelContext,
   | "ipcMain"
   | "assertTrustedRenderer"
+  | "runtimeState"
   | "recurringCommitmentService"
   | "ledgerOperationCoordinator"
 >): void {
@@ -46,8 +48,12 @@ export function registerRecurringChannels({
 
   ipcMain.handle("recurringCommitment:confirm", (event, commitmentId: unknown): Promise<RecurringCommitment> => {
     assertTrustedRenderer(event);
+    const generation = runtimeState.databaseGeneration;
     const id = parseNonEmptyString(commitmentId, "commitmentId");
-    return ledgerOperationCoordinator.runExclusive(() => recurringCommitmentService.confirm(id));
+    return ledgerOperationCoordinator.runExclusive(() => {
+      assertDatabaseGeneration(runtimeState, generation, "Review the current commitment and confirm it again.");
+      return recurringCommitmentService.confirm(id);
+    });
   });
 
   ipcMain.handle("recurringCommitment:pause", (event, commitmentId: unknown): Promise<RecurringCommitment> => {

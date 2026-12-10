@@ -373,6 +373,7 @@ app.whenReady().then(async () => {
     sampleTargetStore,
     spendableCashService: runtime.spendableCashService,
     cashflowScenarioService: runtime.cashflowScenarioService,
+    runtimeState,
     ledgerOperationCoordinator,
     getDashboardData, dashboardProvider, exchangeRateImportDialog,
   });
@@ -391,6 +392,7 @@ app.whenReady().then(async () => {
     ipcMain,
     assertTrustedRenderer,
     recurringCommitmentService: runtime.recurringCommitmentService,
+    runtimeState,
     ledgerOperationCoordinator,
   });
   registerRegistriesChannels({

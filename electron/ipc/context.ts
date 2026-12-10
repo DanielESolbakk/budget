@@ -65,3 +65,13 @@ export interface LedgerChannelContext {
   mortgageHtmlImportDialog: MortgageHtmlImportDialog;
   restoreSnapshotDialog: RestoreSnapshotDialog;
 }
+
+export function assertDatabaseGeneration(
+  runtimeState: LedgerChannelContext["runtimeState"],
+  expectedGeneration: number,
+  retryInstruction: string,
+): void {
+  if (runtimeState.databaseGeneration !== expectedGeneration) {
+    throw new Error(`The ledger changed. ${retryInstruction}`);
+  }
+}

@@ -156,6 +156,8 @@ On each property, edit the household ownership share; on each loan, edit the hou
 
 In **Household** > **Data safety**, create a local backup, export ledger data, or restore a saved backup snapshot.
 Restore failures show a next step first, with wrapped technical diagnostics available on demand. A failed restore requires snapshot review again before another replacement attempt.
+
+If a restore or undo replaces the ledger while adding an account, confirming a recurring commitment, or importing exchange rates from CSV, the app rejects the pending write instead of applying it to the replacement ledger. Review the current data and start the action again.
 Version 9 backups missing a property ownership share or loan responsibility share are rejected rather than restoring an incorrect share. Older backups without these shares restore them as 100%.
 
 ### Build for production
