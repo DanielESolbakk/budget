@@ -1,7 +1,6 @@
 import type { IpcMain } from "electron";
 import type { LocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import type { createCashflowScenarioService } from "../../src/app/cashflowScenarioService.js";
-import type { DashboardData } from "../../src/app/dashboardApi.js";
 import type { createAccountLifecycleService } from "../../src/app/accountLifecycleService.js";
 import type { createCategoryManagementService } from "../../src/app/categoryManagementService.js";
 import type { createHoldingRegistry } from "../../src/app/holdingRegistry.js";
@@ -54,7 +53,6 @@ export interface LedgerChannelContext {
     monthlyCategoryTargets: MonthlyCategoryTargetInput[];
     merchantCategoryRules?: Array<{ merchantAlias: string; categoryId: string }>;
   }) => void;
-  getDashboardData: () => DashboardData;
   applyTransactionListTestControl: (queryKind: "ledger" | "review") => Promise<void>;
   applyRecoveryOperationTestDelay: () => Promise<void>;
   dashboardProvider: ReturnType<typeof createDashboardProvider>;

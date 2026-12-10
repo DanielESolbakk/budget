@@ -33,7 +33,6 @@ export function registerReportsChannels({
   cashflowScenarioService,
   runtimeState,
   ledgerOperationCoordinator,
-  getDashboardData,
   dashboardProvider,
   exchangeRateImportDialog
 }: Pick<LedgerChannelContext,
@@ -46,7 +45,6 @@ export function registerReportsChannels({
   | "cashflowScenarioService"
   | "runtimeState"
   | "ledgerOperationCoordinator"
-  | "getDashboardData"
   | "dashboardProvider"
   | "exchangeRateImportDialog"
 >): void {
@@ -87,9 +85,9 @@ export function registerReportsChannels({
     );
   });
 
-  ipcMain.handle("forecast:getEntries", (event) => {
+  ipcMain.handle("forecast:getResult", (event) => {
     assertTrustedRenderer(event);
-    return getDashboardData().forecast.entries;
+    return dashboardProvider.getData().forecast;
   });
 
   ipcMain.handle("spendableCash:estimate", (event, input: unknown) => {

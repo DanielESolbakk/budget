@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from "electron";
 import type { LedgerQueryResult } from "../shared/ledgerSummary.js";
 import type {
   DashboardData,
+  DashboardForecast,
   DashboardViewContract,
   CashflowScenarioRequest,
   CashflowScenarioResult,
@@ -44,7 +45,6 @@ import type {
   Category,
   HouseholdAccountContext,
   ExchangeRate,
-  ForecastEntry,
   HoldingCorrectionInput,
   HoldingRecord,
   HoldingRecordInput,
@@ -146,7 +146,7 @@ export interface ReportingPreferencesApi {
 }
 
 export interface ForecastApi {
-  getEntries: () => Promise<ForecastEntry[]>;
+  getResult: () => Promise<DashboardForecast>;
 }
 
 export interface SpendableCashApi {
@@ -450,8 +450,8 @@ const budgetApi: BudgetApi = {
       ipcRenderer.invoke("reportingPreferences:savePeriodRule", rule),
   },
   forecast: {
-    getEntries: (): Promise<ForecastEntry[]> =>
-      ipcRenderer.invoke("forecast:getEntries"),
+    getResult: (): Promise<DashboardForecast> =>
+      ipcRenderer.invoke("forecast:getResult"),
   },
   spendableCash: {
     getEstimate: (input: SpendableCashEstimateRequest): Promise<SpendableCashEstimate> =>

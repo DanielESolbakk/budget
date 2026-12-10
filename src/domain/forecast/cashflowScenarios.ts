@@ -317,8 +317,8 @@ function compareIncompleteReasons(
     left.message.localeCompare(right.message);
 }
 
-function createIncompleteResult(
-  input: CashflowScenarioCalculationInput,
+export function createIncompleteCashflowScenarioResult(
+  input: Pick<CashflowScenarioCalculationInput, "evaluatedAtIso" | "useLatestRateScenario">,
   reasons: readonly CashflowScenarioIncompleteReason[],
   baseline: CashflowScenarioPlan | null = null,
   appliedAssumptions: CashflowScenarioAppliedAssumption[] = []
@@ -483,11 +483,11 @@ export function calculateCashflowScenario(
 
   const baselineIncompleteReasons = input.baselineIncompleteReasons ?? [];
   if (baselineIncompleteReasons.length > 0) {
-    return createIncompleteResult(input, baselineIncompleteReasons);
+    return createIncompleteCashflowScenarioResult(input, baselineIncompleteReasons);
   }
 
   if (firstYearMonth < input.evaluatedAtIso.slice(0, 7)) {
-    return createIncompleteResult(input, [{
+    return createIncompleteCashflowScenarioResult(input, [{
       code: "forecast-horizon-not-current",
       message: "The baseline forecast does not cover the current or a future month.",
     }]);
@@ -570,7 +570,7 @@ export function calculateCashflowScenario(
     left.id.localeCompare(right.id)
   );
   if (incompleteReasons.length > 0) {
-    return createIncompleteResult(
+    return createIncompleteCashflowScenarioResult(
       input,
       incompleteReasons,
       baselinePlan,

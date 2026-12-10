@@ -376,7 +376,7 @@ app.whenReady().then(async () => {
     cashflowScenarioService: runtime.cashflowScenarioService,
     runtimeState,
     ledgerOperationCoordinator,
-    getDashboardData, dashboardProvider, exchangeRateImportDialog,
+    dashboardProvider, exchangeRateImportDialog,
   });
   registerDialogsChannels({
     ipcMain, assertTrustedRenderer, backupOutputDialog, csvExportDialog,
