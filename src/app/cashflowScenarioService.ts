@@ -10,6 +10,7 @@ import { selectActiveAccounts } from "../shared/accountLifecycle.js";
 import {
   calculateCashflowScenario,
   createIncompleteCashflowScenarioResult,
+  getCashflowScenarioHorizonProblem,
   validateCashflowScenarioRequest,
   type CashflowScenarioIncompleteReason,
   type CashflowScenarioRequest,
@@ -139,10 +140,17 @@ export function createCashflowScenarioService(
     }
 
     const dashboard = queryHouseholdDashboardData(database, runtimeMetadata.household.id);
-    const rates = database.listExchangeRates();
     const evaluatedDateIso = evaluatedAtIso.slice(0, 10);
     const fallbackMonth = evaluatedDateIso.slice(0, 7);
     const forecastMonths = getForecastMonths(dashboard.monthlyTotals, 3, fallbackMonth);
+    const horizonProblem = getCashflowScenarioHorizonProblem(forecastMonths[0]!, evaluatedAtIso);
+    if (horizonProblem !== null) {
+      return createIncompleteCashflowScenarioResult(
+        { evaluatedAtIso, useLatestRateScenario: request.useLatestRateScenario },
+        [horizonProblem]
+      );
+    }
+    const rates = database.listExchangeRates();
     const horizonEndExclusive = `${nextYearMonth(forecastMonths.at(-1)!)}-01`;
     const estimate = createSpendableCashService(database, {
       now: () => evaluatedAt,

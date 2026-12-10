@@ -438,6 +438,18 @@ function scenarioAssumptionDates(
   return dates;
 }
 
+export function getCashflowScenarioHorizonProblem(
+  firstYearMonth: string,
+  evaluatedAtIso: string
+): CashflowScenarioIncompleteReason | null {
+  return firstYearMonth < evaluatedAtIso.slice(0, 7)
+    ? {
+      code: "forecast-horizon-not-current",
+      message: "The baseline forecast starts before the current month.",
+    }
+    : null;
+}
+
 export function calculateCashflowScenario(
   input: CashflowScenarioCalculationInput
 ): CashflowScenarioResult {
@@ -486,11 +498,9 @@ export function calculateCashflowScenario(
     return createIncompleteCashflowScenarioResult(input, baselineIncompleteReasons);
   }
 
-  if (firstYearMonth < input.evaluatedAtIso.slice(0, 7)) {
-    return createIncompleteCashflowScenarioResult(input, [{
-      code: "forecast-horizon-not-current",
-      message: "The baseline forecast does not cover the current or a future month.",
-    }]);
+  const horizonProblem = getCashflowScenarioHorizonProblem(firstYearMonth, input.evaluatedAtIso);
+  if (horizonProblem !== null) {
+    return createIncompleteCashflowScenarioResult(input, [horizonProblem]);
   }
 
   const baselinePlan = buildPlan(
