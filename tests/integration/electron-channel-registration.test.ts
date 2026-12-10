@@ -16,6 +16,22 @@ import { buildBackupSnapshot, createBackupSnapshot } from "../../src/app/backup/
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import type { TransactionCategoryEditContext } from "../../src/shared/transactionCategoryEdit.js";
 
+const reconciliationFault = vi.hoisted(() => ({ armed: false }));
+
+vi.mock("../../src/domain/import/importReconciliation.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/domain/import/importReconciliation.js")>();
+  return {
+    ...actual,
+    reconcileImportJob: (...args: Parameters<typeof actual.reconcileImportJob>) => {
+      if (reconciliationFault.armed) {
+        reconciliationFault.armed = false;
+        throw new Error("Injected reconciliation failure");
+      }
+      return actual.reconcileImportJob(...args);
+    },
+  };
+});
+
 const harness = vi.hoisted(() => {
   const handlers = new Map<string, (event: object, ...args: unknown[]) => unknown>();
   const ready: Array<() => Promise<void>> = [];
@@ -190,6 +206,7 @@ describe("Electron channel registration and live ledger wiring", () => {
   });
 
   afterEach(() => {
+    reconciliationFault.armed = false;
     harness.appEvents.get("window-all-closed")?.();
     rmSync(directory, { recursive: true, force: true });
   });
@@ -458,6 +475,91 @@ describe("Electron channel registration and live ledger wiring", () => {
         occurrenceDateIso: "2026-05-15",
       }],
     })).toThrow(/currency.*unavailable/i);
+  });
+
+  const statementPath = (format: "csv" | "pdf") =>
+    join(process.cwd(), "tests", "fixtures", "synthetic",
+      format === "csv" ? "rogaland-2026-05-synthetic.csv" : "rogaland-2026-05-statement.txt");
+
+  it.each([
+    ["csv", true],
+    ["pdf", true],
+    ["pdf", false],
+  ] as const)("consumes a committed %s confirmation even when reconciliation throws (Keep: %s)", async (format, keep) => {
+    createHousehold();
+    const filePath = statementPath(format);
+    const preview = () => invoke(`import:${format}Preview`, { filePath });
+    const firstPreview = await preview();
+    let request = { filePath, previewId: previewId(firstPreview) };
+    const reader = new DatabaseSync(dbPath, { readOnly: true });
+    const readState = () => ({
+      rows: reader.prepare("SELECT * FROM transactions ORDER BY id").all(),
+      jobs: reader.prepare("SELECT * FROM import_jobs ORDER BY id").all(),
+    });
+
+    try {
+      let duplicateDecisions: Array<{ rowIndex: number; action: "import" | "skip" }> | undefined;
+      if (keep) {
+        await invoke(`import:${format}`, request);
+        const duplicatePreview = await preview();
+        const record = getRecord(duplicatePreview, "duplicate preview");
+        const rows: unknown = format === "csv" ? record.rows : record.duplicateCandidates;
+        if (!Array.isArray(rows)) throw new Error("Expected duplicate preview rows.");
+        const duplicates = rows.map((row) => getRecord(row, "duplicate preview row"))
+          .filter((row) => row.duplicateMatch !== undefined);
+        duplicateDecisions = duplicates.map(({ rowIndex }, index) => {
+          if (typeof rowIndex !== "number") throw new Error("Expected duplicate row index.");
+          return { rowIndex, action: index === 0 ? "import" : "skip" };
+        });
+        request = { filePath, previewId: previewId(duplicatePreview) };
+      }
+
+      expect(duplicateDecisions?.length ?? 0).toBeGreaterThan(keep ? 1 : -1);
+      const before = readState();
+      expect(before.jobs).toHaveLength(keep ? 1 : 0);
+      const confirmation = { ...request, duplicateDecisions };
+      reconciliationFault.armed = true;
+      const failure = await Promise.resolve(invoke(`import:${format}`, confirmation)).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      const committed = readState();
+      expect(committed.jobs).toHaveLength(before.jobs.length + 1);
+      expect(committed.rows).toHaveLength(keep ? before.rows.length + 1 : 10);
+
+      const replay = await invoke(`import:${format}`, confirmation);
+      expect(readState()).toEqual(committed);
+      expect(replay).toMatchObject({ ok: false });
+      expect(String(failure)).toMatch(/saved.*check import history/i);
+
+      const newDecisions = duplicateDecisions ?? Array.from({ length: 10 }, (_, rowIndex) => ({
+        rowIndex, action: "skip",
+      }));
+      expect(await invoke(`import:${format}`, {
+        filePath, previewId: previewId(await preview()), duplicateDecisions: newDecisions,
+      })).toMatchObject({ ok: true, transactionCount: keep ? 1 : 0 });
+      expect(readState().rows).toHaveLength(committed.rows.length + (keep ? 1 : 0));
+    } finally {
+      reader.close();
+    }
+  });
+
+  it.each(["csv", "pdf"] as const)("allows retry of the same %s confirmation after a SQLite rollback", async (format) => {
+    createHousehold();
+    const filePath = statementPath(format);
+    const request = { filePath, previewId: previewId(await invoke(`import:${format}Preview`, { filePath })) };
+    const database = new DatabaseSync(dbPath);
+    try {
+      database.exec(`CREATE TRIGGER reject_test_transaction BEFORE INSERT ON transactions
+        BEGIN SELECT RAISE(ABORT, 'Injected write failure'); END`);
+      await expect(invoke(`import:${format}`, request)).rejects.toThrow("Injected write failure");
+      expect(database.prepare("SELECT id FROM import_jobs").all()).toEqual([]);
+      expect(database.prepare("SELECT id FROM transactions").all()).toEqual([]);
+      database.exec("DROP TRIGGER reject_test_transaction");
+      expect(await invoke(`import:${format}`, request)).toMatchObject({
+        ok: true, transactionCount: format === "csv" ? 14 : 10,
+      });
+    } finally {
+      database.close();
+    }
   });
 
   it("blocks changed-scale CSV rows before exposing an import preview", async () => {
