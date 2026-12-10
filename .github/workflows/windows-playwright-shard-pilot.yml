@@ -1,0 +1,75 @@
+name: Windows Playwright shard pilot
+
+on:
+  push:
+    branches: [chore/windows-playwright-shard-pilot]
+    paths: [.github/workflows/windows-playwright-shard-pilot.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows Playwright (${{ matrix.mode }})
+    runs-on: windows-latest
+    timeout-minutes: 65
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: unsharded
+            shard: ""
+          - mode: shard-1
+            shard: "1/2"
+          - mode: shard-2
+            shard: "2/2"
+    steps:
+      - name: Checkout the same application commit for all three jobs
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: 87dc947157ee78aa437a110e873498f3442c6bc4
+          persist-credentials: false
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
+      - name: Install Electron runtime
+        run: node node_modules/electron/install.js
+
+      - name: Build application
+        run: npm run build
+
+      - name: Playwright runtime tests
+        shell: pwsh
+        env:
+          PLAYWRIGHT_OUTPUT_DIR: test-results/windows
+          PLAYWRIGHT_REPORT_DIR: playwright-report/windows
+          PLAYWRIGHT_SHARD: ${{ matrix.shard }}
+        run: |
+          $argsForPlaywright = @('--workers=2', '--grep-invert', '@visual')
+          if ($env:PLAYWRIGHT_SHARD) {
+            $argsForPlaywright += @('--shard', $env:PLAYWRIGHT_SHARD)
+          }
+          npm.cmd run test:e2e:playwright:ci -- @argsForPlaywright
+          exit $LASTEXITCODE
+
+      - name: Upload Playwright Windows artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: playwright-windows-${{ matrix.mode }}
+          path: |
+            playwright-report/windows
+            test-results/windows
+          if-no-files-found: warn
