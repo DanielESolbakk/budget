@@ -1,4 +1,5 @@
 import { assessAccountCoverage } from "../domain/ledger/accountCoverage.js";
+import { getForecastHistoryWindow } from "../domain/forecast/simpleForecast.js";
 import type { AccountCoverageAssessment, AccountCoverageAssessmentInput } from "../domain/types.js";
 import {
   resolveReportingPeriod,
@@ -84,17 +85,20 @@ export function queryHouseholdDashboardData(
       currencyContext,
     )
   );
-  return {
-    ...buildDashboardData({
-      monthlyTotals: snapshots.map((snapshot) => ({
-        yearMonth: snapshot.selectedYearMonth,
-        totalMinor: snapshot.monthlyTotals.netMinor,
-      })),
-    }),
-    incompleteCurrencyMonths: snapshots
-      .filter((snapshot) => snapshot.currencyReport?.incompleteCurrencies.length)
-      .map((snapshot) => snapshot.selectedYearMonth),
-  };
+  const monthlyTotals = snapshots.map((snapshot) => ({
+    yearMonth: snapshot.selectedYearMonth,
+    totalMinor: snapshot.monthlyTotals.netMinor,
+  }));
+  const incompleteCurrencyMonths = snapshots
+    .filter((snapshot) => snapshot.currencyReport?.incompleteCurrencies.length)
+    .map((snapshot) => snapshot.selectedYearMonth);
+  const missingRateMonths = getForecastHistoryWindow(monthlyTotals)
+    .map(({ yearMonth }) => yearMonth)
+    .filter((yearMonth) => incompleteCurrencyMonths.includes(yearMonth));
+  if (missingRateMonths.length > 0) {
+    return { monthlyTotals, incompleteCurrencyMonths, forecast: { state: "incomplete", missingRateMonths } };
+  }
+  return { ...buildDashboardData({ monthlyTotals }), incompleteCurrencyMonths };
 }
 
 export function queryHouseholdDashboardView(

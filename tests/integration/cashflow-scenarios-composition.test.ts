@@ -1,10 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { buildNokMonthlyReport } from "../../src/app/dashboardApi.js";
+import { buildNokMonthlyReport, queryHouseholdDashboardData, queryHouseholdDashboardView } from "../../src/app/dashboardApi.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { createCashflowScenarioService } from "../../src/app/cashflowScenarioService.js";
+import { exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import { createRecurringCommitmentService } from "../../src/app/recurringCommitmentService.js";
 import type {
@@ -154,6 +155,76 @@ afterEach(() => {
 });
 
 describe("cashflow scenario composition", () => {
+  it("withholds projections for missing FX in the input window, not for older history", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-cashflow-scenario-history-fx-"));
+    const outputPath = join(directory, "booked.csv");
+    const ledger = openLedger(join(directory, "ledger.sqlite"), [
+      ...transactions,
+      { ...transactions[0]!, id: "older-sek", bookedAtIso: "2025-12-25", amountMinor: -1000, currencyCode: "SEK" },
+      { ...transactions[0]!, id: "recent-eur", bookedAtIso: "2026-01-24", amountMinor: -1000, currencyCode: "EUR" },
+    ]);
+
+    try {
+      verifyFebruaryBalance(ledger);
+      ledger.upsertExchangeRate({
+        id: "eur-recent", currencyCode: "EUR", rateNokPerUnit: "12",
+        effectiveDate: "2026-01-25", kind: "dated", source: "Synthetic rate", provenance: "manual",
+      });
+      const request = { assumptions: [], useLatestRateScenario: true };
+      const scenario = createCashflowScenarioService(ledger, {
+        now: () => new Date("2026-03-15T12:00:00.000Z"),
+      });
+      const history = () => queryHouseholdDashboardData(ledger, household.id);
+      expect(history().forecast).toMatchObject({ state: "incomplete", missingRateMonths: ["2026-01"] });
+      expect(history().forecast).not.toHaveProperty("entries");
+      expect(scenario.getScenario(request)).toMatchObject({
+        state: "incomplete", baseline: null, scenario: null, months: [],
+        incompleteReasons: [{
+          code: "baseline-currency-history-incomplete",
+          message: expect.stringMatching(/2026-01/),
+        }],
+      });
+
+      ledger.upsertExchangeRate({
+        id: "eur-backfill", currencyCode: "EUR", rateNokPerUnit: "10",
+        effectiveDate: "2026-01-24", kind: "dated", source: "Synthetic rate", provenance: "manual",
+      });
+      expect(history().incompleteCurrencyMonths).toEqual(["2025-12"]);
+      expect(history().forecast).toMatchObject({
+        state: "available",
+        entries: [
+          { yearMonth: "2026-04", projectedMinor: 36_667 },
+          { yearMonth: "2026-05", projectedMinor: 36_667 },
+          { yearMonth: "2026-06", projectedMinor: 36_667 },
+        ],
+      });
+      exportLedgerCsvToFile({ ledger, outputPath });
+      const bookedCsv = readFileSync(outputPath, "utf8");
+      const bookedTransactions = ledger.loadLedgerSnapshotData().transactions;
+      ledger.saveReportingPeriodRule(household.id, { type: "fixed-day", dayOfMonth: 25 });
+      expect(queryHouseholdDashboardView(ledger, household.id, "2026-01")).toMatchObject({
+        snapshot: { monthlyTotals: { netMinor: 40_000 } },
+      });
+      expect(scenario.getScenario(request)).toMatchObject({
+        state: "complete",
+        baseline: {
+          startingCashNokMinor: 230_000,
+          monthlyCashflows: [
+            { yearMonth: "2026-04", netCashflowNokMinor: 36_667, endingCashNokMinor: 266_667 },
+            { yearMonth: "2026-05", netCashflowNokMinor: 36_667, endingCashNokMinor: 303_334 },
+            { yearMonth: "2026-06", netCashflowNokMinor: 36_667, endingCashNokMinor: 340_001 },
+          ],
+        },
+      });
+      expect(ledger.loadLedgerSnapshotData().transactions).toEqual(bookedTransactions);
+      exportLedgerCsvToFile({ ledger, outputPath });
+      expect(readFileSync(outputPath, "utf8")).toBe(bookedCsv);
+    } finally {
+      ledger.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("compares a dated expense with the same verified balance and confirmed commitments without writes", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-cashflow-scenario-"));
     const ledger = openLedger(join(directory, "ledger.sqlite"));

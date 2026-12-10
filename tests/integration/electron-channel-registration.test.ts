@@ -1234,6 +1234,43 @@ describe("Electron channel registration and live ledger wiring", () => {
     }
   });
 
+  it("uses the same forecast completeness in both IPC reads after restore and local rate backfill", async () => {
+    createHousehold();
+    expect(invoke("forecast:getResult")).toMatchObject({ state: "available", usedFallback: true });
+
+    const snapshotPath = join(directory, "forecast-replacement.json");
+    createBackupSnapshot({
+      outputPath: snapshotPath,
+      household: { id: "forecast-household", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+      accounts: [{ id: "forecast-eur", householdId: "forecast-household", name: "Euro account", currencyCode: "EUR" }],
+      transactions: [{
+        id: "forecast-payment", householdId: "forecast-household", accountId: "forecast-eur",
+        bookedAtIso: "2026-05-25", amountMinor: -10000, merchantRaw: "Synthetic euro merchant", sourceType: "manual",
+      }],
+      importJobs: [],
+      monthlyCategoryTargets: [],
+    });
+    await invoke("backup:restore", { snapshotPath });
+    const incompleteForecast = { state: "incomplete", missingRateMonths: ["2026-05"] };
+    expect(invoke("forecast:getResult")).toEqual(incompleteForecast);
+    expect(getRecord(invoke("dashboard:getData"), "dashboard data").forecast).toEqual(incompleteForecast);
+
+    await invoke("exchangeRate:record", {
+      id: "forecast-rate", currencyCode: "EUR", rateNokPerUnit: "11.50",
+      effectiveDate: "2026-05-25", kind: "dated", source: "Synthetic", provenance: "manual",
+    });
+    const forecast = invoke("forecast:getResult");
+    expect(forecast).toMatchObject({
+      state: "available", usedFallback: false,
+      entries: [
+        { yearMonth: "2026-06", projectedMinor: -115000 },
+        { yearMonth: "2026-07", projectedMinor: -115000 },
+        { yearMonth: "2026-08", projectedMinor: -115000 },
+      ],
+    });
+    expect(getRecord(invoke("dashboard:getData"), "dashboard data").forecast).toEqual(forecast);
+  });
+
   it("uses restored household/accounts/targets across channel groups and invalidates both preview formats", async () => {
     createHousehold();
     const csvFile = join(process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-05-synthetic.csv");
