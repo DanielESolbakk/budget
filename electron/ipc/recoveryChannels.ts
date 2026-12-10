@@ -3,11 +3,12 @@ import { inspectBackupSnapshot, restoreBackupSnapshot } from "../../src/app/back
 import { catalogBackupSnapshot, createPreRestoreBackupSnapshot } from "../../src/app/backup/snapshotCatalog.js";
 import { exportLedgerCsvToFile, type ExportCsvSummary } from "../../src/app/exportCsv.js";
 import { exportLoanHistoryToFile, type LoanHistoryExportResult } from "../../src/app/exportLoanHistory.js";
-import type {
-  BackupSnapshotCatalogEntry,
-  BackupSnapshotFileOutput,
-  BackupSnapshotSummary,
-  RestoreSnapshotResult,
+import {
+  RESTORE_RESTART_REQUIRED_MESSAGE,
+  type BackupSnapshotCatalogEntry,
+  type BackupSnapshotFileOutput,
+  type BackupSnapshotSummary,
+  type RestoreSnapshotResult,
 } from "../../src/domain/backup/snapshotContract.js";
 import type { LedgerChannelContext } from "./context.js";
 import { getLocalBackupDirectory, parseNonEmptyString, parseRestoreSnapshotInput } from "./validation.js";
@@ -110,10 +111,25 @@ export function registerRecoveryChannels({
           catalog: localLedgerDatabase,
         });
         localLedgerDatabase.replaceLedgerSnapshotData(restored);
-        applyRuntimeLedgerSnapshot(restored);
+        // The previous ledger session ends at commit, even if runtime refresh fails.
         runtimeState.ledgerGeneration += 1;
         runtimeState.databaseGeneration += 1;
         importPreviewRegistry.invalidateAll();
+        try {
+          applyRuntimeLedgerSnapshot(restored);
+        } catch (error) {
+          console.error("Failed to refresh the live ledger after restore; reloading from SQLite.", error);
+          try {
+            const metadata = localLedgerDatabase.loadRuntimeMetadata();
+            if (metadata === null) throw new Error("The restored ledger has no household to reload.");
+            applyRuntimeLedgerSnapshot(metadata);
+          } catch (cause) {
+            const failure = new Error(RESTORE_RESTART_REQUIRED_MESSAGE, { cause });
+            ledgerOperationCoordinator.blockUntilRestart(failure);
+            console.error("Restored ledger could not be reloaded; ledger operations are blocked.", failure);
+            throw failure;
+          }
+        }
         return { ...restored, recoverySnapshot };
       });
     }

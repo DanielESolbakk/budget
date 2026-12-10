@@ -850,6 +850,44 @@ test.describe("Recovery and portability renderer workflows", () => {
     }
   });
 
+  test("tells the user to reopen Budget when a committed restore cannot refresh", async ({
+    recovery,
+    electronApp,
+    window,
+  }) => {
+    const tempDir = mkdtempSync(join(tmpdir(), "budget-restore-restart-"));
+    const snapshotPath = join(tempDir, "restore.json");
+    try {
+      writeFileSync(snapshotPath, JSON.stringify(buildBackupSnapshot(LEDGER_READ_SEED)), "utf8");
+      await recovery.restorePathInput.fill(snapshotPath);
+      await recovery.reviewSnapshotButton.click();
+      await expect(recovery.restoreButton).toBeEnabled();
+
+      await electronApp.evaluate(({ ipcMain }) => {
+        const handlers: unknown = Reflect.get(ipcMain, "_invokeHandlers");
+        const original: unknown = handlers instanceof Map ? handlers.get("backup:restore") : undefined;
+        if (typeof original !== "function") throw new Error("Restore IPC handler is unavailable.");
+        ipcMain.removeHandler("backup:restore");
+        ipcMain.handle("backup:restore", async (event, input: unknown) => {
+          await Reflect.apply(original, ipcMain, [event, input]);
+          throw new Error(
+            "The backup was written to disk, but the app could not reload it. Quit and reopen Budget before making changes."
+          );
+        });
+      });
+
+      window.once("dialog", (dialog) => dialog.accept());
+      await recovery.restoreButton.click();
+      await expect(recovery.restoreError.getByText("Backup restored to disk.", { exact: true })).toBeVisible();
+      await expect(recovery.restoreError.getByText("Quit and reopen Budget before making changes.", {
+        exact: true,
+      })).toBeVisible();
+      await expect(recovery.reviewSnapshotButton).toBeDisabled();
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("cancelling restore confirmation leaves the current ledger visible", async ({
     appShell,
     recovery,
