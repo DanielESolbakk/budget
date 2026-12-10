@@ -92,14 +92,14 @@ describe("AC traceability governance checks", () => {
     const planMd = readRepositoryFile("plan.md");
 
     const definitionFragments: Record<string, string> = {
-      household: "The local budgeting context managed by one user",
+      household: "The local financial context managed by one user",
       account: "A source or destination ledger account",
       transaction: "A dated financial record with amount",
       category: "A user-visible spending or income classification",
       "merchant alias": "A normalized merchant representation",
       "categorization rule": "A deterministic rule that maps transaction signals",
       "import job": "A tracked import execution",
-      "budget target": "A planned amount for a category",
+      "budget target": "A user-set amount for a category within a time period",
       "forecast assumption": "An explicit input used by forecasting logic",
       "backup snapshot": "A user-initiated exportable backup",
     };
