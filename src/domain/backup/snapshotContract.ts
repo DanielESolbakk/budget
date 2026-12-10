@@ -247,3 +247,6 @@ export interface RestoreSnapshotOutput {
 export interface RestoreSnapshotResult extends RestoreSnapshotOutput {
   recoverySnapshot: BackupSnapshotCatalogEntry;
 }
+
+export const RESTORE_RESTART_REQUIRED_MESSAGE =
+  "The backup was written to disk, but the app could not reload it. Quit and reopen Budget before making changes.";

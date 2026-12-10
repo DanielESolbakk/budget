@@ -23,7 +23,41 @@ const harness = vi.hoisted(() => {
   const windows: Array<{ webContents: { mainFrame: { url: string }; send: ReturnType<typeof vi.fn> } }> = [];
   const userDataPath: { value: string } = { value: "" };
   const readGate: { filePath: string; wait?: Promise<void>; onEnter?: () => void } = { filePath: "" };
-  return { handlers, ready, appEvents, windows, userDataPath, readGate, dialogs: vi.fn() };
+  const restoreFault: { mode?: "refresh" | "rehydrate"; committed: boolean } = { committed: false };
+  return { handlers, ready, appEvents, windows, userDataPath, readGate, restoreFault, dialogs: vi.fn() };
+});
+
+vi.mock("../../src/app/backup/localLedgerSqlite.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/app/backup/localLedgerSqlite.js")>();
+  return {
+    ...actual,
+    createLocalLedgerDatabase: (...args: Parameters<typeof actual.createLocalLedgerDatabase>) => {
+      const database = actual.createLocalLedgerDatabase(...args);
+      return {
+        ...database,
+        replaceLedgerSnapshotData: (snapshot: Parameters<typeof database.replaceLedgerSnapshotData>[0]) => {
+          database.replaceLedgerSnapshotData(snapshot);
+          if (harness.restoreFault.mode === undefined) return;
+          harness.restoreFault.committed = true;
+          const accounts = snapshot.accounts;
+          let failed = false;
+          Object.defineProperty(snapshot, "accounts", {
+            get: () => {
+              if (failed) return accounts;
+              failed = true;
+              throw new Error("Injected runtime refresh failure");
+            },
+          });
+        },
+        loadRuntimeMetadata: () => {
+          if (harness.restoreFault.committed && harness.restoreFault.mode === "rehydrate") {
+            throw new Error("Injected runtime rehydration failure");
+          }
+          return database.loadRuntimeMetadata();
+        },
+      };
+    },
+  };
 });
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -139,6 +173,8 @@ describe("Electron channel registration and live ledger wiring", () => {
     harness.readGate.filePath = "";
     delete harness.readGate.wait;
     delete harness.readGate.onEnter;
+    delete harness.restoreFault.mode;
+    harness.restoreFault.committed = false;
     directory = mkdtempSync(join(tmpdir(), "budget-channel-boundary-"));
     harness.userDataPath.value = directory;
     dbPath = join(directory, "ledger.sqlite");
@@ -1350,6 +1386,70 @@ describe("Electron channel registration and live ledger wiring", () => {
         .toEqual([{ merchantAlias: "KIWI", categoryId: "housing" }]);
       expect(database.loadLedgerSnapshotData().recoveryHistory?.transactionCategoryEdits)
         .toHaveLength(1);
+    } finally {
+      database.close();
+    }
+  });
+
+  async function prepareRestoreRetry() {
+    createHousehold();
+    const snapshotPath = writeReplacementSnapshot();
+    await invoke("backup:restore", { snapshotPath });
+    const context = getRecord(await invoke(
+      "transaction:categoryEditContext", "restored-transaction"
+    ), "category edit context");
+    const snapshot = restoreBackupSnapshot({ snapshotPath });
+    writeFileSync(snapshotPath, JSON.stringify(buildBackupSnapshot({
+      ...snapshot,
+      household: { ...snapshot.household, name: "Synthetic restored replacement" },
+    })), "utf8");
+    return {
+      snapshotPath,
+      staleEdit: {
+        transactionId: "restored-transaction",
+        expectedState: context.expectedState,
+        mode: "single",
+        categoryId: "housing",
+        rememberForMerchant: false,
+      },
+    };
+  }
+
+  it("rehydrates from the committed snapshot after a partial runtime refresh fails", async () => {
+    const { snapshotPath, staleEdit } = await prepareRestoreRetry();
+    harness.restoreFault.mode = "refresh";
+
+    await expect(invoke("backup:restore", { snapshotPath }))
+      .resolves.toMatchObject({ transactionCount: 1, recoverySnapshot: { householdName: "Restored home" } });
+    expect(invoke("account:getCurrent")).toMatchObject({
+      householdName: "Synthetic restored replacement",
+      accounts: [{ id: "restored-account" }],
+    });
+    expect(await invoke("transaction:editCategory", staleEdit)).toMatchObject({ ok: false, code: "STALE_EDIT" });
+    expect(await invoke("transaction:list")).toMatchObject({
+      transactions: [{ id: "restored-transaction", categoryId: "groceries" }],
+    });
+  });
+
+  it("blocks queued writes and new ledger requests when the committed snapshot cannot be rehydrated", async () => {
+    const { snapshotPath, staleEdit } = await prepareRestoreRetry();
+    harness.restoreFault.mode = "rehydrate";
+
+    const restore = invoke("backup:restore", { snapshotPath });
+    const queuedEdit = invoke("transaction:editCategory", staleEdit);
+    await Promise.all([
+      expect(restore).rejects.toThrow(/written to disk.*quit and reopen/i),
+      expect(queuedEdit).rejects.toThrow(/quit and reopen/i),
+    ]);
+    expect(() => invoke("account:getCurrent")).toThrow(/quit and reopen/i);
+    expect(() => invoke("backup:restore", { snapshotPath })).toThrow(/quit and reopen/i);
+
+    const database = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      expect(database.prepare("SELECT name FROM households").get())
+        .toEqual({ name: "Synthetic restored replacement" });
+      expect(database.prepare("SELECT category_id FROM transactions").get())
+        .toEqual({ category_id: "groceries" });
     } finally {
       database.close();
     }
