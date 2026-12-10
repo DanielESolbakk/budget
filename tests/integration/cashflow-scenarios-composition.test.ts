@@ -155,6 +155,42 @@ afterEach(() => {
 });
 
 describe("cashflow scenario composition", () => {
+  const staleScenario = {
+    state: "incomplete", baseline: null, scenario: null, months: [],
+    incompleteReasons: [{ code: "forecast-horizon-not-current" }],
+  };
+  it.each([
+    ["2026-04-30", {
+      state: "complete",
+      baseline: {
+        monthlyCashflows: [
+          { yearMonth: "2026-04", netCashflowNokMinor: 40_000 },
+          { yearMonth: "2026-05", netCashflowNokMinor: 40_000 },
+          { yearMonth: "2026-06", netCashflowNokMinor: 40_000 },
+        ],
+      },
+    }],
+    ["2026-05-01", staleScenario],
+    ["2026-07-02", staleScenario],
+  ] as const)("returns a qualified scenario for an April-starting horizon on %s", (date, expected) => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-cashflow-scenario-horizon-"));
+    const ledger = openLedger(join(directory, "ledger.sqlite"));
+
+    try {
+      verifyFebruaryBalance(ledger);
+      const before = ledger.loadLedgerSnapshotData();
+      const result = createCashflowScenarioService(ledger, {
+        now: () => new Date(`${date}T12:00:00.000Z`),
+      }).getScenario({ assumptions: [], useLatestRateScenario: false });
+
+      expect(result).toMatchObject(expected);
+      expect(ledger.loadLedgerSnapshotData()).toEqual(before);
+    } finally {
+      ledger.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("withholds projections for missing FX in the input window, not for older history", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-cashflow-scenario-history-fx-"));
     const outputPath = join(directory, "booked.csv");

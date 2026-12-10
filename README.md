@@ -140,6 +140,8 @@ Monthly review uses those same dated conversions for totals, category amounts, a
 
 The forecast is a monthly **net** outlook, not an account balance. It states its latest recorded history month and does not follow the review month selector. Without recorded history, it shows **Not enough history for an outlook** and explains how to build history instead of presenting zero-value predictions. The forecast and cashflow scenario baseline use up to the three latest calendar months with booked history. A missing dated rate in that input window prevents projections; missing rates in older periods still affect those actuals but do not by themselves block the outlook. The scenario's optional latest-rate setting does not substitute rates for historical bookings.
 
+A cashflow scenario also needs a forecast that starts in the current month or later. When recorded history is too old for that, the scenario reports an incomplete baseline rather than shifting the dates or calculating against an expired schedule.
+
 In **Household** > **Properties**, create a local property label and add dated valuations in the currency you record. Valuation history preserves recorded timestamps and corrections.
 
 In **Household** > **Loans**, add loan or mortgage terms and optionally link an existing property. Append dated actual balance snapshots as statements arrive; recorded timestamps and original currency are preserved in local storage and backups. These actual balances remain separate from forecast projections. The registry does not fetch or substitute exchange rates.
