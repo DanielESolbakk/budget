@@ -1370,34 +1370,85 @@ describe("Electron channel registration and live ledger wiring", () => {
     ]);
   });
 
-  it("serializes account creation with restore and applies it to the restored household", async () => {
+  it("rejects a queued recurring confirmation after restore replaces a same-ID commitment", async () => {
+    createHousehold();
+    const commitment = getRecord(await invoke("recurringCommitment:create", {
+      description: "Synthetic original bill", amountMinor: 500, isVariable: false, currencyCode: "NOK",
+      cadence: "monthly", firstDueDateIso: "2026-05-01", activeFromIso: "2026-05-01",
+    }), "commitment");
+    const database = createLocalLedgerDatabase({ dbPath });
+    try {
+      const source = database.loadLedgerSnapshotData();
+      const snapshotPath = join(directory, "replacement-commitment.json");
+      writeFileSync(snapshotPath, JSON.stringify(buildBackupSnapshot({
+        ...source,
+        recurringCommitments: source.recurringCommitments?.map(record => ({
+          ...record, description: "Synthetic restored bill", amountMinor: 7500,
+        })) ?? [],
+      })), "utf8");
+      const restore = invoke("backup:restore", { snapshotPath });
+      const [restored, confirmation] = await Promise.allSettled([
+        restore,
+        invoke("recurringCommitment:confirm", commitment.id),
+      ]);
+      expect(restored).toMatchObject({ status: "fulfilled" });
+      expect(database.loadLedgerSnapshotData().recurringCommitments).toEqual([
+        expect.objectContaining({ id: commitment.id, description: "Synthetic restored bill", amountMinor: 7500, status: "suggested" }),
+      ]);
+      expect(confirmation).toMatchObject({
+        status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed.*confirm.*again/i) }),
+      });
+      await expect(invoke("recurringCommitment:confirm", commitment.id)).resolves.toMatchObject({
+        amountMinor: 7500, status: "active",
+      });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("rejects an exchange-rate file import whose read spans restore", async () => {
+    createHousehold();
+    const filePath = join(directory, "rates.csv");
+    writeFileSync(filePath, "currencyCode,rateNokPerUnit,effectiveDate,kind\nEUR,11.50,2026-05-01,dated\n", "utf8");
+    vi.stubEnv("BUDGET_TEST_EXCHANGE_RATE_IMPORT_PATH", filePath);
+    let release!: () => void;
+    const reading = new Promise<void>((resolve) => { harness.readGate.onEnter = resolve; });
+    harness.readGate.filePath = filePath;
+    harness.readGate.wait = new Promise<void>((resolve) => { release = resolve; });
+    const settled = Promise.allSettled([invoke("exchangeRate:importFromFile")]);
+    try {
+      await reading;
+      await invoke("backup:restore", { snapshotPath: writeReplacementSnapshot() });
+      expect(invoke("exchangeRate:list", "EUR")).toEqual([]);
+    } finally {
+      release();
+    }
+    const [importResult] = await settled;
+    expect(invoke("exchangeRate:list", "EUR")).toEqual([]);
+    expect(importResult).toMatchObject({
+      status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed.*import.*again/i) }),
+    });
+    await expect(invoke("exchangeRate:importFromFile")).resolves.toEqual([
+      expect.objectContaining({ currencyCode: "EUR", rateNokPerUnit: "11.50", provenance: "local-file" }),
+    ]);
+  });
+
+  it("rejects queued account creation after restore instead of retargeting it", async () => {
     createHousehold();
     const snapshotPath = writeReplacementSnapshot();
-    const recoveryDelayVariable = "BUDGET_TEST_RECOVERY_OPERATION_DELAY_MS";
-    const originalRecoveryDelay = process.env[recoveryDelayVariable];
-    vi.stubEnv(recoveryDelayVariable, "100");
-    const restore = Promise.resolve(invoke("backup:restore", { snapshotPath }));
-    await Promise.resolve();
-
-    let accountCreated = false;
-    const createAccount = Promise.resolve(invoke("account:create", {
-      accountName: "Savings",
-      currencyCode: "SEK",
-    })).then((account) => {
-      accountCreated = true;
-      return account;
+    const [restored, result] = await Promise.allSettled([
+      invoke("backup:restore", { snapshotPath }),
+      invoke("account:create", { accountName: "Savings", currencyCode: "SEK" }),
+    ]);
+    expect(restored).toMatchObject({ status: "fulfilled" });
+    expect(invoke("account:getCurrent")).toMatchObject({
+      householdId: "restored-household",
+      accounts: [expect.objectContaining({ id: "restored-account" })],
     });
-
-    await Promise.resolve();
-    const createdBeforeRestore = accountCreated;
-    try {
-      await restore;
-    } finally {
-      if (originalRecoveryDelay === undefined) delete process.env[recoveryDelayVariable];
-      else process.env[recoveryDelayVariable] = originalRecoveryDelay;
-    }
-    expect(createdBeforeRestore).toBe(false);
-    await expect(createAccount).resolves.toMatchObject({
+    expect(result).toMatchObject({
+      status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed.*add.*again/i) }),
+    });
+    await expect(invoke("account:create", { accountName: "Savings", currencyCode: "SEK" })).resolves.toMatchObject({
       householdId: "restored-household",
       name: "Savings",
       currencyCode: "SEK",
