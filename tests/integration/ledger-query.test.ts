@@ -78,6 +78,33 @@ function withDatabase<Result>(
 }
 
 describe("SQLite ledger queries", () => {
+  it("distinguishes a partial zero from a complete zero and resolves it after FX backfill", () => {
+    withDatabase([
+      { ...transaction("eur-only", "2026-05-10", -10000, "Synthetic FX"), currencyCode: "EUR" },
+    ], (database) => {
+      expect(queryLedger(database, HOUSEHOLD.id, {}).summary).toEqual({
+        state: "partial",
+        knownTotals: { incomeMinor: 0, expenseMinor: 0, netMinor: 0 },
+        incompleteCurrencies: ["EUR"],
+        nativeSubtotals: [{ currencyCode: "EUR", totalMinor: -10000 }],
+      });
+      expect(queryLedger(database, HOUSEHOLD.id, { merchant: "No match" }).summary).toEqual({
+        state: "complete",
+        totals: { incomeMinor: 0, expenseMinor: 0, netMinor: 0 },
+        nativeSubtotals: [],
+      });
+      database.upsertExchangeRate({
+        id: "eur", currencyCode: "EUR", rateNokPerUnit: "11.50",
+        effectiveDate: "2026-05-10", kind: "dated", source: "Synthetic", provenance: "manual",
+      });
+      expect(queryLedger(database, HOUSEHOLD.id, {}).summary).toEqual({
+        state: "complete",
+        totals: { incomeMinor: 0, expenseMinor: 115000, netMinor: -115000 },
+        nativeSubtotals: [{ currencyCode: "EUR", totalMinor: -10000 }],
+      });
+    });
+  });
+
   it("clamps out-of-range pages to matching rows and keeps empty results on page one", () => {
     withDatabase(Array.from({ length: 50 }, (_, index) =>
       transaction(`page-${index}`, "2026-05-10", -100, "Kiwi", { categoryId: "groceries" })
@@ -86,7 +113,7 @@ describe("SQLite ledger queries", () => {
       expect(result.page).toBe(1);
       expect(result.transactions).toHaveLength(50);
       expect(result.totalCount).toBe(50);
-      expect(result.summary.expenseMinor).toBe(5000);
+      expect(result.summary).toMatchObject({ state: "complete", totals: { expenseMinor: 5000 } });
       const empty = queryLedger(database, HOUSEHOLD.id, { merchant: "absent", page: 2 });
       expect(empty.page).toBe(1);
       expect(empty.transactions).toEqual([]);
@@ -115,7 +142,7 @@ describe("SQLite ledger queries", () => {
       database.saveLedgerView({ id: "nok-range", name: "NOK range", filters });
       const result = queryLedger(database, HOUSEHOLD.id, { ...database.listSavedLedgerViews()[0]?.filters, pageSize: 1 });
       expect(result.transactions.map(({ id }) => id)).toEqual(["eur-expense"]);
-      expect(result.summary).toMatchObject({ expenseMinor: 115000, netMinor: -115000, incompleteCurrencies: [] });
+      expect(result.summary).toMatchObject({ state: "complete", totals: { expenseMinor: 115000, netMinor: -115000 } });
       expect(result.amountFilterExclusions).toEqual({ transactionCount: 2, currencies: ["EUR", "SEK"] });
       expect(queryLedger(database, HOUSEHOLD.id, { amountFromMinor: -20000, amountToMinor: -5000 }).transactions.map(({ id }) => id))
         .toEqual(["nok"]);
@@ -126,7 +153,7 @@ describe("SQLite ledger queries", () => {
       for (const page of [1, 2]) {
         const allExpenses = queryLedger(database, HOUSEHOLD.id, { amountToMinor: -1, pageSize: 2, page, sortDirection: "asc" });
         expect(allExpenses.totalCount).toBe(3);
-        expect(allExpenses.summary.expenseMinor).toBe(1275000);
+        expect(allExpenses.summary).toMatchObject({ state: "complete", totals: { expenseMinor: 1275000 } });
       }
       expect(queryLedger(database, HOUSEHOLD.id, {}).amountFilterExclusions)
         .toEqual({ transactionCount: 0, currencies: [] });
@@ -140,7 +167,7 @@ describe("SQLite ledger queries", () => {
       });
       const afterRate = queryLedger(database, HOUSEHOLD.id, database.listSavedLedgerViews()[0]?.filters ?? {});
       expect(afterRate.totalCount).toBe(2);
-      expect(afterRate.summary.expenseMinor).toBe(230000);
+      expect(afterRate.summary).toMatchObject({ state: "complete", totals: { expenseMinor: 230000 } });
       expect(afterRate.amountFilterExclusions).toEqual({ transactionCount: 1, currencies: ["EUR"] });
     });
   });
@@ -179,13 +206,15 @@ describe("SQLite ledger queries", () => {
       expect(result.transactions).toHaveLength(2);
       expect(result.totalCount).toBe(4);
       expect(result.summary).toMatchObject({
-        incomeMinor: 300000, expenseMinor: 165000, netMinor: 135000,
+        state: "partial", knownTotals: { incomeMinor: 300000, expenseMinor: 165000, netMinor: 135000 },
         incompleteCurrencies: ["SEK"],
       });
       expect(result.summary).toMatchObject({
-        incomeMinor: report.snapshot.monthlyTotals.incomeMinor,
-        expenseMinor: report.snapshot.monthlyTotals.expenseMinor,
-        netMinor: report.snapshot.monthlyTotals.netMinor,
+        knownTotals: {
+          incomeMinor: report.snapshot.monthlyTotals.incomeMinor,
+          expenseMinor: report.snapshot.monthlyTotals.expenseMinor,
+          netMinor: report.snapshot.monthlyTotals.netMinor,
+        },
         nativeSubtotals: report.snapshot.currencyReport?.nativeSubtotals,
         incompleteCurrencies: report.snapshot.currencyReport?.incompleteCurrencies,
       });
@@ -205,13 +234,13 @@ describe("SQLite ledger queries", () => {
       for (const page of [1, 2, 3]) {
         const result = queryLedger(database, HOUSEHOLD.id, { ...filters, page, pageSize: 50, sortBy: "amountMinor", sortDirection: page === 2 ? "asc" : "desc" });
         expect(result.totalCount).toBe(126);
-        expect(result.summary).toMatchObject({ incomeMinor: 300000, expenseMinor: 12500, netMinor: 287500, incompleteCurrencies: [] });
+        expect(result.summary).toMatchObject({ state: "complete", totals: { incomeMinor: 300000, expenseMinor: 12500, netMinor: 287500 } });
       }
       const filtered = queryLedger(database, HOUSEHOLD.id, { ...filters, merchant: "Kiwi", pageSize: 50 });
       expect(filtered.totalCount).toBe(125);
-      expect(filtered.summary).toMatchObject({ incomeMinor: 0, expenseMinor: 12500, netMinor: -12500 });
+      expect(filtered.summary).toMatchObject({ state: "complete", totals: { incomeMinor: 0, expenseMinor: 12500, netMinor: -12500 } });
       expect(queryLedger(database, HOUSEHOLD.id, { ...filters, merchant: "absent" }).summary)
-        .toMatchObject({ incomeMinor: 0, expenseMinor: 0, netMinor: 0 });
+        .toMatchObject({ state: "complete", totals: { incomeMinor: 0, expenseMinor: 0, netMinor: 0 } });
     });
   });
 
