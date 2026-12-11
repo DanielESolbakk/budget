@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -1406,6 +1406,68 @@ describe("Electron channel registration and live ledger wiring", () => {
       });
     } finally {
       reopened.close();
+    }
+  });
+
+  it("rejects a loan history overwrite approved before restoring the same household ID", async () => {
+    createHousehold();
+    const householdId = getRecord(invoke("account:getCurrent"), "account context").householdId;
+    if (typeof householdId !== "string") throw new Error("Expected a household ID.");
+    const outputPath = join(directory, "loans.json");
+    const originalFile = "Existing user-selected file";
+    writeFileSync(outputPath, originalFile);
+    const confirmation = getRecord(await invoke("export:writeLoanHistoryJson", outputPath), "overwrite confirmation");
+    expect(confirmation).toMatchObject({ destinationExists: true, fileIdentity: expect.any(String) });
+
+    const snapshotPath = join(directory, "same-household-restore.json");
+    createBackupSnapshot({
+      outputPath: snapshotPath,
+      household: { id: householdId, name: "Restored home", createdAtIso: "2026-01-01T00:00:00Z" },
+      accounts: [{ id: "restored-account", householdId, name: "Restored account", currencyCode: "NOK" }],
+      transactions: [], importJobs: [], monthlyCategoryTargets: [],
+      loanRecords: [{
+        id: "restored-loan", householdId, label: "Restored synthetic mortgage", principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 450, termMonths: 240, paymentAmountMinor: 60_000,
+        paymentFrequency: "monthly", currencyCode: "NOK", createdAtIso: "2026-01-01T00:00:00Z",
+        responsibilityShareBasisPoints: 10_000,
+      }],
+    });
+    await invoke("backup:restore", { snapshotPath });
+    const [stale] = await Promise.allSettled([invoke("export:writeLoanHistoryJson", outputPath, confirmation.fileIdentity)]);
+    expect(readFileSync(outputPath, "utf8")).toBe(originalFile);
+    expect(stale).toMatchObject({ status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed.*start.*export again/i) }) });
+
+    const fresh = getRecord(await invoke("export:writeLoanHistoryJson", outputPath), "fresh confirmation");
+    expect(fresh).toMatchObject({ destinationExists: true, fileIdentity: expect.any(String) });
+    await expect(invoke("export:writeLoanHistoryJson", outputPath, fresh.fileIdentity)).resolves.toMatchObject({ loanCount: 1 });
+    expect(JSON.parse(readFileSync(outputPath, "utf8"))).toMatchObject({
+      loanRecords: [{ id: "restored-loan", householdId }],
+    });
+  });
+
+  it.each([
+    ["export:writeLedgerCsv", "csv", /restored-transaction/],
+    ["export:writeLoanHistoryJson", "json", /"format": "budget-loan-history"/],
+  ] as const)("rejects an in-flight %s when restore replaces the ledger", async (channel, extension, marker) => {
+    createHousehold();
+    const outputPath = join(directory, `export.${extension}`);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      vi.stubEnv("BUDGET_TEST_RECOVERY_OPERATION_DELAY_MS", "1000");
+      const pending = Promise.allSettled([invoke(channel, outputPath)]);
+      vi.stubEnv("BUDGET_TEST_RECOVERY_OPERATION_DELAY_MS", "0");
+      expect(vi.getTimerCount()).toBe(1);
+      await invoke("backup:restore", { snapshotPath: writeReplacementSnapshot() });
+      await vi.advanceTimersByTimeAsync(1000);
+      const [stale] = await pending;
+      expect(existsSync(outputPath)).toBe(false);
+      expect(stale).toMatchObject({ status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed/i) }) });
+
+      await invoke(channel, outputPath);
+      expect(readFileSync(outputPath, "utf8")).toMatch(marker);
+    } finally {
+      vi.useRealTimers();
+      delete process.env.BUDGET_TEST_RECOVERY_OPERATION_DELAY_MS;
     }
   });
 

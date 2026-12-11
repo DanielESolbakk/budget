@@ -1,14 +1,82 @@
 import { test as baseTest, expect } from "./fixtures/electron.js";
 import type { Page } from "@playwright/test";
+import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { buildBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import type { ImportJob, PendingTransactionObservation, Transaction } from "../../src/domain/types.js";
 import { RecurringCommitmentsPage } from "./pom/RecurringCommitmentsPage.js";
 import { AppShellPage } from "./pom/AppShellPage.js";
+import { RecoveryPage } from "./pom/RecoveryPage.js";
 
 const test = baseTest.extend({});
 
 test.describe("local recurring commitment workflow", () => {
   test.use({ nodeEnvironment: "production" });
+
+  test("restoring a same-ID commitment discards the old draft and allows fresh confirmation", async ({
+    window, appShell, databasePath,
+  }) => {
+    await createLocalHousehold(window, "2026-03-01T08:00:00.000Z");
+    const recovery = new RecoveryPage(window);
+    const recurring = new RecurringCommitmentsPage(window);
+    const originalLabel = "Synthetic original bill";
+    const replacementLabel = "Synthetic restored bill";
+    const staleEdit = "Synthetic unsaved old-ledger edit";
+    const original = window.getByRole("group", { name: `Commitment ${originalLabel}`, exact: true });
+    const replacement = window.getByRole("group", { name: `Commitment ${replacementLabel}`, exact: true });
+    await recurring.createSuggestion({
+      description: originalLabel, currencyCode: "NOK", amount: "5.00", isVariable: false,
+      cadence: "monthly", firstDueDateIso: "2026-03-31", activeFromIso: "2026-03-01",
+    });
+    await expect(original).toContainText(/5,00\s*kr/);
+
+    const readSnapshot = () => {
+      const db = createLocalLedgerDatabase({ dbPath: databasePath });
+      try {
+        return db.loadLedgerSnapshotData();
+      } finally {
+        db.close();
+      }
+    };
+    const source = readSnapshot();
+    const [record] = source.recurringCommitments ?? [];
+    if (record === undefined) throw new Error("Missing synthetic recurring suggestion.");
+    const snapshotPath = join(dirname(databasePath), "same-id-recurring.json");
+    writeFileSync(snapshotPath, JSON.stringify(buildBackupSnapshot({
+      ...source,
+      recurringCommitments: [{ ...record, description: replacementLabel, amountMinor: 7500 }],
+    })), "utf8");
+
+    await original.getByRole("button", { name: "Edit commitment", exact: true }).click();
+    const description = recurring.section.getByLabel("Commitment description");
+    await description.fill(staleEdit);
+    await recurring.refresh();
+    await expect(recurring.section).toHaveAttribute("aria-busy", "false");
+    await expect(description).toHaveValue(staleEdit);
+
+    await appShell.openWorkspace("Data safety");
+    await recovery.restorePathInput.fill(snapshotPath);
+    await recovery.reviewSnapshotButton.click();
+    window.once("dialog", dialog => dialog.accept());
+    await recovery.restoreButton.click();
+    await expect(recovery.restoreSuccess).toBeVisible();
+
+    await appShell.openWorkspace("Review");
+    const planning = window.getByRole("group", { name: "Planning tools", exact: true });
+    if (await planning.getAttribute("open") === null) {
+      await planning.getByText("Plan ahead", { exact: true }).click();
+    }
+    await expect(replacement).toContainText(/75,00\s*kr/);
+    await expect(replacement).toContainText("Suggested");
+    await expect(original).toHaveCount(0);
+    await expect(description).toHaveValue("");
+    await expect(recurring.section.getByRole("button", { name: "Save commitment changes" })).toHaveCount(0);
+    await recurring.confirm(replacementLabel);
+    await expect.poll(() => readSnapshot().recurringCommitments).toEqual([
+      expect.objectContaining({ id: record.id, description: replacementLabel, amountMinor: 7500, status: "active" }),
+    ]);
+  });
 
   test("keeps a new commitment suggested until explicit keyboard confirmation", async ({ window }) => {
     await createLocalHousehold(window, "2026-03-01T08:00:00.000Z");
