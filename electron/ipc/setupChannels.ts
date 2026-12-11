@@ -5,7 +5,7 @@ import {
   selectActiveAccounts,
   type AccountUpdateInput,
 } from "../../src/shared/accountLifecycle.js";
-import type { LedgerChannelContext } from "./context.js";
+import { assertDatabaseGeneration, type LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 export function registerSetupChannels({
@@ -47,9 +47,11 @@ export function registerSetupChannels({
 
   ipcMain.handle("account:create", (event, input: unknown): Promise<Account> => {
     assertTrustedRenderer(event);
+    const generation = runtimeState.databaseGeneration;
     const accountInput = normalizeAccountInput(input);
     assertCurrencyAvailable(accountInput.currencyCode);
     return ledgerOperationCoordinator.runExclusive(() => {
+      assertDatabaseGeneration(runtimeState, generation, "Review the current accounts and add the account again.");
       if (!localLedgerDatabase.hasHousehold()) {
         throw new Error("Create the household before adding an account.");
       }

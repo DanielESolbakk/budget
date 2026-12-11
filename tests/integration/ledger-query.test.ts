@@ -501,6 +501,7 @@ describe("SQLite ledger queries", () => {
         { yearMonth: "2026-05", totalMinor: -101_700 },
       ]);
       expect(complete.incompleteCurrencyMonths).toEqual([]);
+      if (complete.forecast.state !== "available") throw new Error("Expected available forecast after rate backfill.");
       expect(complete.forecast.entries).toEqual([
         { yearMonth: "2026-06", projectedMinor: -45_850, method: "moving-average-3m" },
         { yearMonth: "2026-07", projectedMinor: -45_850, method: "moving-average-3m" },

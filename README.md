@@ -50,7 +50,7 @@ While reviewing an unconfirmed statement, use **Hide preview** to fold the rows 
 
 CSV column mapping is collapsed when rows are recognized; expand **Match your CSV columns** to adjust it. CSV and digital-statement confirmation follows the preview evidence and duplicate decisions, rather than preceding the rows.
 
-Use **Import row review** to correct unresolved source rows into transactions or dismiss them with a reason. Correction drafts are saved on this device and restored after an app restart; draft data is temporary and is not included in backup snapshots. A changed file must be previewed again before confirmation. Use **Import history** to review completed jobs and undo an import. Undo removes only unchanged transactions from that import; transactions changed after import, or whose original values cannot be verified, are kept and listed with the reason. The completed undo result is brought into view and receives keyboard focus after history reloads. Categorization rules are not removed. Manual entry is a separate **Enter transaction manually** action, and uncategorized transactions appear in **Review what needs attention**.
+Use **Import row review** to correct unresolved source rows into transactions or dismiss them with a reason. Correction drafts are saved on this device and restored after an app restart; draft data is temporary and is not included in backup snapshots. A changed file must be previewed again before confirmation. If the app says the import was saved but could not prepare its result, check **Import history** before trying again; the old confirmation cannot save anything again. Use **Import history** to review completed jobs and undo an import. Undo removes only unchanged transactions from that import; transactions changed after import, or whose original values cannot be verified, are kept and listed with the reason. The completed undo result is brought into view and receives keyboard focus after history reloads. Categorization rules are not removed. Manual entry is a separate **Enter transaction manually** action, and uncategorized transactions appear in **Review what needs attention**.
 
 The current text/PDF adapter reads Rogaland Sparebank statements, including binary digital PDFs. Scanned images and unknown bank layouts are not supported yet; more bank adapters can be added later. For a safe trial, use the synthetic fixtures in this repository:
 
@@ -140,7 +140,9 @@ In **Household** > **Exchange rates**, record a foreign-currency rate as NOK per
 
 Monthly review uses those same dated conversions for totals, category amounts, and target actuals. When a rate is missing, it prominently labels the known NOK subtotal **Incomplete**, keeps native net subtotals separate, and withholds definitive target deltas. Recording or importing local rates refreshes the monthly review and historical NOK series without changing native ledger amounts. Split conversions reconcile rounding to their source amount.
 
-The forecast is a monthly **net** outlook, not an account balance. It states its latest recorded history month and does not follow the review month selector. Without recorded history, it shows **Not enough history for an outlook** and explains how to build history instead of presenting zero-value predictions. Once booked transactions provide history, projected months appear. If any of its recent history months has missing exchange rates, estimates are withheld until that history can be converted.
+The forecast is a monthly **net** outlook, not an account balance. It states its latest recorded history month and does not follow the review month selector. Without recorded history, it shows **Not enough history for an outlook** and explains how to build history instead of presenting zero-value predictions. The forecast and cashflow scenario baseline use up to the three latest calendar months with booked history. A missing dated rate in that input window prevents projections; missing rates in older periods still affect those actuals but do not by themselves block the outlook. The scenario's optional latest-rate setting does not substitute rates for historical bookings.
+
+A cashflow scenario also needs a forecast that starts in the current month or later. When recorded history is too old for that, the scenario reports an incomplete baseline rather than shifting the dates or calculating against an expired schedule.
 
 In **Household** > **Properties**, create a local property label and add dated valuations in the currency you record. Valuation history preserves recorded timestamps and corrections.
 
@@ -158,7 +160,10 @@ On each property, edit the household ownership share; on each loan, edit the hou
 
 In **Household** > **Data safety**, create a local backup, export ledger data, or restore a saved backup snapshot.
 Restore failures show a next step first, with wrapped technical diagnostics available on demand. A failed restore requires snapshot review again before another replacement attempt.
+If the backup was restored to disk but the app cannot reopen the ledger in the current session, ledger operations are blocked. Quit and reopen Budget before making changes; do not retry the restore in the blocked session.
 Version 9 backups missing a property ownership share or loan responsibility share are rejected rather than restoring an incorrect share. Older backups without these shares restore them as 100%.
+
+If a restore or undo replaces the ledger while adding an account, confirming a recurring commitment, or importing exchange rates from CSV, the app rejects the pending write instead of applying it to the replacement ledger. Review the current data and start the action again.
 
 ### Build for production
 
@@ -198,6 +203,14 @@ contract inspection, even if outputs already exist. It does not launch Electron 
 prove IPC behavior. Pure workflow, dashboard view-model, fingerprint, and static
 markup checks run in the unit lane; persistence-backed imports run in integration.
 Playwright remains the native runtime lane.
+
+On GitHub Actions, `Playwright Windows Runtime` reports the combined result
+of two Windows shards and is the only Windows check in the
+[branch protection baseline](.github/branch-protection/README.md).
+When extended CI is in scope, both shards must pass.
+Open `playwright-windows-artifacts-shard-1` or `playwright-windows-artifacts-shard-2`
+on the workflow run for the failing shard's HTML report and any saved traces.
+The local Playwright command still runs the full suite without sharding.
 
 Relocated cases (none discarded):
 
@@ -254,7 +267,11 @@ New backups use version 25 and retain source-only loan changes, separately held 
 
 Do not open a database containing lender payment dates with an older application: older versions can remove those dates during startup. Keep a version 25 backup before any downgrade and restore it with this version or newer.
 
-Data safety also offers a separate versioned JSON export of loan records, balance history, loan changes, mortgage evidence and lifecycle history, and payment decisions. It includes retained parsed source context, not original bank HTML. It can contain sensitive financial information, excludes transactions, and is not a restorable full backup. Replacing an existing file requires confirmation; the replacement is staged and the destination is checked again before it is replaced. The active database and its journal files cannot be export destinations. Replacements are serialized across app processes using the same ledger. The transaction CSV export remains separate.
+Data safety also offers a separate versioned JSON export of loan records, balance history, loan changes, mortgage evidence and lifecycle history, and payment decisions. It includes retained parsed source context, not original bank HTML. It can contain sensitive financial information, excludes transactions, and is not a restorable full backup. Replacing an existing file requires confirmation; the replacement is staged and the destination is checked again before it is replaced. If a restore replaces the ledger, start the export again instead of reusing an earlier confirmation. The active database and its journal files cannot be export destinations. Replacements are serialized across app processes using the same ledger. The transaction CSV export remains separate.
+
+A successful restore (including undo restore) clears unsaved property, loan, and investment drafts and resets the exchange-rate views. The rate book reloads from the restored ledger; open a report again to recalculate it. Ordinary refreshes do not reset those drafts.
+
+Restore also clears unsaved recurring commitment edits and removes the previous schedule's actions until the restored schedule loads. Refreshing commitments without restoring keeps the current draft.
 
 Historical versions 1-12 remain readable with their existing capabilities; restoring them initializes default categories without inferring custom categories from old references or inventing missing undo evidence. Split allocations are validated against the household catalog rather than a fixed category list. Version 1 discards merchant rules; versions 2+ require them. Coverage/rates are required from version 3, properties from 4, loans from 6, holdings from 7, household shares from 9, and recurring collections from 10. Earlier absent registry collections normalize to empty arrays; pending observations remain optional. Snapshot and list queries deliberately retain their different ordering and household scopes, and financial data remains local.
 

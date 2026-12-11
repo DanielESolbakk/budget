@@ -18,11 +18,8 @@ function formatProjectedMinor(projectedMinor: number): string {
 }
 
 export function ForecastSection({ dashboardData }: ForecastSectionProps): React.JSX.Element {
-  const recentMonths = dashboardData.monthlyTotals.slice(-3);
-  const latestMonth = recentMonths.at(-1)?.yearMonth;
-  const isIncomplete = recentMonths.some((month) =>
-    dashboardData.incompleteCurrencyMonths?.includes(month.yearMonth)
-  );
+  const latestMonth = dashboardData.monthlyTotals.at(-1)?.yearMonth;
+  const { forecast } = dashboardData;
   return (
     <section aria-label="Forecast">
       <h2>Forecast</h2>
@@ -31,17 +28,17 @@ export function ForecastSection({ dashboardData }: ForecastSectionProps): React.
         {latestMonth === undefined ? " No recorded history yet." : ` Based on recorded history through ${latestMonth}.`}
         {" "}This outlook does not follow the review month selector.
       </p>
-      {isIncomplete ? (
+      {forecast.state === "incomplete" ? (
         <p className="currency-warning" role="status">
           Forecast unavailable: incomplete NOK history. Record missing dated exchange rates before relying on an outlook.
         </p>
-      ) : dashboardData.forecast.usedFallback ? (
+      ) : forecast.usedFallback ? (
         <p role="status">Not enough history for an outlook. Record booked transactions to build monthly history.</p>
       ) : (
         <>
           <p>Estimated from the average of up to three recent monthly totals.</p>
           <ul className="financial-rows">
-            {dashboardData.forecast.entries.map((entry) => (
+            {forecast.entries.map((entry) => (
               <li key={entry.yearMonth}>
                 <strong>{entry.yearMonth}</strong>
                 <span className="financial-row-value" aria-label={`Projected amount ${formatProjectedMinor(entry.projectedMinor)}`}>

@@ -1,6 +1,7 @@
 import { addMinorUnits as addSafeMinorUnits } from "../domain/money/minorUnits.js";
 import { nextYearMonth } from "../domain/date/calendarDate.js";
-import { buildDashboardData, queryHouseholdDashboardData } from "./dashboardApi.js";
+import { queryHouseholdDashboardData } from "./dashboardApi.js";
+import { getForecastHistoryWindow, getForecastMonths, simpleForecast } from "../domain/forecast/simpleForecast.js";
 import { createRecurringCommitmentService } from "./recurringCommitmentService.js";
 import { createSpendableCashService } from "./spendableCashService.js";
 import type { LocalLedgerDatabase } from "./backup/localLedgerSqlite.js";
@@ -8,6 +9,8 @@ import { convertCurrencyAmount } from "../domain/money/convertCurrencyAmount.js"
 import { selectActiveAccounts } from "../shared/accountLifecycle.js";
 import {
   calculateCashflowScenario,
+  createIncompleteCashflowScenarioResult,
+  getCashflowScenarioHorizonProblem,
   validateCashflowScenarioRequest,
   type CashflowScenarioIncompleteReason,
   type CashflowScenarioRequest,
@@ -31,10 +34,9 @@ function removeLinkedCommitmentPaymentsFromHistory(
   householdId: string,
   monthlyTotals: readonly { yearMonth: string; totalMinor: number }[],
   includedCommitmentIds: ReadonlySet<string>,
-  incompleteCurrencyMonths: readonly string[],
   rates: ReturnType<LocalLedgerDatabase["listExchangeRates"]>
 ): Array<{ yearMonth: string; totalMinor: number }> {
-  const historyMonths = new Set(monthlyTotals.slice(-3).map(({ yearMonth }) => yearMonth));
+  const historyMonths = new Set(getForecastHistoryWindow(monthlyTotals).map(({ yearMonth }) => yearMonth));
   if (historyMonths.size === 0 || includedCommitmentIds.size === 0) {
     return [...monthlyTotals];
   }
@@ -70,12 +72,7 @@ function removeLinkedCommitmentPaymentsFromHistory(
       rates,
     });
     if (conversion.state === "incomplete") {
-      if (!incompleteCurrencyMonths.includes(yearMonth)) {
-        throw new Error(
-          `NOK dashboard totals omitted missing currency history for linked payment ${link.id}.`
-        );
-      }
-      continue;
+      throw new Error(`Forecast history has no dated rate for linked payment ${link.id}.`);
     }
 
     adjustmentsByMonth.set(
@@ -143,49 +140,18 @@ export function createCashflowScenarioService(
     }
 
     const dashboard = queryHouseholdDashboardData(database, runtimeMetadata.household.id);
-    const rates = database.listExchangeRates();
-    const initialForecastEntries = dashboard.forecast.entries;
-    if (initialForecastEntries.length !== 3) {
-      throw new Error("The household forecast must contain exactly three months.");
-    }
-    const horizonEndExclusive = `${nextYearMonth(initialForecastEntries.at(-1)!.yearMonth)}-01`;
     const evaluatedDateIso = evaluatedAtIso.slice(0, 10);
-    const scheduledCommitments = createRecurringCommitmentService(database, {
-      now: () => evaluatedAt,
-    }).getSchedule(evaluatedAtIso, horizonEndExclusive);
-    const includedCommitmentIds = new Set(
-      scheduledCommitments.occurrences
-        .filter((occurrence) =>
-          occurrence.dueDateIso >= evaluatedDateIso &&
-          occurrence.dueDateIso < horizonEndExclusive
-        )
-        .map(({ commitmentId }) => commitmentId)
-    );
-    const baselineMonthlyTotals = removeLinkedCommitmentPaymentsFromHistory(
-      database,
-      runtimeMetadata.household.id,
-      dashboard.monthlyTotals,
-      includedCommitmentIds,
-      dashboard.incompleteCurrencyMonths ?? [],
-      rates
-    );
-    const adjustedForecastEntries = buildDashboardData({
-      monthlyTotals: baselineMonthlyTotals,
-      fallbackStartYearMonth: evaluatedAtIso.slice(0, 7),
-    }).forecast.entries.map(({ yearMonth, projectedMinor }) => ({
-      yearMonth,
-      netCashflowNokMinor: projectedMinor,
-    }));
-
-    if (
-      adjustedForecastEntries.length !== 3 ||
-      adjustedForecastEntries.some((entry, index) =>
-        entry.yearMonth !== initialForecastEntries[index]?.yearMonth
-      )
-    ) {
-      throw new Error("The household forecast horizon changed while adjusting linked payments.");
+    const fallbackMonth = evaluatedDateIso.slice(0, 7);
+    const forecastMonths = getForecastMonths(dashboard.monthlyTotals, 3, fallbackMonth);
+    const horizonProblem = getCashflowScenarioHorizonProblem(forecastMonths[0]!, evaluatedAtIso);
+    if (horizonProblem !== null) {
+      return createIncompleteCashflowScenarioResult(
+        { evaluatedAtIso, useLatestRateScenario: request.useLatestRateScenario },
+        [horizonProblem]
+      );
     }
-    const baselineMonthlyCashflows = adjustedForecastEntries;
+    const rates = database.listExchangeRates();
+    const horizonEndExclusive = `${nextYearMonth(forecastMonths.at(-1)!)}-01`;
     const estimate = createSpendableCashService(database, {
       now: () => evaluatedAt,
     }).getEstimate({
@@ -198,45 +164,57 @@ export function createCashflowScenarioService(
     });
 
     const baselineIncompleteReasons: CashflowScenarioIncompleteReason[] = [];
-    if ((dashboard.incompleteCurrencyMonths?.length ?? 0) > 0) {
+    if (dashboard.forecast.state === "incomplete") {
       baselineIncompleteReasons.push({
         code: "baseline-currency-history-incomplete",
-        message: `NOK history is incomplete for ${dashboard.incompleteCurrencyMonths!.join(", ")}.`,
+        message: `NOK history is incomplete for ${dashboard.forecast.missingRateMonths.join(", ")}.`,
       });
     }
     if (estimate.state === "incomplete") {
       baselineIncompleteReasons.push(...estimate.incompleteReasons.map(mapBaselineReason));
     }
-
-    let startingCashNokMinor = 0;
-    let baselineCashEvents: Array<{
-      id: string;
-      dateIso: string;
-      description: string;
-      amountNokMinor: number;
-    }> = [];
-    if (estimate.state === "complete") {
-      startingCashNokMinor = estimate.selectedAccounts.reduce(
-        (total, account) => addMinorUnits(total, account.balanceNokMinor),
-        0
+    if (estimate.state === "incomplete" || baselineIncompleteReasons.length > 0) {
+      return createIncompleteCashflowScenarioResult(
+        { evaluatedAtIso, useLatestRateScenario: request.useLatestRateScenario },
+        baselineIncompleteReasons
       );
-      for (const lineItem of estimate.lineItems) {
-        if (lineItem.dateIso <= evaluatedAtIso.slice(0, 10)) {
-          startingCashNokMinor = addMinorUnits(
-            startingCashNokMinor,
-            lineItem.amountNokMinor
-          );
-        }
-      }
-      baselineCashEvents = estimate.lineItems
-        .filter((lineItem) => lineItem.dateIso > evaluatedAtIso.slice(0, 10))
-        .map((lineItem) => ({
-          id: lineItem.id,
-          dateIso: lineItem.dateIso,
-          description: lineItem.description,
-          amountNokMinor: lineItem.amountNokMinor,
-        }));
     }
+
+    const scheduledCommitments = createRecurringCommitmentService(database, {
+      now: () => evaluatedAt,
+    }).getSchedule(evaluatedAtIso, horizonEndExclusive);
+    const includedCommitmentIds = new Set(
+      scheduledCommitments.occurrences
+        .filter((occurrence) =>
+          occurrence.dueDateIso >= evaluatedDateIso &&
+          occurrence.dueDateIso < horizonEndExclusive
+        )
+        .map(({ commitmentId }) => commitmentId)
+    );
+    const baselineMonthlyTotals = removeLinkedCommitmentPaymentsFromHistory(
+      database, runtimeMetadata.household.id, dashboard.monthlyTotals, includedCommitmentIds, rates
+    );
+    const baselineMonthlyCashflows = simpleForecast(baselineMonthlyTotals, 3, fallbackMonth).entries
+      .map(({ yearMonth, projectedMinor }) => ({ yearMonth, netCashflowNokMinor: projectedMinor }));
+    if (baselineMonthlyCashflows.length !== forecastMonths.length ||
+      baselineMonthlyCashflows.some((entry, index) => entry.yearMonth !== forecastMonths[index])) {
+      throw new Error("The household forecast horizon changed while adjusting linked payments.");
+    }
+
+    let startingCashNokMinor = estimate.selectedAccounts.reduce(
+      (total, account) => addMinorUnits(total, account.balanceNokMinor),
+      0
+    );
+    for (const lineItem of estimate.lineItems) {
+      if (lineItem.dateIso <= evaluatedDateIso) {
+        startingCashNokMinor = addMinorUnits(startingCashNokMinor, lineItem.amountNokMinor);
+      }
+    }
+    const baselineCashEvents = estimate.lineItems
+      .filter((lineItem) => lineItem.dateIso > evaluatedDateIso)
+      .map(({ id, dateIso, description, amountNokMinor }) => ({
+        id, dateIso, description, amountNokMinor,
+      }));
 
     return calculateCashflowScenario({
       evaluatedAtIso,
@@ -246,9 +224,6 @@ export function createCashflowScenarioService(
       assumptions: request.assumptions,
       rates,
       useLatestRateScenario: request.useLatestRateScenario,
-      ...(baselineIncompleteReasons.length === 0
-        ? {}
-        : { baselineIncompleteReasons }),
     });
   }
 

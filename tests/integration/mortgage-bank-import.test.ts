@@ -2395,8 +2395,11 @@ describe("mortgage import CI contract", () => {
     expect(nextJob).toBeGreaterThan(playwrightStart);
 
     const playwrightJob = workflow.slice(playwrightStart, nextJob);
-    expect(playwrightJob).not.toContain("Mortgage import benchmark proxy probe");
-    expect(playwrightJob).not.toContain("benchmark:mortgage-import");
+    const shardWorkflow = readFileSync(join(process.cwd(), ".github", "workflows", "playwright-windows-shard.yml"), "utf8");
+    for (const phase of [playwrightJob, shardWorkflow]) {
+      expect(phase).not.toContain("Mortgage import benchmark proxy probe");
+      expect(phase).not.toContain("benchmark:mortgage-import");
+    }
   });
 });
 
