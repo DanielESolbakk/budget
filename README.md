@@ -202,6 +202,14 @@ prove IPC behavior. Pure workflow, dashboard view-model, fingerprint, and static
 markup checks run in the unit lane; persistence-backed imports run in integration.
 Playwright remains the native runtime lane.
 
+On GitHub Actions, `Playwright Windows Runtime` reports the combined result
+of two Windows shards and is the only Windows check in the
+[branch protection baseline](.github/branch-protection/README.md).
+When extended CI is in scope, both shards must pass.
+Open `playwright-windows-artifacts-shard-1` or `playwright-windows-artifacts-shard-2`
+on the workflow run for the failing shard's HTML report and any saved traces.
+The local Playwright command still runs the full suite without sharding.
+
 Relocated cases (none discarded):
 
 | Previous lane/file | Current unit file | Cases |
