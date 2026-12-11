@@ -156,6 +156,10 @@ If a reversal was linked by mistake, unlink the payment association and explicit
 
 Run `npm run benchmark:mortgage-association` to measure a local synthetic 10,000-transaction association workflow, including 24 confirmed links and whole-process peak memory. The owner-approved limits apply only to the reference PC described in the [PRD](docs/ways-of-work/plan/budget-planner/budget-planner.md); the command reports measurements, not performance guarantees for other machines.
 
+The integration test allows up to 15 seconds for the entire check, including
+SQLite fixture setup and cleanup. That timeout does not change the
+reference-PC performance limits.
+
 On each property, edit the household ownership share; on each loan, edit the household responsibility share separately. Enter a percentage from 0 to 100 with up to two decimal places (for example, `75.25` or `75,25`). Both default to 100% and are saved locally and in backup snapshots using exact whole basis points internally. Shares do not change recorded amounts or currencies and do not determine legal ownership or liability.
 
 In **Household** > **Data safety**, create a local backup, export ledger data, or restore a saved backup snapshot.
