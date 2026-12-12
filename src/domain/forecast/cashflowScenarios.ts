@@ -50,6 +50,7 @@ export interface CashflowScenarioIncompleteReason {
     | "stale-balance"
     | "unverified-balance"
     | "missing-exchange-rate"
+    | "unknown-currency"
     | "unknown-variable-commitment"
     | "missing-reconciled-transaction"
     | "invalid-reconciled-transaction";

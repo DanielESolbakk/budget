@@ -456,6 +456,11 @@ export function runPdfImportWorkflow(
     },
   };
 
+  const defaultCurrencyCode = dependencies.getAccountCurrencyCode?.(input.accountId) ??
+    parseResult.sourceRows.find((row) => row.currencyCode !== undefined)?.currencyCode;
+  if (defaultCurrencyCode === undefined) {
+    throw new Error(`PDF import account currency is unavailable: ${input.accountId}`);
+  }
   const insertedCount = dependencies.appendImportJobAndTransactions(
     importJob,
     pendingTransactions,
@@ -496,11 +501,6 @@ export function runPdfImportWorkflow(
       };
     }
   );
-  const defaultCurrencyCode = dependencies.getAccountCurrencyCode?.(input.accountId) ??
-    parseResult.sourceRows.find((row) => row.currencyCode !== undefined)?.currencyCode;
-  if (defaultCurrencyCode === undefined) {
-    throw new Error(`PDF import account currency is unavailable: ${input.accountId}`);
-  }
   const reconciliation = reconcileImportJob(
     input.importJobId,
     reconciliationSourceRows,

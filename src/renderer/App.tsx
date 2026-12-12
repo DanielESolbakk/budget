@@ -603,6 +603,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
                 setRefreshCounter((counter) => counter + 1);
               }}
               onOpenLedger={() => openWorkspace("transactions", true)}
+              onOpenLoans={() => openWorkspace("loans", true)}
               onReviewUncategorized={openReviewQueue}
             />
           )}

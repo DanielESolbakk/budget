@@ -813,18 +813,17 @@ test.describe("PDF import renderer workflow", () => {
     const snapshot = loadPersistedSnapshot(databasePath);
     const importedTransactions = snapshot.transactions.filter((transaction) => transaction.sourceType === "pdf");
     expect(importedTransactions).toHaveLength(2);
+    expect(importedTransactions.map((transaction) => transaction.currencyCode)).toEqual([undefined, undefined]);
     expect(importedTransactions).toEqual(expect.arrayContaining([
       expect.objectContaining({
         bookedAtIso: "2026-05-27T00:00:00Z",
         amountMinor: 5_000_000,
         merchantRaw: "SALARY",
-        currencyCode: "NOK",
       }),
       expect.objectContaining({
         bookedAtIso: "2026-05-26T00:00:00Z",
         amountMinor: -9_770,
         merchantRaw: "MERCHANT-005 Butikkjop",
-        currencyCode: "NOK",
       }),
     ]));
 
@@ -848,9 +847,9 @@ test.describe("PDF import renderer workflow", () => {
     window,
   }) => {
     const generatedPdfPath = join(createTemporaryDirectory(), `rogaland-ten-transactions-${randomUUID()}.pdf`);
-    writeFileSync(generatedPdfPath, createSyntheticPdfWithText(readFileSync(FIXTURE_PATH, "utf8")));
+    writeFileSync(generatedPdfPath, createSyntheticPdfWithText(`Valuta: NOK\n${readFileSync(FIXTURE_PATH, "utf8")}`));
     const baselineTransactions = loadPersistedSnapshot(databasePath).transactions.filter((transaction) =>
-      transaction.bookedAtIso.startsWith("2026-05")
+      transaction.bookedAtIso.startsWith("2026-05") && transaction.currencyCode === "NOK"
     );
     const baselineIncomeMinor = baselineTransactions.reduce(
       (total, transaction) => total + Math.max(0, transaction.amountMinor),

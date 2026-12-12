@@ -1,4 +1,4 @@
-import { formatMinorUnits } from "../domain/money/minorUnits.js";
+import { formatMinorUnits, minorUnitsToDecimal } from "../domain/money/minorUnits.js";
 
 const currencyFormatters = new Map<string, Intl.NumberFormat>();
 
@@ -24,6 +24,12 @@ export function getCurrencyFormatter(currencyCode: string): Intl.NumberFormat {
 
 export function formatCurrencyAmount(amountMinor: number, currencyCode: string): string {
   return formatMinorUnits(amountMinor, getCurrencyFormatter(currencyCode));
+}
+
+export function formatRecordedCurrencyAmount(amountMinor: number, currencyCode: string | undefined): string {
+  return currencyCode === undefined
+    ? `${minorUnitsToDecimal(amountMinor)} (currency unknown)`
+    : formatCurrencyAmount(amountMinor, currencyCode);
 }
 
 export function formatCurrencySymbolAmount(amountMinor: number, currencyCode: string): string {

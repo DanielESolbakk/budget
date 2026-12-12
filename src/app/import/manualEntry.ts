@@ -116,6 +116,7 @@ export function submitManualEntry(
     accountId,
     bookedAtIso: input.bookedAtIso.trim(),
     amountMinor: input.amountMinor,
+    ...(input.currencyCode === undefined ? {} : { currencyCode: input.currencyCode }),
     merchantRaw: input.merchantRaw.trim(),
     importJobId,
     ...(categoryId !== undefined ? { categoryId } : {}),

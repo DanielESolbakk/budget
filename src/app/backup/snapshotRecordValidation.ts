@@ -409,6 +409,18 @@ export function validateTransactions(
       !isNonEmptyString(transaction.merchantRaw) ||
       !isOptionalString(transaction.currencyCode) ||
       (transaction.currencyCode !== undefined && !isCurrencyCode(transaction.currencyCode)) ||
+      (transaction.currencyConfirmation !== undefined &&
+        (!isRecord(transaction.currencyConfirmation) ||
+          transaction.currencyConfirmation.actor !== "user" ||
+          !isNonEmptyString(transaction.currencyConfirmation.confirmedAtIso) ||
+          Number.isNaN(Date.parse(transaction.currencyConfirmation.confirmedAtIso)) ||
+          (transaction.currencyConfirmation.previous !== undefined &&
+            (!Array.isArray(transaction.currencyConfirmation.previous) ||
+              !transaction.currencyConfirmation.previous.every((entry: unknown) =>
+                isRecord(entry) && isCurrencyCode(entry.currencyCode) &&
+                isNonEmptyString(entry.confirmedAtIso) && !Number.isNaN(Date.parse(entry.confirmedAtIso))
+              ))) ||
+          transaction.currencyCode === undefined)) ||
       !isOptionalString(transaction.sourceType) ||
       (transaction.sourceType !== undefined &&
         transaction.sourceType !== "csv" &&

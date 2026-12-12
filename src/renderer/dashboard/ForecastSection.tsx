@@ -30,7 +30,7 @@ export function ForecastSection({ dashboardData }: ForecastSectionProps): React.
       </p>
       {forecast.state === "incomplete" ? (
         <p className="currency-warning" role="status">
-          Forecast unavailable: incomplete NOK history. Record missing dated exchange rates before relying on an outlook.
+          Forecast unavailable: incomplete NOK history. Some transaction currencies or dated exchange rates are missing.
         </p>
       ) : forecast.usedFallback ? (
         <p role="status">Not enough history for an outlook. Record booked transactions to build monthly history.</p>

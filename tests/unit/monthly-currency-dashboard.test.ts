@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   buildDashboardViewContract,
   createMonthlyCategoryTargetStore,
@@ -6,6 +8,7 @@ import {
   refreshDashboardViewContractMonth,
 } from "../../src/app/dashboardApi.js";
 import type { Account, ExchangeRate, Transaction } from "../../src/domain/types.js";
+import { MonthlyTotalsSection } from "../../src/renderer/dashboard/MonthlyTotalsSection.js";
 
 const accounts: Account[] = [
   { id: "account", householdId: "household", name: "Synthetic account", currencyCode: "NOK" },
@@ -127,12 +130,29 @@ describe("currency-aware monthly review", () => {
     expect(snapshot.currencyReport?.incompleteCurrencies).toEqual(["GBP"]);
   });
 
-  it("uses account currency for legacy records without an explicit transaction currency", () => {
+  it("excludes unknown-currency transactions rather than guessing from the account", () => {
     const legacy = { ...transactions[2]! };
     delete legacy.currencyCode;
     const { snapshot } = snapshotFor([legacy], [datedRate], [{ ...accounts[0]!, currencyCode: "GBP" }]);
-    expect(snapshot.monthlyTotals.expenseMinor).toBe(97_500);
-    expect(snapshot.currencyReport?.nativeSubtotals).toEqual([{ currencyCode: "GBP", totalMinor: -7800 }]);
+    expect(snapshot.monthlyTotals.expenseMinor).toBe(0);
+    expect(snapshot.currencyReport?.nativeSubtotals).toEqual([]);
+    expect(snapshot.currencyReport?.unknownCurrencyTransactionCount).toBe(1);
+    expect(snapshot.currencyReport?.nokSubtotalMinor).toBeNull();
+    expect(snapshot.currencyReport?.transactions[0]).toMatchObject({
+      nativeCurrencyCode: null,
+      nokAmountMinor: null,
+    });
+  });
+
+  it("explains excluded unknown-currency transactions in monthly totals", () => {
+    const unknown = { ...transactions[0]! };
+    delete unknown.currencyCode;
+    const markup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: snapshotFor([unknown]),
+      refreshKey: 0,
+    }));
+    expect(markup).toContain("Incomplete NOK subtotal");
+    expect(markup).toContain("Currency is unknown");
   });
 
   it("retains a populated incomplete month when none of its transactions can be converted", () => {

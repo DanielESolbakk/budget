@@ -1,14 +1,17 @@
 import React from "react";
 import { MortgageCashEventsList } from "../../MortgageCashEventsList.js";
 import { isCurrencyCode, type Account } from "../../../domain/types.js";
+import { minorUnitsToDecimal } from "../../../domain/money/minorUnits.js";
 import type {
   MortgageAutomaticMatchPreview,
+  MortgageCurrencyUnknownCandidate,
   MortgageManualMatchPreview,
   MortgageHistoricalPaymentCandidate,
   MortgageHistoricalPaymentPreview,
   MortgageReconciliationIncompleteReason,
   MortgageReconciliationPreview,
   MortgagePaymentReversalCandidate,
+  MortgagePaymentScopeSetting,
 } from "../../../shared/mortgageCashEvents.js";
 import { errorMessage } from "../registryErrorMessage.js";
 import { formatAmount } from "./loanFormState.js";
@@ -36,9 +39,14 @@ export function MortgagePaymentReview({
   const [isOpen, setIsOpen] = React.useState(false);
   const [accounts, setAccounts] = React.useState<readonly Account[]>([]);
   const [accountId, setAccountId] = React.useState("");
+  const [cashScope, setCashScope] = React.useState<MortgagePaymentScopeSetting["scope"]>("unknown");
+  const [scopeNeedsReview, setScopeNeedsReview] = React.useState(false);
   const [preview, setPreview] = React.useState<MortgageReconciliationPreview | null>(null);
   const [manualPage, setManualPage] = React.useState(0);
   const [showRejected, setShowRejected] = React.useState(false);
+  const [searchWindowDays, setSearchWindowDays] = React.useState<3 | 14>(3);
+  const [currencyDrafts, setCurrencyDrafts] = React.useState<Record<string, string>>({});
+  const [showConfirmedCurrencies, setShowConfirmedCurrencies] = React.useState(false);
   const [historicalMonth, setHistoricalMonth] = React.useState("");
   const [historicalPage, setHistoricalPage] = React.useState(0);
   const [historical, setHistorical] = React.useState<MortgageHistoricalPaymentPreview | null>(null);
@@ -55,9 +63,19 @@ export function MortgagePaymentReview({
     setIsWorking(true);
     setError(null);
     try {
-      const context = await window.budgetApi.accounts.getCurrent();
+      const [context, savedScope] = await Promise.all([
+        window.budgetApi.accounts.getCurrent(),
+        window.budgetApi.mortgageImport.getPaymentScope(loanId),
+      ]);
       if (context === null) throw new Error("The household is not available.");
-      if (request === generation.current) setAccounts(context.accounts);
+      if (request === generation.current) {
+        setAccounts(context.accounts);
+        if (savedScope !== null) {
+          setAccountId(savedScope.accountId);
+          setCashScope(savedScope.requiresReconfirmation ? "unknown" : savedScope.scope);
+          setScopeNeedsReview(savedScope.requiresReconfirmation);
+        }
+      }
     } catch (failure: unknown) {
       if (request === generation.current) setError(errorMessage(failure, "Unable to load payment accounts."));
     } finally {
@@ -65,7 +83,61 @@ export function MortgagePaymentReview({
     }
   }
 
-  async function findProposals(page: number, rejectedView = showRejected): Promise<void> {
+  async function savePaymentScope(): Promise<void> {
+    if (accountId === "") return;
+    const request = ++generation.current;
+    setIsWorking(true);
+    setError(null);
+    setStatus(null);
+    try {
+      await window.budgetApi.mortgageImport.savePaymentScope({ loanId, accountId, scope: cashScope });
+      onPaymentChanged();
+      if (request === generation.current) {
+        setScopeNeedsReview(false);
+        setPreview(null);
+        setStatus("Payment account and cash scope saved.");
+      }
+    } catch (failure: unknown) {
+      if (request === generation.current) setError(errorMessage(failure, "Unable to save the payment account and cash scope."));
+    } finally {
+      if (request === generation.current) setIsWorking(false);
+    }
+  }
+
+  async function confirmCurrency(candidate: MortgageCurrencyUnknownCandidate): Promise<void> {
+    const request = ++generation.current;
+    setIsWorking(true);
+    setError(null);
+    setStatus(null);
+    let saved = false;
+    try {
+      await window.budgetApi.mortgageImport.confirmPaymentCurrency({
+        loanId, accountId, candidate, currencyCode: currencyDrafts[candidate.transactionId] ?? "", searchWindowDays,
+      });
+      saved = true;
+      onPaymentChanged();
+      if (request !== generation.current) return;
+      setPreview(null);
+      setHistorical(null);
+      setStatus("Currency confirmed for this transaction throughout the app.");
+      const result = await window.budgetApi.mortgageImport.previewPayments({
+        loanId, accountId, manualPage, showRejected, searchWindowDays,
+      });
+      if (request === generation.current) setPreview(result);
+    } catch (failure: unknown) {
+      if (request === generation.current) {
+        setError(errorMessage(failure, saved
+          ? "Currency was saved, but payment review could not be refreshed."
+          : "Unable to confirm this currency."));
+      }
+    } finally {
+      if (request === generation.current) setIsWorking(false);
+    }
+  }
+
+  async function findProposals(
+    page: number, rejectedView = showRejected, windowDays = searchWindowDays
+  ): Promise<void> {
     if (accountId === "") return;
     const request = ++generation.current;
     setIsWorking(true);
@@ -73,12 +145,13 @@ export function MortgagePaymentReview({
     setStatus(null);
     try {
       const result = await window.budgetApi.mortgageImport.previewPayments({
-        loanId, accountId, manualPage: page, showRejected: rejectedView,
+        loanId, accountId, manualPage: page, showRejected: rejectedView, searchWindowDays: windowDays,
       });
       if (request === generation.current) {
         setPreview(result);
         setManualPage(page);
         setShowRejected(rejectedView);
+        setSearchWindowDays(windowDays);
       }
     } catch (failure: unknown) {
       if (request === generation.current) {
@@ -105,11 +178,11 @@ export function MortgagePaymentReview({
         await window.budgetApi.mortgageImport.unlinkPayment({ loanId, decisionId: value });
       } else if (action === "manual" && typeof value !== "string" && "previouslyRejected" in value) {
         await window.budgetApi.mortgageImport.confirmManualPayment({
-          loanId, accountId, proposal: value, manualPage, showRejected,
+          loanId, accountId, proposal: value, manualPage, showRejected, searchWindowDays,
         });
       } else if (action === "manual-reject" && typeof value !== "string" && "previouslyRejected" in value) {
         await window.budgetApi.mortgageImport.rejectManualPayment({
-          loanId, accountId, proposal: value, manualPage, showRejected,
+          loanId, accountId, proposal: value, manualPage, showRejected, searchWindowDays,
         });
       } else if (action === "manual-reconfirm" && typeof value !== "string" &&
                  "previouslyRejected" in value && decisionId !== undefined) {
@@ -141,7 +214,7 @@ export function MortgagePaymentReview({
         : action === "reverse" ? "Explicit reversal linked; this payment needs review."
         : action === "reject" || action === "manual-reject" ? "Payment proposal rejected." : "Payment link removed.");
       const result = await window.budgetApi.mortgageImport.previewPayments({
-        loanId, accountId, manualPage, showRejected,
+        loanId, accountId, manualPage, showRejected, searchWindowDays,
       });
       if (request === generation.current) setPreview(result);
     } catch (failure: unknown) {
@@ -238,7 +311,12 @@ export function MortgagePaymentReview({
           disabled={isWorking}
           onChange={(event) => {
             setAccountId(event.target.value);
+            setCashScope("unknown");
+            setScopeNeedsReview(false);
+            setCurrencyDrafts({});
+            setShowConfirmedCurrencies(false);
             setShowRejected(false);
+            setSearchWindowDays(3);
             setPreview(null);
             setHistorical(null);
             setError(null);
@@ -249,6 +327,26 @@ export function MortgagePaymentReview({
           {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
         </select>
       </label>
+      <label>
+        Does this account pay the whole scheduled amount?
+        <select
+          value={cashScope}
+          disabled={isWorking || accountId === ""}
+          onChange={(event) => {
+            const value = event.target.value;
+            if (value === "full" || value === "partial" || value === "unknown") setCashScope(value);
+          }}
+        >
+          <option value="unknown">Not sure</option>
+          <option value="full">Yes, the whole amount</option>
+          <option value="partial">No, only part of it</option>
+        </select>
+      </label>
+      <p>Cash payment scope is separate from your share of the debt. Save a new choice when the payment account changes.</p>
+      {scopeNeedsReview && <p role="status">The account or loan identity changed. Please confirm the payment scope again.</p>}
+      <button type="button" disabled={isWorking || accountId === ""} onClick={() => void savePaymentScope()}>
+        Save payment account and cash scope
+      </button>
       <button type="button" disabled={isWorking || accountId === ""} onClick={() => void findProposals(0, false)}>
         Find payment proposals
       </button>
@@ -349,6 +447,93 @@ export function MortgagePaymentReview({
       </section>
       {preview !== null && (
         <>
+          {preview.currencyUnknownCandidates.length > 0 && (
+            <section aria-label="Transactions with unknown currency">
+              <h6>Currency needs confirmation</h6>
+              <p>
+                These debits may be unrelated to the mortgage. Check the statement before confirming a
+                currency. Confirmation updates the transaction throughout the app, including reports and exports.
+                Only two-decimal currencies are currently supported.
+              </p>
+              <ul>
+                {preview.currencyUnknownCandidates.map((candidate) => (
+                  <li key={candidate.transactionId}>
+                    <p>
+                      Currency unknown: {candidate.bookedDateIso}, {candidate.merchantRaw},{" "}
+                      {minorUnitsToDecimal(candidate.amountMinor)}. Account: {candidate.accountName}{" "}
+                      (account currency {candidate.accountCurrencyCode}).
+                    </p>
+                    <p>
+                      Source: {candidate.sourceName ?? "Not recorded"}.
+                      {candidate.statementReference !== null && ` Reference: ${candidate.statementReference}.`}
+                    </p>
+                    <label>
+                      Currency code for {candidate.merchantRaw}
+                      <input
+                        value={currencyDrafts[candidate.transactionId] ?? ""}
+                        disabled={isWorking}
+                        maxLength={3}
+                        onChange={(event) => setCurrencyDrafts((drafts) => ({
+                          ...drafts, [candidate.transactionId]: event.target.value.toUpperCase(),
+                        }))}
+                      />
+                    </label>{" "}
+                    <button
+                      type="button"
+                      disabled={isWorking || (currencyDrafts[candidate.transactionId] ?? "") === ""}
+                      onClick={() => void confirmCurrency(candidate)}
+                    >
+                      Confirm currency
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          {preview.confirmedCurrencyCandidates.length > 0 && (
+            <section aria-label="Confirmed transaction currencies">
+              <button
+                type="button"
+                aria-expanded={showConfirmedCurrencies}
+                onClick={() => setShowConfirmedCurrencies((shown) => !shown)}
+              >
+                {showConfirmedCurrencies ? "Hide confirmed currencies" : "Review confirmed currencies"}
+              </button>
+              {showConfirmedCurrencies && (
+                <>
+                  <p>Changes apply throughout the app. Previous confirmations remain in the local backup.</p>
+                  <ul>
+                    {preview.confirmedCurrencyCandidates.map((candidate) => (
+                      <li key={candidate.transactionId}>
+                        <p>
+                          Confirmed currency {candidate.currencyCode}: {candidate.bookedDateIso},{" "}
+                          {candidate.merchantRaw}, {minorUnitsToDecimal(candidate.amountMinor)}.
+                        </p>
+                        <label>
+                          Change currency code for {candidate.merchantRaw}
+                          <input
+                            value={currencyDrafts[candidate.transactionId] ?? ""}
+                            disabled={isWorking}
+                            maxLength={3}
+                            onChange={(event) => setCurrencyDrafts((drafts) => ({
+                              ...drafts, [candidate.transactionId]: event.target.value.toUpperCase(),
+                            }))}
+                          />
+                        </label>{" "}
+                        <button
+                          type="button"
+                          disabled={isWorking || (currencyDrafts[candidate.transactionId] ?? "") === ""}
+                          onClick={() => void confirmCurrency(candidate)}
+                        >
+                          Change currency
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              )}
+            </section>
+          )}
           {preview.cashEvents.length > 0 && (
             <section aria-label="Mortgage obligations review">
               <h6>Mortgage obligations</h6>
@@ -374,6 +559,16 @@ export function MortgagePaymentReview({
           <button type="button" disabled={isWorking} onClick={() => void findProposals(0, !showRejected)}>
             {showRejected ? "Show possible payments" : "Show rejected payments"}
           </button>
+          <button
+            type="button"
+            disabled={isWorking}
+            onClick={() => void findProposals(0, showRejected, searchWindowDays === 3 ? 14 : 3)}
+          >
+            {searchWindowDays === 3 ? "Search within 14 days" : "Search within 3 days"}
+          </button>
+          {searchWindowDays === 14 && (
+            <p>Wider search includes possible payments up to 14 days away. They may be unrelated.</p>
+          )}
           {showRejected && preview.manualCandidates.length === 0 && <p>No rejected payments are available.</p>}
           {!showRejected && preview.matches.length === 0 && preview.manualCandidates.length === 0 &&
             preview.groupReviews.length === 0 && <p>No payment proposals are available.</p>}

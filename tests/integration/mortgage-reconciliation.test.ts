@@ -8,7 +8,10 @@ import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlit
 import { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
 import { createMortgageReconciliationService } from "../../src/app/mortgageReconciliationService.js";
 import { runCsvImportWorkflow } from "../../src/app/import/importCsv.js";
+import { runPdfImportWorkflow } from "../../src/app/import/importPdf.js";
+import { submitManualEntry } from "../../src/app/import/manualEntry.js";
 import { parseCsvText } from "../../src/domain/import/parseCsvText.js";
+import { defaultParserAdapterRegistry } from "../../src/domain/import/parserAdapterRegistry.js";
 import { queryHouseholdDashboardView } from "../../src/app/dashboardApi.js";
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
@@ -33,7 +36,7 @@ const scheduleHtml = `
   </table>
 `;
 
-async function createContinuityFixture(directory: string, linked: boolean) {
+async function createContinuityFixture(directory: string, linked: boolean | "unconfirmed") {
   const paths = {
     january: join(directory, "january.html"),
     march: join(directory, "march.html"),
@@ -85,12 +88,367 @@ async function createContinuityFixture(directory: string, linked: boolean) {
   if (january === undefined) throw new Error("Expected January obligation.");
   const proposal = service.previewAutomaticMatches(context).matches
     .find((match) => match.transactionId === "payment-january");
-  const decision = linked && proposal !== undefined ? service.confirmAutomaticMatch({ ...context, proposal }) : null;
-  if (linked && decision === null) throw new Error("Expected January payment proposal.");
+  const decision = linked === true && proposal !== undefined ? service.confirmAutomaticMatch({ ...context, proposal }) : null;
+  if (linked === true && decision === null) throw new Error("Expected January payment proposal.");
   return { database, importer, context, service, paths, first, january, decision };
 }
 
 describe("mortgage reconciliation", () => {
+  it("persists the selected payment account and explicit cash scope through backup and restore", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-cash-scope-"));
+    const { database, service, context, importer, paths } = await createContinuityFixture(directory, false);
+    let restored: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      expect(service.getPaymentScope(context)).toBeNull();
+      expect(service.savePaymentScope({ ...context, scope: "full" })).toMatchObject({
+        accountId: context.accountId, scope: "full", requiresReconfirmation: false,
+      });
+      expect(service.listCashEvents(context)[0]?.cashScope).toMatchObject({
+        accountIds: [context.accountId], status: "full",
+      });
+      const marchPreview = await importer.previewFiles({
+        filePaths: [paths.march],
+        target: { kind: "existing", loanId: context.loanId },
+        attachmentConfirmed: true,
+      });
+      importer.acceptPreview(marchPreview.previewId, true, false, { kind: "new-baseline" });
+      expect(service.getPaymentScope(context)).toMatchObject({ scope: "full", requiresReconfirmation: false });
+      const backupPath = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: backupPath });
+      restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath: backupPath }));
+      const restoredService = createMortgageReconciliationService(restored);
+      expect(restoredService.getPaymentScope(context)).toMatchObject({
+        accountId: context.accountId, scope: "full", requiresReconfirmation: false,
+      });
+      expect(restoredService.listCashEvents(context)[0]?.cashScope.status).toBe("full");
+    } finally {
+      restored?.close();
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("requires scope reconfirmation when the payment account or bank loan identity changes", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-scope-changes-"));
+    const { database, service, context, first } = await createContinuityFixture(directory, false);
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      const second = database.createAccount({
+        householdId: context.householdId, accountName: "Other", currencyCode: "NOK",
+      });
+      expect(service.listCashEvents({ ...context, accountId: second.id })[0]?.cashScope.status).toBe("unknown");
+      service.savePaymentScope({ ...context, accountId: second.id, scope: "partial" });
+      expect(service.getPaymentScope(context)).toMatchObject({
+        accountId: second.id, scope: "partial", requiresReconfirmation: false,
+      });
+      const dashboard = queryHouseholdDashboardView(database, context.householdId, "2026-01");
+      if (dashboard.state === "loading") throw new Error("Expected a monthly dashboard.");
+      expect(dashboard.snapshot.mortgageCashEvents[0]?.cashScope).toMatchObject({
+        accountIds: [second.id], status: "partial",
+      });
+      database.archiveAccount(second.id, "2026-06-05T00:00:00.000Z");
+      expect(service.getPaymentScope(context)).toMatchObject({ requiresReconfirmation: true });
+      expect(service.listCashEvents({ ...context, accountId: second.id })[0]?.cashScope.status).toBe("unknown");
+      expect(() => service.savePaymentScope({ ...context, accountId: second.id, scope: "full" }))
+        .toThrow(/active payment account/i);
+      service.savePaymentScope({ ...context, scope: "full" });
+      const selectedDashboard = queryHouseholdDashboardView(database, context.householdId, "2026-01");
+      if (selectedDashboard.state === "loading") throw new Error("Expected a monthly dashboard.");
+      expect(selectedDashboard.snapshot.mortgageCashEvents[0]?.cashScope).toMatchObject({
+        accountIds: [context.accountId], status: "full",
+      });
+      const raw = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        const row = raw.prepare("SELECT documents_json FROM mortgage_evidence_versions WHERE loan_id = ?")
+          .get(first.loanId);
+        if (typeof row?.["documents_json"] !== "string") throw new Error("Expected bank evidence.");
+        const documents = JSON.parse(row["documents_json"]) as Array<{
+          identityFingerprint?: { references: string[] };
+        }>;
+        if (documents[0]?.identityFingerprint === undefined) throw new Error("Expected loan identity.");
+        documents[0].identityFingerprint.references = ["a".repeat(64)];
+        raw.prepare("UPDATE mortgage_evidence_versions SET documents_json = ? WHERE loan_id = ?")
+          .run(JSON.stringify(documents), first.loanId);
+      } finally {
+        raw.close();
+      }
+      expect(service.getPaymentScope(context)).toMatchObject({ requiresReconfirmation: true });
+      expect(service.listCashEvents(context)[0]?.cashScope.status).toBe("unknown");
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("flags relevant imported payments without claiming a statement or plan is wrong", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-import-review-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      const createPayment = (accountId: string, bookedAtIso: string, amountMinor: number) => {
+        const result = submitManualEntry({
+          householdId: context.householdId, accountId, bookedAtIso, amountMinor,
+          merchantRaw: "SYNTHETIC DEBIT", currencyCode: "NOK",
+        }, [], database);
+        if (!result.ok) throw new Error("Expected synthetic entry.");
+        return result.importJobId;
+      };
+      const sameAccount = createPayment(context.accountId, "2026-01-30", -105000);
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: sameAccount }))
+        .toEqual([expect.objectContaining({ loanId: context.loanId, differentAccount: false })]);
+      const unrelatedDate = createPayment(context.accountId, "2026-02-15", -110000);
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: unrelatedDate })).toEqual([]);
+      const other = database.createAccount({ householdId: context.householdId, accountName: "Other", currencyCode: "NOK" });
+      const ordinaryPurchase = createPayment(other.id, "2026-01-30", -5000);
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: ordinaryPurchase })).toEqual([]);
+      const differentAccount = createPayment(other.id, "2026-01-29", -110000);
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: differentAccount }))
+        .toEqual([expect.objectContaining({ loanId: context.loanId, differentAccount: true })]);
+      expect(() => service.reviewImportedPayments({ householdId: context.householdId, importJobId: "missing" }))
+        .toThrow(/import/i);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not suppress an automatic proposal when a wider search finds unrelated unknown currency", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-wider-currency-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      const unknown = submitManualEntry({
+        householdId: context.householdId, accountId: context.accountId,
+        bookedAtIso: "2026-02-10", amountMinor: -5000, merchantRaw: "SYNTHETIC PURCHASE",
+      }, [], database);
+      if (!unknown.ok) throw new Error("Expected synthetic entry to be accepted.");
+      const normal = service.previewAutomaticMatches(context);
+      const extended = service.previewAutomaticMatches({ ...context, searchWindowDays: 14 });
+      expect(normal.matches).toHaveLength(1);
+      expect(extended.matches).toEqual(normal.matches);
+      expect(extended.currencyUnknownCandidates).toEqual(expect.arrayContaining([
+        expect.objectContaining({ transactionId: unknown.transaction.id }),
+      ]));
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("offers a bounded wider date search only for explicit manual review", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-wider-search-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      for (const [date, merchant, amount] of [
+        ["2026-02-10", "SYNTHETIC LENDER", -110000],
+        ["2026-02-11", "SYNTHETIC PURCHASE", -5000],
+        ["2026-02-13", "SYNTHETIC TOO LATE", -110000],
+      ] as const) {
+        const result = submitManualEntry({
+          householdId: context.householdId, accountId: context.accountId,
+          bookedAtIso: date, amountMinor: amount, merchantRaw: merchant, currencyCode: "NOK",
+        }, [], database);
+        if (!result.ok) throw new Error("Expected synthetic entry to be accepted.");
+      }
+      const unknown = submitManualEntry({
+        householdId: context.householdId, accountId: context.accountId,
+        bookedAtIso: "2026-02-10", amountMinor: -105000, merchantRaw: "SYNTHETIC UNKNOWN CURRENCY",
+      }, [], database);
+      if (!unknown.ok) throw new Error("Expected synthetic entry to be accepted.");
+      expect(service.previewAutomaticMatches(context).manualCandidates).toEqual([]);
+      expect(service.previewAutomaticMatches(context).currencyUnknownCandidates).toEqual([]);
+      const extended = service.previewAutomaticMatches({ ...context, searchWindowDays: 14 });
+      expect(extended.matches).toEqual([]);
+      const unknownCandidate = extended.currencyUnknownCandidates.find((entry) => entry.transactionId === unknown.transaction.id);
+      if (unknownCandidate === undefined) throw new Error("Expected wider-search currency review.");
+      expect(() => service.confirmPaymentCurrency({ ...context, candidate: unknownCandidate, currencyCode: "NOK" }))
+        .toThrow(/changed/i);
+      service.confirmPaymentCurrency({ ...context, candidate: unknownCandidate, currencyCode: "NOK", searchWindowDays: 14 });
+      expect(() => service.confirmPaymentCurrency({
+        ...context, candidate: unknownCandidate, currencyCode: "EUR", searchWindowDays: 14,
+      })).toThrow(/changed/i);
+      expect(extended.manualCandidates.map((candidate) => candidate.merchantRaw)).toEqual([
+        "SYNTHETIC LENDER", "SYNTHETIC PURCHASE",
+      ]);
+      const candidate = extended.manualCandidates[0];
+      if (candidate === undefined) throw new Error("Expected a wider-search candidate.");
+      expect(service.confirmManualMatch({ ...context, proposal: candidate, searchWindowDays: 14 }))
+        .toMatchObject({ transactionId: candidate.transactionId, action: "confirm" });
+      expect(service.listCashEvents(context)[0]?.settlement.status).toBe("booked");
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("lets a user confirm missing manual-entry currency and preserves the confirmation in a backup", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-currency-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    let restored: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      const manual = submitManualEntry({
+        householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+        amountMinor: -105000, merchantRaw: "SYNTHETIC LENDER",
+      }, [], database);
+      if (!manual.ok) throw new Error("Expected manual entry to be accepted.");
+      const preview = service.previewAutomaticMatches(context);
+      expect(preview).toMatchObject({
+        currencyUnknownCandidates: expect.arrayContaining([
+          expect.objectContaining({ transactionId: manual.transaction.id, accountCurrencyCode: "NOK" }),
+        ]),
+      });
+      const candidate = preview.currencyUnknownCandidates.find((entry) => entry.transactionId === manual.transaction.id);
+      if (candidate === undefined) throw new Error("Expected a candidate with unknown currency.");
+      expect(() => service.confirmPaymentCurrency({ ...context, candidate, currencyCode: "JPY" }))
+        .toThrow(/two.decimal/i);
+      expect(database.getTransactionById(manual.transaction.id)?.currencyCode).toBeUndefined();
+      let confirmed = service.confirmPaymentCurrency({ ...context, candidate, currencyCode: "NOK" });
+      expect(confirmed).toMatchObject({
+        currencyCode: "NOK", currencyConfirmation: { actor: "user", confirmedAtIso: expect.any(String) },
+      });
+      expect(() => service.confirmPaymentCurrency({ ...context, candidate, currencyCode: "EUR" }))
+        .toThrow(/changed|already/i);
+      expect(service.previewAutomaticMatches(context).manualCandidates).toEqual(expect.arrayContaining([
+        expect.objectContaining({ transactionId: manual.transaction.id, currencyCode: "NOK" }),
+      ]));
+      const afterConfirmation = service.previewAutomaticMatches(context);
+      expect(afterConfirmation).toMatchObject({
+        confirmedCurrencyCandidates: expect.arrayContaining([
+          expect.objectContaining({ transactionId: manual.transaction.id, currencyCode: "NOK" }),
+        ]),
+      });
+      const correction = afterConfirmation.confirmedCurrencyCandidates.find(
+        (entry) => entry.transactionId === manual.transaction.id,
+      );
+      if (correction === undefined) throw new Error("Expected a revisitable currency confirmation.");
+      confirmed = service.confirmPaymentCurrency({ ...context, candidate: correction, currencyCode: "EUR" });
+      expect(confirmed).toMatchObject({
+        currencyCode: "EUR", currencyConfirmation: {
+          actor: "user", previous: [{ currencyCode: "NOK", confirmedAtIso: expect.any(String) }],
+        },
+      });
+      const path = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: path });
+      restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath: path }));
+      expect(restored.getTransactionById(manual.transaction.id)).toEqual(confirmed);
+    } finally {
+      restored?.close();
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves CSV import evidence and protects a currency-confirmed debit during import undo", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-csv-currency-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      const csv = [
+        "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+        "29.01.2026;SYNTETISK UKJENT;-1050.00;;998877",
+        "29.01.2026;SYNTETISK VALUTA;-1200.00;NOK;112233",
+      ].join("\n");
+      const result = runCsvImportWorkflow({
+        rows: parseCsvText(csv), filePath: "synthetic.csv", householdId: context.householdId,
+        accountId: context.accountId, importJobId: "csv-currency-test", sourceIdentity: "synthetic-currency",
+        sourceScope: "synthetic.csv", startedAtIso: "2026-02-01T00:00:00Z",
+        finishedAtIso: "2026-02-01T00:00:01Z",
+      }, { categoryRules: new Map(), ...database });
+      expect(result.ok).toBe(true);
+      const preview = service.previewAutomaticMatches(context);
+      expect(preview.currencyUnknownCandidates).toMatchObject([{
+        merchantRaw: "SYNTETISK UKJENT", sourceName: "synthetic.csv", statementReference: "998877",
+      }]);
+      expect(preview.matches).toEqual([]);
+      const candidate = preview.currencyUnknownCandidates[0];
+      if (candidate === undefined) throw new Error("Expected unknown CSV currency.");
+      const baseline = database.loadLedgerSnapshotData().recoveryHistory?.importOperations
+        .find((operation) => operation.importJobId === "csv-currency-test")?.transactionBaselines
+        .find((entry) => entry.transactionId === candidate.transactionId)?.serializedTransaction;
+      expect(baseline).toEqual(expect.any(String));
+      expect(JSON.parse(baseline!) as { currencyCode: unknown }).toMatchObject({ currencyCode: null });
+      service.confirmPaymentCurrency({ ...context, candidate, currencyCode: "NOK" });
+      expect(database.getTransactionsForAccount(context.accountId)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: candidate.transactionId, currencyCode: "NOK" }),
+      ]));
+      expect(database.loadLedgerSnapshotData().recoveryHistory?.importOperations
+        .find((operation) => operation.importJobId === "csv-currency-test")?.transactionBaselines
+        .find((entry) => entry.transactionId === candidate.transactionId)?.serializedTransaction).toBe(baseline);
+      expect(database.undoImportJob("csv-currency-test")).toMatchObject({
+        removedCount: 1, retainedCount: 1,
+        retainedTransactions: [expect.objectContaining({ id: candidate.transactionId, reason: "changed-after-import" })],
+      });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a PDF debit without stated currency unconfirmed through import and mortgage review", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-pdf-currency-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      service.savePaymentScope({ ...context, scope: "unknown" });
+      const pdfText = [
+        "ROGALAND SPAREBANK",
+        "Kontoopplysninger",
+        "Dato         Beskrivelse                              Beløp          Saldo",
+        "29.01.2026   SYNTHETIC LENDER                        -1 050,00     10 000,00",
+      ].join("\n");
+      const result = runPdfImportWorkflow({
+        pdfText, filePath: "synthetic.pdf", householdId: context.householdId, accountId: context.accountId,
+        importJobId: "pdf-currency-test", startedAtIso: "2026-02-01T00:00:00Z",
+        finishedAtIso: "2026-02-01T00:00:01Z",
+      }, {
+        parserRegistry: defaultParserAdapterRegistry,
+        ...database,
+        getAccountCurrencyCode: () => "NOK",
+      });
+      expect(result.ok).toBe(true);
+      if (!result.ok) throw new Error("Expected the synthetic PDF text to import.");
+      expect(result.reconciliation.fullyReconciled).toBe(false);
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: result.importJobId }))
+        .toEqual([expect.objectContaining({ loanId: context.loanId, differentAccount: false })]);
+      const preview = service.previewAutomaticMatches(context);
+      expect(preview.currencyUnknownCandidates).toMatchObject([{
+        merchantRaw: "SYNTHETIC LENDER", accountCurrencyCode: "NOK", sourceName: "synthetic.pdf",
+      }]);
+      expect(preview.matches).toEqual([]);
+      const candidate = preview.currencyUnknownCandidates[0];
+      if (candidate === undefined) throw new Error("Expected unknown PDF currency.");
+      expect(database.getTransactionById(candidate.transactionId)?.currencyCode).toBeUndefined();
+      expect(service.confirmPaymentCurrency({ ...context, candidate, currencyCode: "NOK" }))
+        .toMatchObject({ currencyCode: "NOK", sourceType: "pdf" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("does not suppress a mortgage proposal because an unrelated old debit lacks currency", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-unrelated-currency-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      database.appendTransactions([
+        {
+          id: "loan-payment", householdId: context.householdId, accountId: context.accountId,
+          bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "SYNTHETIC LENDER", sourceReference: "loan-123",
+        },
+        {
+          id: "old-purchase", householdId: context.householdId, accountId: context.accountId,
+          bookedAtIso: "2025-01-10", amountMinor: -12500, merchantRaw: "SYNTHETIC GROCERY",
+        },
+      ]);
+      const preview = service.previewAutomaticMatches(context);
+      expect(preview.matches).toMatchObject([{ transactionId: "loan-payment" }]);
+      expect(preview.reasons).not.toContain("currency-unknown");
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("does not change group review when opening the rejected-payment list", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-rejected-group-"));
     const { database, importer, service, context } = await createContinuityFixture(directory, false);
@@ -1902,7 +2260,7 @@ describe("mortgage reconciliation", () => {
       ]);
       const decision = service.confirmAutomaticMatch({ ...context, proposal: result.matches[0]! });
       expect(service.listCashEvents(context)[0]).toMatchObject({
-        cashScope: { householdId: "household-a", accountIds: ["account-a"], status: "partial" },
+        cashScope: { householdId: "household-a", accountIds: [], status: "unknown" },
         coverage: { status: "complete", accountIds: ["account-a"] },
         settlement: {
           status: "booked",

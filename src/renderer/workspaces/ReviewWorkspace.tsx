@@ -341,7 +341,7 @@ export function ReviewWorkspace({
               refreshKey={refreshKey}
               monthlyAttention={monthlyAttention}
               isPaydayPeriod={isCalendarMonth === false}
-              isIncomplete={(snapshot?.currencyReport?.incompleteCurrencies.length ?? 0) > 0}
+              isIncomplete={snapshot?.currencyReport?.nokSubtotalMinor === null}
               hasTargets={isCalendarMonth && (snapshot?.targetVsActualCategoryRows.rows.some(
                 (row) => row.targetMinor !== null
               ) ?? false)}

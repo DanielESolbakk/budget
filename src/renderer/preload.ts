@@ -15,12 +15,16 @@ import type { ExportCsvSummary } from "../app/exportCsv.js";
 import type { LoanHistoryExportResult } from "../app/exportLoanHistory.js";
 import type {
   MortgagePaymentDecisionRequest,
+  MortgageCurrencyConfirmationRequest,
   MortgageManualPaymentDecisionRequest,
   MortgageHistoricalPaymentCandidate,
   MortgageHistoricalPaymentPreview,
   MortgageHistoricalPaymentRequest,
   MortgagePaymentReversalCandidate,
   MortgageReconciliationPreview,
+  MortgagePaymentScope,
+  MortgagePaymentScopeSetting,
+  MortgageImportReviewHint,
 } from "../shared/mortgageCashEvents.js";
 import type { MortgagePaymentDecision } from "../domain/import/mortgagePaymentDecisions.js";
 import type { MortgageHistoricalPaymentDecision } from "../domain/import/mortgageHistoricalPaymentDecisions.js";
@@ -217,9 +221,15 @@ export interface MortgageImportApi {
     input: MortgageEvidencePeriodReconciliationRequest
   ) => Promise<MortgageEvidencePeriodReconciliationEvent>;
   previewUndo: (loanId: string) => Promise<MortgageEvidenceUndoPreview>;
+  getPaymentScope: (loanId: string) => Promise<MortgagePaymentScope | null>;
+  reviewImportedPayments: (importJobId: string) => Promise<readonly MortgageImportReviewHint[]>;
+  savePaymentScope: (input: {
+    loanId: string; accountId: string; scope: MortgagePaymentScopeSetting["scope"];
+  }) => Promise<MortgagePaymentScope>;
   previewPayments: (input: {
-    loanId: string; accountId: string; manualPage?: number; showRejected?: boolean;
+    loanId: string; accountId: string; manualPage?: number; showRejected?: boolean; searchWindowDays?: 3 | 14;
   }) => Promise<MortgageReconciliationPreview>;
+  confirmPaymentCurrency: (input: MortgageCurrencyConfirmationRequest) => Promise<Transaction>;
   previewHistoricalPayments: (input: MortgageHistoricalPaymentRequest) => Promise<MortgageHistoricalPaymentPreview>;
   confirmHistoricalPayment: (
     input: MortgageHistoricalPaymentRequest & { candidate: MortgageHistoricalPaymentCandidate }
@@ -581,8 +591,16 @@ const budgetApi: BudgetApi = {
       ipcRenderer.invoke("mortgageImport:reconcileInvalidatedPeriod", input),
     previewUndo: (loanId) =>
       ipcRenderer.invoke("mortgageImport:previewUndo", { loanId }),
+    getPaymentScope: (loanId) =>
+      ipcRenderer.invoke("mortgageImport:getPaymentScope", { loanId }),
+    reviewImportedPayments: (importJobId) =>
+      ipcRenderer.invoke("mortgageImport:reviewImportedPayments", { importJobId }),
+    savePaymentScope: (input) =>
+      ipcRenderer.invoke("mortgageImport:savePaymentScope", input),
     previewPayments: (input) =>
       ipcRenderer.invoke("mortgageImport:previewPayments", input),
+    confirmPaymentCurrency: (input) =>
+      ipcRenderer.invoke("mortgageImport:confirmPaymentCurrency", input),
     previewHistoricalPayments: (input) =>
       ipcRenderer.invoke("mortgageImport:previewHistoricalPayments", input),
     confirmHistoricalPayment: (input) =>

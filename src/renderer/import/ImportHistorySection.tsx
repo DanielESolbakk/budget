@@ -58,7 +58,7 @@ function retainedAmount(transaction: RetainedImportTransaction): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   }).format(transaction.amountMinor / 100);
-  return `${amount} ${transaction.currencyCode}`;
+  return `${amount} ${transaction.currencyCode ?? "(currency unknown)"}`;
 }
 
 export function ImportHistorySection({ refreshKey, onUndoSuccess }: ImportHistorySectionProps): React.JSX.Element {

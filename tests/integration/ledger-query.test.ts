@@ -46,6 +46,7 @@ function transaction(
     accountId: options.accountId ?? CHECKING_ACCOUNT.id,
     bookedAtIso,
     amountMinor,
+    currencyCode: "NOK",
     merchantRaw,
     ...(options.categoryId === undefined ? {} : { categoryId: options.categoryId }),
     ...(options.merchantAlias === undefined ? {} : { merchantAlias: options.merchantAlias }),
@@ -78,6 +79,19 @@ function withDatabase<Result>(
 }
 
 describe("SQLite ledger queries", () => {
+  it("keeps historical forecasts incomplete when a booked transaction has unknown currency", () => {
+    const unknown = transaction("unknown", "2026-05-10", -10000, "Synthetic unknown currency");
+    delete unknown.currencyCode;
+    withDatabase([unknown], (database) => {
+      const dashboard = queryHouseholdDashboardData(database, HOUSEHOLD.id);
+      expect(dashboard.monthlyTotals).toEqual([{ yearMonth: "2026-05", totalMinor: 0 }]);
+      expect(dashboard.forecast).toMatchObject({ state: "incomplete" });
+      expect(queryLedger(database, HOUSEHOLD.id, {}).summary).toMatchObject({
+        state: "partial", unknownCurrencyTransactionCount: 1,
+      });
+    });
+  });
+
   it("distinguishes a partial zero from a complete zero and resolves it after FX backfill", () => {
     withDatabase([
       { ...transaction("eur-only", "2026-05-10", -10000, "Synthetic FX"), currencyCode: "EUR" },
@@ -86,6 +100,7 @@ describe("SQLite ledger queries", () => {
         state: "partial",
         knownTotals: { incomeMinor: 0, expenseMinor: 0, netMinor: 0 },
         incompleteCurrencies: ["EUR"],
+        unknownCurrencyTransactionCount: 0,
         nativeSubtotals: [{ currencyCode: "EUR", totalMinor: -10000 }],
       });
       expect(queryLedger(database, HOUSEHOLD.id, { merchant: "No match" }).summary).toEqual({

@@ -15,6 +15,7 @@ export interface TransactionRow {
   amount_minor: number;
   merchant_raw: string;
   currency_code: string | null;
+  currency_confirmation_json?: string | null;
   source_type: NonNullable<Transaction["sourceType"]> | null;
   source_reference: string | null;
   category_id: string | null;
@@ -58,6 +59,10 @@ export function mapTransactionRow(
     merchantRaw: transaction.merchant_raw,
   };
   if (transaction.currency_code !== null) mapped.currencyCode = transaction.currency_code;
+  if (transaction.currency_confirmation_json != null) {
+    mapped.currencyConfirmation = JSON.parse(transaction.currency_confirmation_json) as
+      NonNullable<Transaction["currencyConfirmation"]>;
+  }
   if (transaction.source_type !== null) mapped.sourceType = transaction.source_type;
   if (transaction.source_reference !== null) mapped.sourceReference = transaction.source_reference;
   if (transaction.category_id !== null) mapped.categoryId = transaction.category_id;

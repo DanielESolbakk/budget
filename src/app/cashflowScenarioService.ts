@@ -107,6 +107,7 @@ function mapBaselineReason(
     case "stale-balance":
     case "unverified-balance":
     case "missing-exchange-rate":
+    case "unknown-currency":
     case "unknown-variable-commitment":
     case "missing-reconciled-transaction":
     case "invalid-reconciled-transaction":

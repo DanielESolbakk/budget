@@ -166,6 +166,12 @@ describe("csv export contract", () => {
         expect(result.rowCount).toBe(SAMPLE_TRANSACTIONS.length);
         expect(readFileSync(outputPath, "utf8")).toBe(result.csvText);
         expect(result.csvText).toContain("tx-1");
+        const rows: Array<Record<string, string>> = parse(result.csvText, { columns: true });
+        expect(rows[0]).toMatchObject({
+          currencyCode: "",
+          convertedNokAmountMinor: "",
+          conversionStatus: "unavailable",
+        });
       } finally {
         ledger.close();
         rmSync(tempDir, { recursive: true, force: true });

@@ -72,6 +72,7 @@ export function mountImportComponent(format: "csv" | "pdf") {
       onCancelImport: () => {},
       onImportSuccess: () => {},
       onOpenLedger: () => {},
+      onOpenLoans: () => {},
       onReviewUncategorized: () => {},
       onReviewImportItems: () => {},
     };
@@ -96,6 +97,7 @@ export function mountImportComponent(format: "csv" | "pdf") {
               pendingCount: 0, duplicateCount: 0, unresolvedCount: 0,
               reconciliation: {
                 importJobId: "synthetic-confirmation", amounts: [], rows: [], fullyReconciled: true,
+                hasUnknownCurrency: false,
               },
             });
           }

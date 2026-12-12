@@ -7,7 +7,7 @@ export interface RetainedImportTransaction {
   bookedAtIso: string;
   amountMinor: number;
   merchantRaw: string;
-  currencyCode: string;
+  currencyCode: string | undefined;
   reason: ImportUndoRetentionReason;
 }
 

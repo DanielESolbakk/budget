@@ -305,6 +305,22 @@ describe("import review persistence contract", () => {
     const timestamp = "2026-05-28T12:00:00Z";
 
     try {
+      expect(() => runPdfImportWorkflow({
+        pdfText: text,
+        sourceDocument: createTextSourceDocument(text),
+        filePath: "synthetic-mixed-statement.txt",
+        householdId: HOUSEHOLD.id,
+        accountId: ACCOUNT.id,
+        importJobId,
+        startedAtIso: timestamp,
+        finishedAtIso: timestamp,
+      }, {
+        parserRegistry: defaultParserAdapterRegistry,
+        appendImportJobAndTransactions: ledger.appendImportJobAndTransactions,
+        getTransactionsForImportJob: ledger.getTransactionsForImportJob,
+      })).toThrow(/account currency is unavailable/i);
+      expect(ledger.getTransactionsForImportJob(importJobId)).toEqual([]);
+      expect(ledger.listImportReviewItems(HOUSEHOLD.id)).toEqual([]);
       const response = runPdfImportWorkflow({
         pdfText: text,
         sourceDocument: createTextSourceDocument(text),
@@ -318,6 +334,7 @@ describe("import review persistence contract", () => {
         parserRegistry: defaultParserAdapterRegistry,
         appendImportJobAndTransactions: ledger.appendImportJobAndTransactions,
         getTransactionsForImportJob: ledger.getTransactionsForImportJob,
+        getAccountCurrencyCode: () => ACCOUNT.currencyCode,
       });
 
       expect(response).toMatchObject({

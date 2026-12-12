@@ -9,7 +9,13 @@ import type { BudgetApi } from "../../src/renderer/preload.js";
 
 test.use({ databaseSeed: "empty" });
 
-test("reviews an imported statement payment with a different KID", async ({
+for (const { currency, bookingDate, widerSearch, label } of [
+  { currency: "NOK", bookingDate: "29.01.2026", widerSearch: false, label: "with currency" },
+  { currency: "", bookingDate: "29.01.2026", widerSearch: false, label: "with missing currency" },
+  { currency: "NOK", bookingDate: "10.02.2026", widerSearch: true, label: "with a later booking date" },
+  { currency: "", bookingDate: "10.02.2026", widerSearch: true, label: "with a later date and missing currency" },
+] as const) {
+test(`reviews an imported statement payment with a different KID ${label}`, async ({
   appShell, databasePath, electronApp, window,
 }) => {
   const accountId = await window.evaluate(async () => {
@@ -23,7 +29,7 @@ test("reviews an imported statement payment with a different KID", async ({
   const csvPath = join(dirname(databasePath), "synthetic-mortgage-payment.csv");
   writeFileSync(csvPath, [
     "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
-    "29.01.2026;SYNTETISK BANK;-1050.00;NOK;9988776655",
+    `${bookingDate};SYNTETISK BANK;-1050.00;${currency};9988776655`,
   ].join("\n"), "utf8");
   await electronApp.evaluate((_, selectedPath: string) => {
     process.env["BUDGET_TEST_IMPORT_FILE_DIALOG"] = "csv-selected";
@@ -32,8 +38,15 @@ test("reviews an imported statement payment with a different KID", async ({
   await appShell.openWorkspace("Import");
   await appShell.selectImportFormat("CSV statement");
   const csv = new CsvImportPage(window);
-  await csv.submitImport(csvPath);
+  await csv.preview(csvPath);
+  await expect(csv.previewRegion).toBeVisible();
+  if (currency === "") {
+    await expect(csv.previewRegion.getByRole("row").filter({ hasText: "SYNTETISK BANK" }))
+      .toContainText("Unknown");
+  }
+  await csv.confirmImportButton.click();
   await expect(csv.successStatus).toContainText("Added 1 transaction");
+  if (currency === "") await expect(csv.reconciliationRegion).toContainText("Currency is unknown");
 
   await appShell.openWorkspace("Loans");
   const loans = new LoanRegistryPage(window);
@@ -64,7 +77,46 @@ test("reviews an imported statement payment with a different KID", async ({
   await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
   const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
   await review.getByLabel("Payment account").selectOption(accountId);
+  if (label === "with currency") {
+    await review.getByLabel("Does this account pay the whole scheduled amount?").selectOption("full");
+    await review.getByRole("button", { name: "Save payment account and cash scope", exact: true }).click();
+    await expect(review).toContainText("Payment account and cash scope saved");
+    await window.reload();
+    await appShell.openWorkspace("Loans");
+    await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+    await expect(review.getByLabel("Payment account")).toHaveValue(accountId);
+    await expect(review.getByLabel("Does this account pay the whole scheduled amount?")).toHaveValue("full");
+    const nextStatementPath = join(dirname(databasePath), "synthetic-next-statement.csv");
+    writeFileSync(nextStatementPath, [
+      "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+      "01.02.2026;SYNTHETIC PURCHASE;-20.00;NOK;11111",
+    ].join("\n"), "utf8");
+    await appShell.openWorkspace("Import");
+    await appShell.selectImportFormat("CSV statement");
+    await csv.preview(nextStatementPath);
+    await csv.confirmImportButton.click();
+    await expect(csv.successStatus).toContainText("Added 1 transaction");
+    await expect(window.getByRole("region", { name: "Mortgage payment review reminder" })).toContainText(
+      "may need review"
+    );
+    await window.getByRole("button", { name: "Review mortgage payments in Loans", exact: true }).click();
+    await expect(loan).toBeVisible();
+    await expect(review).toBeVisible();
+  }
   await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  if (widerSearch) {
+    await expect(review.getByText("SYNTETISK BANK", { exact: false })).toHaveCount(0);
+    await review.getByRole("button", { name: "Search within 14 days", exact: true }).click();
+    await expect(review).toContainText("may be unrelated");
+  }
+  if (currency === "") {
+    const unknown = review.getByRole("listitem").filter({ hasText: "SYNTETISK BANK" });
+    await expect(unknown).toContainText("Currency unknown");
+    await expect(unknown).toContainText("9988776655");
+    await unknown.getByLabel("Currency code for SYNTETISK BANK").fill("NOK");
+    await unknown.getByRole("button", { name: "Confirm currency", exact: true }).click();
+    await expect(review).toContainText("Currency confirmed for this transaction");
+  }
   const candidate = review.getByRole("listitem").filter({ hasText: "SYNTETISK BANK" });
   await expect(candidate).toContainText("9988776655");
   await expect(candidate).toContainText("differs from the bank plan");
@@ -72,6 +124,7 @@ test("reviews an imported statement payment with a different KID", async ({
   await expect(review).toContainText("Confirmed link");
   await expect(review).toContainText("bank plan may be outdated");
 });
+}
 
 test("reviews a different mortgage payment without changing the booked transaction or plan", async ({
   appShell,
@@ -92,12 +145,6 @@ test("reviews a different mortgage payment without changing the booked transacti
     if (!result.ok) throw new Error(`Manual payment failed: ${result.reason}`);
     return { accountId: account.id, transactionId: result.transaction.id };
   });
-  const raw = new DatabaseSync(databasePath);
-  try {
-    raw.prepare("UPDATE transactions SET currency_code = ? WHERE id = ?").run("NOK", accountId.transactionId);
-  } finally {
-    raw.close();
-  }
   await window.reload();
   await appShell.openWorkspace("Loans");
   const loans = new LoanRegistryPage(window);
@@ -133,6 +180,24 @@ test("reviews a different mortgage payment without changing the booked transacti
   const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
   await review.getByLabel("Payment account").selectOption(accountId.accountId);
   await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  const currencyReview = review.getByRole("listitem").filter({ hasText: "Synthetic lender payment" });
+  await expect(currencyReview).toContainText("Currency unknown");
+  await expect(currencyReview).toContainText("Current");
+  await expect(currencyReview).toContainText("NOK");
+  await currencyReview.getByLabel("Currency code for Synthetic lender payment").fill("NOK");
+  await currencyReview.getByRole("button", { name: "Confirm currency", exact: true }).click();
+  await expect(review).toContainText("Currency confirmed for this transaction");
+  await expect(review.getByText("Review confirmed currencies", { exact: true })).toBeVisible();
+  await review.getByText("Review confirmed currencies", { exact: true }).click();
+  const confirmedCurrency = review.getByRole("listitem").filter({ hasText: "Synthetic lender payment" })
+    .filter({ hasText: "Confirmed currency" });
+  await confirmedCurrency.getByLabel("Change currency code for Synthetic lender payment").fill("EUR");
+  await confirmedCurrency.getByRole("button", { name: "Change currency", exact: true }).click();
+  await expect(confirmedCurrency).toContainText("EUR");
+  await confirmedCurrency.getByLabel("Change currency code for Synthetic lender payment").fill("NOK");
+  await confirmedCurrency.getByRole("button", { name: "Change currency", exact: true }).click();
+  await expect(confirmedCurrency).toContainText("NOK");
+  await review.getByText("Hide confirmed currencies", { exact: true }).click();
   await expect(review).toContainText("may be unrelated");
   const candidate = review.getByRole("listitem").filter({ hasText: "Synthetic lender payment" });
   await expect(candidate).toContainText("Difference");
