@@ -225,6 +225,7 @@ export interface MortgageImportApi {
   unlinkHistoricalPayment: (input: { loanId: string; decisionId: string }) => Promise<MortgageHistoricalPaymentDecision>;
   confirmPayment: (input: MortgagePaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
   confirmManualPayment: (input: MortgageManualPaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
+  rejectManualPayment: (input: MortgageManualPaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
   rejectPayment: (input: MortgagePaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
   reconfirmPayment: (
     input: MortgagePaymentDecisionRequest & { decisionId: string }
@@ -590,6 +591,8 @@ const budgetApi: BudgetApi = {
       ipcRenderer.invoke("mortgageImport:confirmPayment", input),
     confirmManualPayment: (input) =>
       ipcRenderer.invoke("mortgageImport:confirmManualPayment", input),
+    rejectManualPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:rejectManualPayment", input),
     rejectPayment: (input) =>
       ipcRenderer.invoke("mortgageImport:rejectPayment", input),
     reconfirmPayment: (input) =>

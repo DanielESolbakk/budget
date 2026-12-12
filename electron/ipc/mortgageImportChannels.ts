@@ -456,23 +456,26 @@ export function registerMortgageImportChannels({
     });
   }
 
-  ipcMain.handle("mortgageImport:confirmManualPayment", (event, input: unknown) => {
-    assertTrustedRenderer(event);
-    if (!isRecord(input)) throw new Error("Mortgage payment decision request must be an object.");
-    const loanId = parseNonEmptyString(input["loanId"], "loanId");
-    const accountId = parseNonEmptyString(input["accountId"], "accountId");
-    const manualPage = parseManualCandidatePage(input["manualPage"]);
-    const proposal = parseManualPaymentProposal(input["proposal"]);
-    return ledgerOperationCoordinator.runExclusive(() => {
-      const metadata = localLedgerDatabase.loadRuntimeMetadata();
-      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
-      const decision = mortgageReconciliationService.confirmManualMatch({
-        householdId: metadata.household.id, loanId, accountId, proposal, manualPage,
+  for (const action of ["confirm", "reject"] as const) {
+    ipcMain.handle(`mortgageImport:${action}ManualPayment`, (event, input: unknown) => {
+      assertTrustedRenderer(event);
+      if (!isRecord(input)) throw new Error("Mortgage payment decision request must be an object.");
+      const loanId = parseNonEmptyString(input["loanId"], "loanId");
+      const accountId = parseNonEmptyString(input["accountId"], "accountId");
+      const manualPage = parseManualCandidatePage(input["manualPage"]);
+      const proposal = parseManualPaymentProposal(input["proposal"]);
+      return ledgerOperationCoordinator.runExclusive(() => {
+        const metadata = localLedgerDatabase.loadRuntimeMetadata();
+        if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+        const request = { householdId: metadata.household.id, loanId, accountId, proposal, manualPage };
+        const decision = action === "confirm"
+          ? mortgageReconciliationService.confirmManualMatch(request)
+          : mortgageReconciliationService.rejectManualMatch(request);
+        runtimeState.ledgerGeneration += 1;
+        return decision;
       });
-      runtimeState.ledgerGeneration += 1;
-      return decision;
     });
-  });
+  }
 
   ipcMain.handle("mortgageImport:reconfirmPayment", (event, input: unknown) => {
     assertTrustedRenderer(event);

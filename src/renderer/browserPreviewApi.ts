@@ -293,6 +293,7 @@ export function resolveRendererBudgetApi(
       unlinkHistoricalPayment: desktopOnlyAction,
       confirmPayment: desktopOnlyAction,
       confirmManualPayment: desktopOnlyAction,
+      rejectManualPayment: desktopOnlyAction,
       rejectPayment: desktopOnlyAction,
       reconfirmPayment: desktopOnlyAction,
       reconfirmManualPayment: desktopOnlyAction,

@@ -1570,6 +1570,71 @@ describe("mortgage reconciliation", () => {
     }
   });
 
+  it.each([
+    [-105000, -5000],
+    [-115000, 5000],
+  ])("lets a user reject and relink a booked amount of %i without rewriting evidence", async (amountMinor, differenceMinor) => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-amount-review-"));
+    const schedulePath = join(directory, "schedule.html");
+    writeFileSync(schedulePath, scheduleHtml, "utf8");
+    const database = createLocalLedgerDatabase({
+      dbPath: join(directory, "ledger.sqlite"),
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: [{
+          id: "payment-a", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-02-01", amountMinor, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }],
+        importJobs: [],
+        monthlyCategoryTargets: [],
+      },
+    });
+    try {
+      const importer = createMortgageBankImportService(database);
+      const preview = await importer.previewFiles({
+        filePaths: [schedulePath],
+        target: { kind: "new-source-only", label: "Synthetic loan", currencyCode: "NOK" },
+        attachmentConfirmed: true,
+      });
+      const version = importer.acceptPreview(preview.previewId, true);
+      const service = createMortgageReconciliationService(database);
+      const context = { householdId: "household-a", loanId: version.loanId, accountId: "account-a" };
+      const before = database.getTransactionById("payment-a");
+      const review = service.previewAutomaticMatches(context);
+      expect(review.matches).toEqual([]);
+      const candidate = review.manualCandidates.find((entry) => entry.transactionId === "payment-a");
+      expect(candidate).toMatchObject({
+        scheduledAmountMinor: 110000, bookedAmountMinor: amountMinor,
+        periodStartIso: "2026-01-01", bookedDateIso: "2026-02-01",
+      });
+      if (candidate === undefined) throw new Error("Expected an amount-difference candidate.");
+      expect(() => service.rejectManualMatch({
+        ...context, proposal: { ...candidate, bookedAmountMinor: amountMinor - 1 },
+      })).toThrow(/evidence changed/i);
+      service.rejectManualMatch({ ...context, proposal: candidate });
+      const rejected = service.previewAutomaticMatches(context).manualCandidates
+        .find((entry) => entry.transactionId === "payment-a");
+      expect(rejected?.previouslyRejected).toBe(true);
+      if (rejected === undefined) throw new Error("Expected the rejected candidate to remain available.");
+      service.confirmManualMatch({ ...context, proposal: rejected });
+      expect(service.listCashEvents(context)[0]).toMatchObject({
+        amountMinor: 110000,
+        settlement: {
+          status: "booked", bookedAmountMinor: amountMinor, differenceMinor,
+          remainingAmountMinor: null,
+        },
+      });
+      expect(database.getTransactionById("payment-a")).toEqual(before);
+      const february = queryHouseholdDashboardView(database, "household-a", "2026-02");
+      expect(february.state === "loading" ? null : february.snapshot.monthlyTotals.expenseMinor).toBe(-amountMinor);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("finds a uniquely referenced booked payment without moving it into the obligation month", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-reconciliation-"));
     const schedulePath = join(directory, "schedule.html");

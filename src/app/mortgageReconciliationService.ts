@@ -163,6 +163,7 @@ export interface MortgageReconciliationService {
   }) => MortgageReconciliationPreview;
   confirmAutomaticMatch: (input: AutomaticMortgageMatchDecisionInput) => MortgagePaymentDecision;
   confirmManualMatch: (input: ManualMortgageMatchDecisionInput) => MortgagePaymentDecision;
+  rejectManualMatch: (input: ManualMortgageMatchDecisionInput) => MortgagePaymentDecision;
   rejectAutomaticMatch: (input: AutomaticMortgageMatchDecisionInput) => MortgagePaymentDecision;
   reconfirmPayment: (
     input: AutomaticMortgageMatchDecisionInput & { readonly decisionId: string }
@@ -225,35 +226,42 @@ export function createMortgageReconciliationService(
     });
   }
 
+  function recordManualProposal(
+    { householdId, loanId, accountId, proposal, manualPage = 0 }: ManualMortgageMatchDecisionInput,
+    action: "confirm" | "reject"
+  ): MortgagePaymentDecision {
+    return database.appendMortgagePaymentDecision({
+      id: randomUUID(),
+      householdId,
+      loanId,
+      loanPartId: null,
+      accountId,
+      obligationId: proposal.obligationId,
+      sourceVersionId: proposal.sourceVersionId,
+      transactionId: proposal.transactionId,
+      obligationRevision: proposal.obligationRevision,
+      transactionRevision: proposal.transactionRevision,
+      periodStartIso: proposal.periodStartIso,
+      periodEndExclusiveIso: proposal.periodEndExclusiveIso,
+      action,
+      matchMethod: "manual",
+      recordedAtIso: new Date().toISOString(),
+    }, () => {
+      const fresh = service.previewAutomaticMatches({ householdId, loanId, accountId, manualPage }).manualCandidates
+        .find((candidate) => candidate.obligationId === proposal.obligationId &&
+          candidate.transactionId === proposal.transactionId);
+      if (!sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected) {
+        throw new Error("Mortgage payment evidence changed; review it again.");
+      }
+    });
+  }
+
   const service: MortgageReconciliationService = {
     listCashEvents: (input) => service.previewAutomaticMatches(input).cashEvents,
     rejectAutomaticMatch: (input) => recordProposal(input, "reject"),
     confirmAutomaticMatch: (input) => recordProposal(input, "confirm"),
-    confirmManualMatch: ({ householdId, loanId, accountId, proposal, manualPage = 0 }) =>
-      database.appendMortgagePaymentDecision({
-        id: randomUUID(),
-        householdId,
-        loanId,
-        loanPartId: null,
-        accountId,
-        obligationId: proposal.obligationId,
-        sourceVersionId: proposal.sourceVersionId,
-        transactionId: proposal.transactionId,
-        obligationRevision: proposal.obligationRevision,
-        transactionRevision: proposal.transactionRevision,
-        periodStartIso: proposal.periodStartIso,
-        periodEndExclusiveIso: proposal.periodEndExclusiveIso,
-        action: "confirm",
-        matchMethod: "manual",
-        recordedAtIso: new Date().toISOString(),
-      }, () => {
-        const fresh = service.previewAutomaticMatches({ householdId, loanId, accountId, manualPage }).manualCandidates
-          .find((candidate) => candidate.obligationId === proposal.obligationId &&
-            candidate.transactionId === proposal.transactionId);
-        if (!sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected) {
-          throw new Error("Mortgage payment evidence changed; review it again.");
-        }
-      }),
+    confirmManualMatch: (input) => recordManualProposal(input, "confirm"),
+    rejectManualMatch: (input) => recordManualProposal(input, "reject"),
     reconfirmPayment: ({ householdId, loanId, accountId, decisionId, proposal }) => {
       const original = getActiveMortgagePaymentDecisions(database.listMortgagePaymentDecisions(householdId))
         .find((decision) => decision.id === decisionId && decision.loanId === loanId &&
@@ -955,7 +963,7 @@ export function createMortgageReconciliationService(
       const transactionsByDate = new Map<string, MortgageAutomaticMatchTransaction[]>();
       for (const transaction of matchingTransactions) {
         if (transaction.amountMinor >= 0) continue;
-        const key = JSON.stringify([transaction.currencyCode, -transaction.amountMinor, transaction.bookedDateIso]);
+        const key = JSON.stringify([transaction.currencyCode, transaction.bookedDateIso]);
         const bucket = transactionsByDate.get(key) ?? [];
         bucket.push(transaction);
         transactionsByDate.set(key, bucket);
@@ -976,7 +984,7 @@ export function createMortgageReconciliationService(
           ? dateOffset(obligation.dueDate.dateIso, 3) : dateOffset(obligation.periodEndExclusiveIso, 2);
         let candidateCount = 0;
         for (let date = start; date <= end; date = dateOffset(date, 1)) {
-          const key = JSON.stringify([obligation.currencyCode, obligation.amountMinor, date]);
+          const key = JSON.stringify([obligation.currencyCode, date]);
           for (const transaction of transactionsByDate.get(key) ?? []) {
             const pair = JSON.stringify([obligation.obligationId, transaction.transactionId]);
             if (automaticPairs.has(pair)) continue;
@@ -988,7 +996,11 @@ export function createMortgageReconciliationService(
                 (reference.keyId !== paymentReference.keyId || reference.digest !== paymentReference.digest)) {
               continue;
             }
-            if (activeDecision === undefined) obligationsWithBookedCandidates.add(obligation.obligationId);
+            if (activeDecision === undefined &&
+                (-transaction.amountMinor === obligation.amountMinor ||
+                  (reference !== null && paymentReference !== null))) {
+              obligationsWithBookedCandidates.add(obligation.obligationId);
+            }
             candidateCount += 1;
             if (candidateCount > 50) {
               reasons.add("too-many-candidates");
@@ -1112,11 +1124,13 @@ export function createMortgageReconciliationService(
       const activeGroupTransactions = new Set(activeGroupReviews.flatMap((review) => review.transactionIds));
       const activeCandidateObligations = new Set([
         ...matches.map((match) => match.obligationId),
-        ...manualCandidates.map((candidate) => candidate.obligationId),
+        ...manualCandidates.filter((candidate) => -candidate.bookedAmountMinor === candidate.scheduledAmountMinor)
+          .map((candidate) => candidate.obligationId),
       ]);
       const activeCandidateTransactions = new Set([
         ...matches.map((match) => match.transactionId),
-        ...manualCandidates.map((candidate) => candidate.transactionId),
+        ...manualCandidates.filter((candidate) => -candidate.bookedAmountMinor === candidate.scheduledAmountMinor)
+          .map((candidate) => candidate.transactionId),
       ]);
       const hasCompetingActiveCandidate = (obligationIds: readonly string[], transactionIds: readonly string[]): boolean =>
         obligations.some((obligation) => {
@@ -1170,6 +1184,10 @@ export function createMortgageReconciliationService(
       const groupReviewByObligation = new Map(groupReviews.flatMap((review) =>
         review.obligationIds.map((obligationId) => [obligationId, review] as const)
       ));
+      const visibleManualCandidates = manualCandidates.filter((candidate) =>
+        !groupReviews.some((review) => review.obligationIds.includes(candidate.obligationId) &&
+          review.transactionIds.includes(candidate.transactionId))
+      );
       if (selectedObligations.some((obligation) =>
         sourceByObligation.get(obligation.obligationId)?.sourceValidity !== "superseded" &&
         !sourceByObligation.get(obligation.obligationId)?.sourceUndone &&
@@ -1286,7 +1304,8 @@ export function createMortgageReconciliationService(
             decisionIds,
             reversals,
             bookedAmountMinor,
-            remainingAmountMinor: comparableBookedAmountMinor === null
+            remainingAmountMinor: comparableBookedAmountMinor === null ||
+                comparableBookedAmountMinor !== obligation.amountMinor
               ? null
               : Math.max(0, obligation.amountMinor - comparableBookedAmountMinor),
             differenceMinor: comparableBookedAmountMinor === null
@@ -1302,7 +1321,7 @@ export function createMortgageReconciliationService(
         cashEvents,
         groupReviews,
         matches,
-        manualCandidates,
+        manualCandidates: visibleManualCandidates,
         manualCandidateHasPrevious: manualPage > 0,
         manualCandidateHasNext,
         associations,

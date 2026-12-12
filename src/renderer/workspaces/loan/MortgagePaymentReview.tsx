@@ -87,7 +87,7 @@ export function MortgagePaymentReview({
   }
 
   async function changeLink(
-    action: "confirm" | "manual" | "reject" | "reconfirm" | "manual-reconfirm" | "unlink" | "reverse",
+    action: "confirm" | "manual" | "reject" | "manual-reject" | "reconfirm" | "manual-reconfirm" | "unlink" | "reverse",
     value: MortgageAutomaticMatchPreview | MortgageManualMatchPreview | MortgagePaymentReversalCandidate | string,
     decisionId?: string
   ): Promise<void> {
@@ -101,6 +101,8 @@ export function MortgagePaymentReview({
         await window.budgetApi.mortgageImport.unlinkPayment({ loanId, decisionId: value });
       } else if (action === "manual" && typeof value !== "string" && "previouslyRejected" in value) {
         await window.budgetApi.mortgageImport.confirmManualPayment({ loanId, accountId, proposal: value, manualPage });
+      } else if (action === "manual-reject" && typeof value !== "string" && "previouslyRejected" in value) {
+        await window.budgetApi.mortgageImport.rejectManualPayment({ loanId, accountId, proposal: value, manualPage });
       } else if (action === "manual-reconfirm" && typeof value !== "string" &&
                  "previouslyRejected" in value && decisionId !== undefined) {
         await window.budgetApi.mortgageImport.reconfirmManualPayment({ loanId, accountId, proposal: value, decisionId });
@@ -129,7 +131,7 @@ export function MortgagePaymentReview({
       setStatus(action === "confirm" || action === "manual" || action === "reconfirm" ||
         action === "manual-reconfirm" ? "Payment link confirmed."
         : action === "reverse" ? "Explicit reversal linked; this payment needs review."
-        : action === "reject" ? "Payment proposal rejected." : "Payment link removed.");
+        : action === "reject" || action === "manual-reject" ? "Payment proposal rejected." : "Payment link removed.");
       const result = await window.budgetApi.mortgageImport.previewPayments({ loanId, accountId, manualPage });
       if (request === generation.current) setPreview(result);
     } catch (failure: unknown) {
@@ -343,6 +345,13 @@ export function MortgagePaymentReview({
                 Scheduled amounts are separate from recorded transactions. A missing link does not establish arrears.
               </p>
               <MortgageCashEventsList events={preview.cashEvents} showPeriod />
+              {preview.cashEvents.some((event) => event.settlement.differenceMinor !== null &&
+                event.settlement.differenceMinor !== 0) && (
+                <p role="status">
+                  A linked payment differs from the bank plan. The bank plan may be outdated; review a
+                  newer bank download if the agreement has changed. A difference does not establish its cause.
+                </p>
+              )}
             </section>
           )}
           {preview.status === "incomplete" && (
@@ -414,7 +423,7 @@ export function MortgagePaymentReview({
           {preview.manualCandidates.length > 0 && (
             <>
               <h6>Possible payments requiring your review</h6>
-              <p>These are not automatic matches. A similar date and amount do not prove a link.</p>
+              <p>These are not automatic matches. Payments shown may be unrelated; check each one before linking.</p>
               <ul>
                 {preview.manualCandidates.map((candidate) => (
                   <li key={`${candidate.obligationId}:${candidate.transactionId}`}>
@@ -425,10 +434,22 @@ export function MortgagePaymentReview({
                       {" "}Booked {candidate.bookedDateIso}: {candidate.merchantRaw},{" "}
                       {formatAmount(candidate.bookedAmountMinor, candidate.currencyCode)}.
                     </p>
+                    {-candidate.bookedAmountMinor !== candidate.scheduledAmountMinor && (
+                      <p>
+                        Difference {formatAmount(
+                          -candidate.bookedAmountMinor - candidate.scheduledAmountMinor, candidate.currencyCode
+                        )}. Check whether this is the mortgage payment; the bank plan may be outdated.
+                      </p>
+                    )}
                     {candidate.previouslyRejected && <p>You previously rejected or unlinked this payment.</p>}
                     <button type="button" disabled={isWorking} onClick={() => void changeLink("manual", candidate)}>
                       {candidate.previouslyRejected ? "Relink this payment" : "Link this payment"}
                     </button>
+                    {!candidate.previouslyRejected && (
+                      <button type="button" disabled={isWorking} onClick={() => void changeLink("manual-reject", candidate)}>
+                        Not this payment
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>

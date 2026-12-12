@@ -404,6 +404,28 @@ describe("mortgage pending settlement read model", () => {
     }
   });
 
+  it("keeps a strongly identified payment pending when an unrelated debit has a different amount", async () => {
+    const fixture = await createMortgageFixture();
+    try {
+      fixture.database.appendImportJobAndTransactions(
+        importJob("pending-import", "2026-01-29T12:00:00.000Z"), [], [], [pendingObservation()],
+      );
+      fixture.database.appendImportJobAndTransactions(
+        { ...importJob("shopping", "2026-01-29T13:00:00.000Z"), sourceType: "manual" },
+        [{
+          id: "shopping", householdId, accountId, bookedAtIso: "2026-01-29", amountMinor: -25000,
+          currencyCode: "NOK", merchantRaw: "SYNTHETIC SHOP", sourceType: "manual",
+        }],
+      );
+      const reconciliation = createMortgageReconciliationService(fixture.database);
+      expect(reconciliation.previewAutomaticMatches(fixture.context).manualCandidates)
+        .toEqual(expect.arrayContaining([expect.objectContaining({ transactionId: "shopping" })]));
+      expect(reconciliation.listCashEvents(fixture.context)[0]?.settlement.status).toBe("pending");
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("keeps pending settlement status stable when booked candidates cross manual pages", async () => {
     const fixture = await createMortgageFixture({ hasFebruaryObligation: true });
     try {
