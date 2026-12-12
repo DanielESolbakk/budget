@@ -609,6 +609,30 @@ export function MortgagePaymentReview({
                           groupPeriods.join(", ")
                         }.` : ""}
                       </p>
+                      <ul aria-label="Original mortgage obligations">
+                        {group.obligations.map((obligation) => (
+                          <li key={obligation.obligationId}>
+                            <p>
+                              {obligation.loanLabel} — Bank period {obligation.periodStartIso.slice(0, 7)}.
+                              {" "}Scheduled {formatAmount(obligation.amountMinor, obligation.currencyCode)}.
+                            </p>
+                            <p>
+                              {obligation.plannedComponents.principalMinor === null ? null :
+                                `Planned principal ${formatAmount(
+                                  obligation.plannedComponents.principalMinor, obligation.currencyCode
+                                )}. `}
+                              {obligation.plannedComponents.interestMinor === null ? null :
+                                `Planned interest ${formatAmount(
+                                  obligation.plannedComponents.interestMinor, obligation.currencyCode
+                                )}. `}
+                              {obligation.plannedComponents.feeMinor === null ? null :
+                                `Planned fee ${formatAmount(
+                                  obligation.plannedComponents.feeMinor, obligation.currencyCode
+                                )}.`}
+                            </p>
+                          </li>
+                        ))}
+                      </ul>
                       <ul>
                         {group.transactions.map((transaction) => (
                           <li key={transaction.transactionId}>

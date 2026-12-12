@@ -3327,6 +3327,24 @@ describe("mortgage reconciliation", () => {
         }],
         cashEvents: [{ settlement: { status: "combined-review", reviewId } }],
       });
+      expect(firstReview.groupReviews[0]?.obligations).toEqual([
+        expect.objectContaining({
+          loanId: firstVersion.loanId,
+          loanLabel: "First synthetic loan",
+          periodStartIso: "2026-01-01",
+          amountMinor: 70000,
+          currencyCode: "NOK",
+          plannedComponents: { principalMinor: 60000, interestMinor: 9000, feeMinor: 1000 },
+        }),
+        expect.objectContaining({
+          loanId: secondVersion.loanId,
+          loanLabel: "Second synthetic loan",
+          periodStartIso: "2026-01-01",
+          amountMinor: 40000,
+          currencyCode: "NOK",
+          plannedComponents: { principalMinor: 30000, interestMinor: 9000, feeMinor: 1000 },
+        }),
+      ]);
       expect(secondReview.groupReviews).toMatchObject([{
         status: "combined-review",
         reviewId,

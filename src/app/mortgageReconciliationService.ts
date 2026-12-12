@@ -1387,26 +1387,52 @@ export function createMortgageReconciliationService(
             review.transactionIds.every((id) => !activeGroupTransactions.has(id) && !activeCandidateTransactions.has(id)) &&
             !hasCompetingActiveCandidate(review.obligationIds, review.transactionIds)
           );
+      const cashObligationById = new Map(cashObligations.map((obligation) =>
+        [obligation.obligationId, obligation] as const
+      ));
+      const loanById = new Map(loans.map((candidate) => [candidate.id, candidate] as const));
       const groupReviews = [...activeGroupReviews, ...historicalGroupReviews]
         .filter((review) => review.obligationIds.some((obligationId) =>
           sourceByObligation.get(obligationId)?.loanId === loanId
         ))
-        .map((review) => ({
-          ...review,
-          transactions: review.transactionIds.map((transactionId) => {
-            const transaction = bookedById.get(transactionId);
-            if (transaction === undefined) {
-              throw new Error("Mortgage payment group review transaction was not found.");
+        .map((review) => {
+          const reviewObligations = review.obligationIds.map((obligationId) => {
+            const obligation = cashObligationById.get(obligationId);
+            const source = sourceByObligation.get(obligationId);
+            const obligationLoan = obligation === undefined
+              ? undefined
+              : loanById.get(obligation.loanId);
+            if (obligation === undefined || source === undefined || obligationLoan === undefined) {
+              throw new Error("Mortgage payment group review obligation was not found.");
             }
             return {
-              transactionId,
-              bookedAtIso: transaction.bookedAtIso,
-              amountMinor: transaction.amountMinor,
-              currencyCode: transaction.currencyCode ?? null,
-              merchantRaw: transaction.merchantRaw,
+              obligationId,
+              loanId: obligation.loanId,
+              loanLabel: obligationLoan.label,
+              periodStartIso: obligation.periodStartIso,
+              amountMinor: obligation.amountMinor,
+              currencyCode: obligation.currencyCode,
+              plannedComponents: source.plannedComponents,
             };
-          }),
-        }));
+          });
+          return {
+            ...review,
+            obligations: reviewObligations,
+            transactions: review.transactionIds.map((transactionId) => {
+              const transaction = bookedById.get(transactionId);
+              if (transaction === undefined) {
+                throw new Error("Mortgage payment group review transaction was not found.");
+              }
+              return {
+                transactionId,
+                bookedAtIso: transaction.bookedAtIso,
+                amountMinor: transaction.amountMinor,
+                currencyCode: transaction.currencyCode ?? null,
+                merchantRaw: transaction.merchantRaw,
+              };
+            }),
+          };
+        });
       const groupReviewByObligation = new Map(groupReviews.flatMap((review) =>
         review.obligationIds.map((obligationId) => [obligationId, review] as const)
       ));
