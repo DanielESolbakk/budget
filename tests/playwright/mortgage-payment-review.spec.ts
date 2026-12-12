@@ -94,13 +94,21 @@ test(`reviews an imported statement payment with a different KID ${label}`, asyn
     await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
     await expect(review.getByLabel("Payment account")).toHaveValue(accountId);
     await expect(review.getByLabel("Does this account pay the whole scheduled amount?")).toHaveValue("full");
+    await appShell.openWorkspace("Import");
+    await appShell.selectImportFormat("CSV statement");
+    await csv.preview(csvPath);
+    await csv.skipAllDuplicates();
+    await csv.confirmImportButton.click();
+    await expect(csv.successStatus).toContainText("No new transactions");
+    await expect(window.getByRole("region", { name: "Mortgage payment review reminder" })).toContainText(
+      "may need review"
+    );
+    await window.getByRole("button", { name: "New import", exact: true }).click();
     const nextStatementPath = join(dirname(databasePath), "synthetic-next-statement.csv");
     writeFileSync(nextStatementPath, [
       "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
       "01.02.2026;SYNTHETIC PURCHASE;-20.00;NOK;11111",
     ].join("\n"), "utf8");
-    await appShell.openWorkspace("Import");
-    await appShell.selectImportFormat("CSV statement");
     await csv.preview(nextStatementPath);
     await csv.confirmImportButton.click();
     await expect(csv.successStatus).toContainText("Added 1 transaction");

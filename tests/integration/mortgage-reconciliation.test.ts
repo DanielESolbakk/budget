@@ -213,6 +213,52 @@ describe("mortgage reconciliation", () => {
     }
   });
 
+  it("reminds the user about a possible mortgage payment when an identical statement is reimported and skipped", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-duplicate-review-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      const input = {
+        rows: parseCsvText([
+          "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+          "29.01.2026;SYNTETISK BANK;-1050.00;NOK;998877",
+        ].join("\n")),
+        filePath: "synthetic.csv", householdId: context.householdId, accountId: context.accountId,
+        importJobId: "first-statement", sourceIdentity: "same-synthetic-content",
+        sourceScope: "synthetic.csv", startedAtIso: "2026-02-01T00:00:00Z",
+        finishedAtIso: "2026-02-01T00:00:01Z",
+      };
+      const dependencies = { categoryRules: new Map(), ...database };
+      const first = runCsvImportWorkflow(input, dependencies);
+      expect(first).toMatchObject({ ok: true, transactionCount: 1 });
+      const repeated = runCsvImportWorkflow({
+        ...input, importJobId: "repeated-statement",
+        duplicateDecisions: [{ rowIndex: 0, action: "skip" }],
+      }, dependencies);
+      expect(repeated).toMatchObject({ ok: true, transactionCount: 0, duplicateCount: 1 });
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: "repeated-statement" }))
+        .toEqual([expect.objectContaining({ loanId: context.loanId, differentAccount: false })]);
+      const unrelated = {
+        ...input,
+        rows: parseCsvText([
+          "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+          "15.02.2026;SYNTETISK KJØP;-20.00;NOK;11111",
+        ].join("\n")),
+        importJobId: "unrelated-statement", sourceIdentity: "unrelated-content",
+      };
+      expect(runCsvImportWorkflow(unrelated, dependencies)).toMatchObject({ ok: true, transactionCount: 1 });
+      expect(runCsvImportWorkflow({
+        ...unrelated, importJobId: "changed-statement", sourceIdentity: "changed-content",
+        duplicateDecisions: [{ rowIndex: 0, action: "skip" }],
+      }, dependencies)).toMatchObject({ ok: true, duplicateCount: 1 });
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: "changed-statement" }))
+        .toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("does not suppress an automatic proposal when a wider search finds unrelated unknown currency", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-wider-currency-"));
     const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
@@ -408,6 +454,30 @@ describe("mortgage reconciliation", () => {
       if (!result.ok) throw new Error("Expected the synthetic PDF text to import.");
       expect(result.reconciliation.fullyReconciled).toBe(false);
       expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: result.importJobId }))
+        .toEqual([expect.objectContaining({ loanId: context.loanId, differentAccount: false })]);
+      const repeated = runPdfImportWorkflow({
+        pdfText, filePath: "synthetic.pdf", householdId: context.householdId, accountId: context.accountId,
+        importJobId: "pdf-repeat", startedAtIso: "2026-02-01T00:00:00Z",
+        finishedAtIso: "2026-02-01T00:00:01Z", duplicateDecisions: [{ rowIndex: 0, action: "skip" }],
+      }, {
+        parserRegistry: defaultParserAdapterRegistry,
+        ...database,
+        getAccountCurrencyCode: () => "NOK",
+      });
+      expect(repeated).toMatchObject({ ok: true, transactionCount: 0, duplicateCount: 1 });
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: "pdf-repeat" }))
+        .toEqual([expect.objectContaining({ loanId: context.loanId, differentAccount: false })]);
+      const autoRepeated = runPdfImportWorkflow({
+        pdfText, filePath: "synthetic.pdf", householdId: context.householdId, accountId: context.accountId,
+        importJobId: "pdf-auto-repeat", startedAtIso: "2026-02-01T00:00:00Z",
+        finishedAtIso: "2026-02-01T00:00:01Z",
+      }, {
+        parserRegistry: defaultParserAdapterRegistry,
+        ...database,
+        getAccountCurrencyCode: () => "NOK",
+      });
+      expect(autoRepeated).toMatchObject({ ok: true, transactionCount: 0 });
+      expect(service.reviewImportedPayments({ householdId: context.householdId, importJobId: "pdf-auto-repeat" }))
         .toEqual([expect.objectContaining({ loanId: context.loanId, differentAccount: false })]);
       const preview = service.previewAutomaticMatches(context);
       expect(preview.currencyUnknownCandidates).toMatchObject([{

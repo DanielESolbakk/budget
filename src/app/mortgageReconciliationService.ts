@@ -81,6 +81,7 @@ export type MortgageReconciliationDatabase = Pick<LocalLedgerDatabase,
   | "getTransactionById"
   | "getTransactionsForAccount"
   | "getTransactionsForImportJob"
+  | "loadLedgerSnapshotData"
   | "listPendingTransactionObservations"
   | "listAccountStatementCoveragePeriods"
   | "listImportJobHistory"
@@ -313,7 +314,30 @@ export function createMortgageReconciliationService(
     reviewImportedPayments: ({ householdId, importJobId }) => {
       const job = database.listImportJobHistory(householdId).find((entry) => entry.id === importJobId);
       if (job === undefined) throw new Error("Statement import was not found in this household.");
-      const booked = database.getTransactionsForImportJob(importJobId)
+      const importedTransactions = database.getTransactionsForImportJob(importJobId);
+      if ((job.duplicateCount > 0 || (job.sourceType === "pdf" && job.candidateCount > job.importedCount)) &&
+          job.accountId !== null && job.sourceType !== "manual") {
+        const snapshot = database.loadLedgerSnapshotData();
+        const source = snapshot.importJobs.find((entry) => entry.id === importJobId);
+        const identity = job.sourceType === "pdf"
+          ? source?.provenance?.contentDigest : source?.provenance?.sourceIdentity;
+        if (identity !== undefined && identity !== "") {
+          const matchingJobs = new Set(snapshot.importJobs.filter((entry) =>
+            entry.id !== importJobId &&
+            entry.householdId === householdId &&
+            entry.sourceType === job.sourceType &&
+            entry.provenance?.accountId === job.accountId &&
+            (job.sourceType === "pdf"
+              ? entry.provenance?.contentDigest === identity
+              : entry.provenance?.sourceIdentity === identity)
+          ).map((entry) => entry.id));
+          importedTransactions.push(...snapshot.transactions.filter((entry) =>
+            entry.importJobId !== undefined && matchingJobs.has(entry.importJobId) &&
+            entry.accountId === job.accountId
+          ));
+        }
+      }
+      const booked = importedTransactions
         .filter((entry) => entry.householdId === householdId && entry.amountMinor < 0)
         .map((entry) => ({
           accountId: entry.accountId, date: entry.bookedAtIso.slice(0, 10),
