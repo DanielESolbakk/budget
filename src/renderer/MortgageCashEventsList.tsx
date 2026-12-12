@@ -5,9 +5,11 @@ import { formatCurrencyAmount } from "./formatCurrencyAmount.js";
 export function MortgageCashEventsList({
   events,
   showPeriod = false,
+  onOpenMortgageReview,
 }: {
   events: readonly MortgageCashEvent[];
   showPeriod?: boolean;
+  onOpenMortgageReview?: (loanId: string) => void;
 }): React.JSX.Element {
   return (
     <ul className="financial-rows" aria-label="Mortgage obligations">
@@ -25,6 +27,11 @@ export function MortgageCashEventsList({
             {event.sourceValidity === "invalidated" ? " · Source invalidated" : ""}
             {event.sourceValidity === "superseded" ? " · Source superseded or retired" : ""}
           </span>
+          {onOpenMortgageReview !== undefined && (
+            <button type="button" onClick={() => onOpenMortgageReview(event.loanId)}>
+              Review payments for {event.loanLabel}
+            </button>
+          )}
           <span className="financial-row-value mortgage-cash-event-values">
             {event.sourceValidity === "active" ? "Scheduled" : "Original plan"}{" "}
             {formatCurrencyAmount(event.amountMinor, event.currencyCode)}
@@ -74,18 +81,21 @@ export function MortgageCashEventsList({
                   }.${reversal.isCurrentAssociation ? " Payment review remains open." : ""}`}
               </span>
             ))}
-            {event.settlement.remainingAmountMinor !== null &&
-              event.settlement.remainingAmountMinor > 0 && (
-                <span>
-                  {` Remaining ${formatCurrencyAmount(event.settlement.remainingAmountMinor, event.currencyCode)}.`}
-                </span>
-              )}
-            {event.settlement.differenceMinor !== null &&
-              event.settlement.differenceMinor !== 0 && (
-                <span>
-                  {` Difference ${formatCurrencyAmount(event.settlement.differenceMinor, event.currencyCode)}.`}
-                </span>
-              )}
+            <span>
+              {event.settlement.bookedAmountMinor === null
+                ? " Booked amount unknown."
+                : ` Booked total ${formatCurrencyAmount(event.settlement.bookedAmountMinor, event.currencyCode)}.`}
+            </span>
+            <span>
+              {event.settlement.remainingAmountMinor === null
+                ? " Remaining unknown."
+                : ` Remaining ${formatCurrencyAmount(event.settlement.remainingAmountMinor, event.currencyCode)}.`}
+            </span>
+            <span>
+              {event.settlement.differenceMinor === null
+                ? " Difference unknown."
+                : ` Difference ${formatCurrencyAmount(event.settlement.differenceMinor, event.currencyCode)}.`}
+            </span>
           </span>
         </li>
       ))}

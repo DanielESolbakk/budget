@@ -18,6 +18,7 @@ export interface MortgageImportReviewHint {
   readonly loanId: string;
   readonly loanLabel: string;
   readonly differentAccount: boolean;
+  readonly paymentAccountConfigured: boolean;
 }
 
 export function isMortgagePaymentScopeSetting(value: unknown): value is MortgagePaymentScopeSetting {

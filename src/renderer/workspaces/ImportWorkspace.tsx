@@ -18,7 +18,7 @@ interface ImportWorkspaceProps {
   refreshKey: number;
   onImportSuccess: () => void;
   onOpenLedger: () => void;
-  onOpenLoans: () => void;
+  onOpenLoans: (loanId?: string) => void;
   onReviewUncategorized: () => void;
 }
 

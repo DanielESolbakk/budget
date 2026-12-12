@@ -48,7 +48,7 @@ interface CsvImportSectionProps {
   onOpenLedger: () => void;
   onReviewUncategorized: () => void;
   onReviewImportItems: () => void;
-  onOpenLoans: () => void;
+  onOpenLoans: (loanId?: string) => void;
 }
 
 export function CsvImportSection({

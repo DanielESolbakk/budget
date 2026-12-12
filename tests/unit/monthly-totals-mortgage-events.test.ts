@@ -89,6 +89,9 @@ describe("MonthlyTotalsSection mortgage events", () => {
     expect(markup).toContain("Planned fee 10,00 kr");
     expect(markup).toContain("Partial statement coverage");
     expect(markup).toContain("Scheduled obligations are separate from recorded transaction totals.");
+    expect(markup).toContain("Booked total −1 250,00 kr.");
+    expect(markup).toContain("Remaining 0,00 kr.");
+    expect(markup).toContain("Difference 0,00 kr.");
     expect(markup).toContain("0,00 kr");
 
     const event = viewContract.snapshot.mortgageCashEvents[0]!;
@@ -151,6 +154,9 @@ describe("MonthlyTotalsSection mortgage events", () => {
       refreshKey: 0,
     }));
     expect(pendingMarkup).toContain("Pending bank observation (not booked)");
+    expect(pendingMarkup).toContain("Booked amount unknown.");
+    expect(pendingMarkup).toContain("Remaining unknown.");
+    expect(pendingMarkup).toContain("Difference unknown.");
     expect(pendingMarkup).not.toContain("Booked −1");
 
     const relinked: ReadyDashboardViewContract = {

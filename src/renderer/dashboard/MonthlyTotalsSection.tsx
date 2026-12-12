@@ -26,6 +26,7 @@ export interface MonthlyTotalsSectionProps {
   refreshKey: number;
   periodControls?: React.ReactNode;
   onOpenTransactions?: () => void;
+  onOpenMortgageReview?: (loanId: string) => void;
   isChangingPeriod?: boolean;
   isReportStale?: boolean;
 }
@@ -37,6 +38,7 @@ export function MonthlyTotalsSection({
   refreshKey,
   periodControls,
   onOpenTransactions,
+  onOpenMortgageReview,
   isChangingPeriod = false,
   isReportStale = false,
 }: MonthlyTotalsSectionProps): React.JSX.Element {
@@ -107,7 +109,10 @@ export function MonthlyTotalsSection({
           <p className="field-help">
             Scheduled obligations are separate from recorded transaction totals. A missing payment link does not establish arrears.
           </p>
-          <MortgageCashEventsList events={mortgageCashEvents} />
+          <MortgageCashEventsList
+            events={mortgageCashEvents}
+            {...(onOpenMortgageReview === undefined ? {} : { onOpenMortgageReview })}
+          />
         </div>
       )}
       <div className="monthly-report-actions">

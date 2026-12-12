@@ -431,6 +431,36 @@ describe("mortgage reconciliation", () => {
     }
   });
 
+  it("prompts for payment-account setup when an imported payment matches an unconfigured loan", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-import-setup-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      const result = submitManualEntry({
+        householdId: context.householdId,
+        accountId: context.accountId,
+        bookedAtIso: "2026-01-29",
+        amountMinor: -110000,
+        merchantRaw: "SYNTHETIC LENDER",
+        currencyCode: "NOK",
+      }, [], database);
+      if (!result.ok) throw new Error("Expected synthetic entry.");
+
+      expect(service.reviewImportedPayments({
+        householdId: context.householdId,
+        importJobId: result.importJobId,
+      })).toEqual([
+        expect.objectContaining({
+          loanId: context.loanId,
+          differentAccount: false,
+          paymentAccountConfigured: false,
+        }),
+      ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("keeps a PDF debit without stated currency unconfirmed through import and mortgage review", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-pdf-currency-"));
     const { database, service, context } = await createContinuityFixture(directory, false);

@@ -32,9 +32,13 @@ const incompleteMessages: Record<MortgageReconciliationIncompleteReason, string>
 export function MortgagePaymentReview({
   loanId,
   onPaymentChanged,
+  openRequestId,
+  onOpenRequestHandled,
 }: {
   readonly loanId: string;
   readonly onPaymentChanged: () => void;
+  readonly openRequestId?: number | null;
+  readonly onOpenRequestHandled?: (requestId: number) => void;
 }): React.JSX.Element {
   const [isOpen, setIsOpen] = React.useState(false);
   const [accounts, setAccounts] = React.useState<readonly Account[]>([]);
@@ -54,10 +58,12 @@ export function MortgagePaymentReview({
   const [error, setError] = React.useState<string | null>(null);
   const [status, setStatus] = React.useState<string | null>(null);
   const generation = React.useRef(0);
+  const handledOpenRequestId = React.useRef<number | null>(null);
+  const reviewHeading = React.useRef<HTMLHeadingElement>(null);
 
   React.useEffect(() => () => { generation.current += 1; }, []);
 
-  async function openReview(): Promise<void> {
+  const openReview = React.useCallback(async (): Promise<void> => {
     const request = ++generation.current;
     setIsOpen(true);
     setIsWorking(true);
@@ -81,7 +87,18 @@ export function MortgagePaymentReview({
     } finally {
       if (request === generation.current) setIsWorking(false);
     }
-  }
+  }, [loanId]);
+
+  React.useEffect(() => {
+    if (openRequestId == null || handledOpenRequestId.current === openRequestId) return;
+    handledOpenRequestId.current = openRequestId;
+    void openReview();
+    onOpenRequestHandled?.(openRequestId);
+  }, [onOpenRequestHandled, openRequestId, openReview]);
+
+  React.useEffect(() => {
+    if (isOpen) reviewHeading.current?.focus();
+  }, [isOpen]);
 
   async function savePaymentScope(): Promise<void> {
     if (accountId === "") return;
@@ -302,7 +319,7 @@ export function MortgagePaymentReview({
 
   return (
     <section role="region" aria-label="Mortgage payment review" aria-busy={isWorking}>
-      <h5>Mortgage payment review</h5>
+      <h5 ref={reviewHeading} tabIndex={-1}>Mortgage payment review</h5>
       <p>A link records your decision; it does not prove payment or arrears.</p>
       <label>
         Payment account

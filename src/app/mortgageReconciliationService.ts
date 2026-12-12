@@ -353,7 +353,9 @@ export function createMortgageReconciliationService(
       const imported = [...booked, ...pending];
       if (imported.length === 0) return [];
       const loans = [...database.listLoanRecords(householdId), ...database.listSourceOnlyLoanRecords(householdId)];
-      return database.listMortgagePaymentScopes(householdId).flatMap((setting) => {
+      const scopes = database.listMortgagePaymentScopes(householdId);
+      const configuredLoanIds = new Set(scopes.map((setting) => setting.loanId));
+      const scopedHints = scopes.flatMap((setting) => {
         const loan = loans.find((entry) => entry.id === setting.loanId);
         if (loan === undefined) throw new Error("Saved mortgage payment loan is unavailable.");
         const events = service.listCashEvents({ householdId, loanId: loan.id, accountId: setting.accountId })
@@ -371,8 +373,43 @@ export function createMortgageReconciliationService(
         return related.length === 0 ? [] : [{
           loanId: loan.id, loanLabel: loan.label,
           differentAccount: related.every((entry) => entry.accountId !== setting.accountId),
+          paymentAccountConfigured: true,
         }];
       });
+      const importedPaymentKeysByAccount = new Map<string, Set<string>>();
+      const paymentKey = (dateIso: string, currencyCode: string, amountMinor: number): string =>
+        JSON.stringify([dateIso, currencyCode, amountMinor]);
+      for (const entry of imported) {
+        if (entry.currencyCode === undefined) continue;
+        const accountKeys = importedPaymentKeysByAccount.get(entry.accountId) ?? new Set<string>();
+        accountKeys.add(paymentKey(entry.date, entry.currencyCode, -entry.amountMinor));
+        importedPaymentKeysByAccount.set(entry.accountId, accountKeys);
+      }
+      const setupHints = loans.flatMap((loan) => {
+        if (configuredLoanIds.has(loan.id)) return [];
+        const hasPossiblePayment = [...importedPaymentKeysByAccount].some(([accountId, paymentKeys]) =>
+          service.listCashEvents({ householdId, loanId: loan.id, accountId })
+            .some((event) => {
+              if (event.sourceValidity !== "active" || event.settlement.status === "booked" ||
+                  event.collectionDate.kind !== "lender") return false;
+              for (let offset = -3; offset <= 3; offset += 1) {
+                if (paymentKeys.has(paymentKey(
+                  dateOffset(event.collectionDate.dateIso, offset),
+                  event.currencyCode,
+                  event.amountMinor
+                ))) return true;
+              }
+              return false;
+            })
+        );
+        return hasPossiblePayment ? [{
+          loanId: loan.id,
+          loanLabel: loan.label,
+          differentAccount: false,
+          paymentAccountConfigured: false,
+        }] : [];
+      });
+      return [...scopedHints, ...setupHints];
     },
     getPaymentScope: ({ householdId, loanId }) => {
       const setting = database.listMortgagePaymentScopes(householdId).find((entry) => entry.loanId === loanId);

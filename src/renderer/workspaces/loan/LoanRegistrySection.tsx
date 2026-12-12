@@ -51,6 +51,8 @@ export function LoanRegistrySection({
   refreshRevision,
   onViewProperty,
   onMortgageDataChanged,
+  requestedMortgageReview,
+  onMortgageReviewRequestHandled,
 }: LoanRegistrySectionProps): React.JSX.Element {
   const [loans, setLoans] = React.useState<LoanWithBalances[]>([]);
   const [sourceOnlyLoans, setSourceOnlyLoans] = React.useState<SourceOnlyLoanRecord[]>([]);
@@ -82,6 +84,7 @@ export function LoanRegistrySection({
   const loanRecordRefs = React.useRef<Record<string, HTMLElement | null>>({});
   const focusSelectedLoanIdRef = React.useRef<string | null>(null);
   const restoreLoanNavigationFocusIdRef = React.useRef<string | null>(null);
+  const processedMortgageReviewRequestIdRef = React.useRef<number | null>(null);
   const addLoanButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const restoreAddLoanFocusRef = React.useRef(false);
 
@@ -109,6 +112,29 @@ export function LoanRegistrySection({
     restoreLoanNavigationFocusIdRef.current = null;
     loanNavigationButtonRefs.current[loanId]?.focus();
   }, [isCompactLoanDetailOpen]);
+
+  React.useEffect(() => {
+    if (!isActive || isLoading || requestedMortgageReview === null ||
+        processedMortgageReviewRequestIdRef.current === requestedMortgageReview.requestId) return;
+    processedMortgageReviewRequestIdRef.current = requestedMortgageReview.requestId;
+    const loanExists = loans.some((loan) => loan.id === requestedMortgageReview.loanId) ||
+      sourceOnlyLoans.some((loan) => loan.id === requestedMortgageReview.loanId);
+    if (!loanExists) {
+      setLoadError("The requested loan is no longer available. Return to the overview and choose an existing loan.");
+      onMortgageReviewRequestHandled(requestedMortgageReview.requestId);
+      return;
+    }
+    focusSelectedLoanIdRef.current = requestedMortgageReview.loanId;
+    setSelectedLoanId(requestedMortgageReview.loanId);
+    setIsCompactLoanDetailOpen(true);
+  }, [
+    isActive,
+    isLoading,
+    loans,
+    onMortgageReviewRequestHandled,
+    requestedMortgageReview,
+    sourceOnlyLoans,
+  ]);
 
   React.useEffect(() => {
     if (!isActive) return;
@@ -659,6 +685,10 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
+                    openPaymentReviewRequestId={requestedMortgageReview?.loanId === loan.id
+                      ? requestedMortgageReview.requestId
+                      : null}
+                    onPaymentReviewRequestHandled={onMortgageReviewRequestHandled}
                     relatedLoans={[...loans, ...sourceOnlyLoans]}
                     properties={properties}
                     evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
@@ -915,6 +945,10 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
+                    openPaymentReviewRequestId={requestedMortgageReview?.loanId === loan.id
+                      ? requestedMortgageReview.requestId
+                      : null}
+                    onPaymentReviewRequestHandled={onMortgageReviewRequestHandled}
                     relatedLoans={[...loans, ...sourceOnlyLoans]}
                     properties={properties}
                     evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>

@@ -6,7 +6,7 @@ export function MortgageImportReviewReminder({
   onOpenLoans,
 }: {
   readonly importJobId: string;
-  readonly onOpenLoans: () => void;
+  readonly onOpenLoans: (loanId: string) => void;
 }): React.JSX.Element | null {
   const [hints, setHints] = React.useState<readonly MortgageImportReviewHint[]>([]);
   const [error, setError] = React.useState(false);
@@ -32,11 +32,18 @@ export function MortgageImportReviewReminder({
       <ul>
         {hints.map((hint) => (
           <li key={hint.loanId}>
-            {hint.loanLabel}{hint.differentAccount ? " — possible payment from another account" : ""}
+            {hint.loanLabel}
+            {hint.paymentAccountConfigured
+              ? hint.differentAccount ? " — possible payment from another account" : ""
+              : " — no payment account is configured; setup is needed before reviewing possible payments"}
+            <button type="button" onClick={() => onOpenLoans(hint.loanId)}>
+              {hint.paymentAccountConfigured
+                ? `Review mortgage payments for ${hint.loanLabel}`
+                : `Set up payment account for ${hint.loanLabel}`}
+            </button>
           </li>
         ))}
       </ul>
-      <button type="button" onClick={onOpenLoans}>Review mortgage payments in Loans</button>
     </section>
   );
 }
