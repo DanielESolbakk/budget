@@ -1232,8 +1232,15 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   await expect(refreshedUndoReview).toContainText(
     "No active linked payments are recorded for this loan."
   );
-  await expect(refreshedUndoReview).toContainText(
-    "Future forecast impacts cannot yet be assessed."
+  const forecastDisclosure = undoOutcome.getByRole("status");
+  await expect(forecastDisclosure).toContainText(
+    /household forecast does not include.*mortgage plans/i
+  );
+  await expect(forecastDisclosure).toContainText(
+    /undo will not change.*forecast/i
+  );
+  await expect(forecastDisclosure).toContainText(
+    /may not reflect.*mortgage payments/i
   );
   await expect(refreshedUndoReview).toContainText(
     `Protected records in the household: ${protectedRecords.bookedTransactions} booked transaction${

@@ -1671,7 +1671,10 @@ export function LoanMortgageImportPanel({
                           undoPreview.protectedRecordCounts.accountCheckpoints === 1 ? "" : "s"
                         }.
                       </p>
-                      <p>Future forecast impacts cannot yet be assessed.</p>
+                      <p role="status">
+                        The household forecast does not include bank mortgage plans. Undo will not
+                        change the forecast, so it may not reflect upcoming mortgage payments.
+                      </p>
                       {undoPreview.conflicts.length > 0 && (
                         <p role="status">
                           Undo is blocked until {undoPreview.conflicts.length} conflict{
