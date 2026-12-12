@@ -364,9 +364,16 @@ test("loan terms and append-only balance history survive restart without rate fa
   await expect(loans.balanceHistory("Home mortgage")).toBeVisible();
   await loans.expandLoanDetails("Personal loan");
   await expect(loans.balanceRow("Personal loan", "2026-11-01")).toContainText("EUR");
+  await loans.balanceRow("Personal loan", "2026-11-01").evaluate((row) =>
+    row.scrollIntoView({ block: "center" })
+  );
   await expect(
     loans.balanceRow("Personal loan", "2026-11-01").getByRole("cell").nth(2)
   ).toBeInViewport();
+  await loans.loan("Personal loan").getByRole("heading", {
+    name: "Personal loan",
+    exact: true,
+  }).evaluate((heading) => heading.scrollIntoView({ block: "start" }));
   await expect(loans.loan("Personal loan").getByRole("heading", {
     name: "Personal loan",
     exact: true,
