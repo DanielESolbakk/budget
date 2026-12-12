@@ -18,6 +18,7 @@ interface ImportWorkspaceProps {
   refreshKey: number;
   onImportSuccess: () => void;
   onOpenLedger: () => void;
+  onOpenLoans: (loanId?: string) => void;
   onReviewUncategorized: () => void;
 }
 
@@ -28,6 +29,7 @@ export function ImportWorkspace({
   refreshKey,
   onImportSuccess,
   onOpenLedger,
+  onOpenLoans,
   onReviewUncategorized,
 }: ImportWorkspaceProps): React.JSX.Element {
   const [selectedFormat, setSelectedFormat] = React.useState<ImportFormat | null>(null);
@@ -251,6 +253,7 @@ export function ImportWorkspace({
             onCancelImport={cancelStatementImport}
             onImportSuccess={handleStatementImportSuccess}
             onOpenLedger={onOpenLedger}
+            onOpenLoans={onOpenLoans}
             onReviewUncategorized={onReviewUncategorized}
             onReviewImportItems={focusImportReview}
           />
@@ -267,6 +270,7 @@ export function ImportWorkspace({
             onCancelImport={cancelStatementImport}
             onImportSuccess={handleStatementImportSuccess}
             onOpenLedger={onOpenLedger}
+            onOpenLoans={onOpenLoans}
             onReviewUncategorized={onReviewUncategorized}
             onReviewImportItems={focusImportReview}
           />

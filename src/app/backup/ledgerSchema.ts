@@ -49,6 +49,7 @@ export function ensureSchema(
       merchant_raw TEXT NOT NULL,
       merchant_search TEXT NOT NULL DEFAULT '',
       currency_code TEXT,
+      currency_confirmation_json TEXT,
       source_type TEXT,
       source_reference TEXT,
       category_id TEXT,
@@ -277,6 +278,12 @@ export function ensureSchema(
 
     CREATE INDEX IF NOT EXISTS mortgage_evidence_by_loan_version
       ON mortgage_evidence_versions (loan_id, version_number);
+
+    CREATE TABLE IF NOT EXISTS mortgage_payment_scopes (
+      loan_id TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL,
+      setting_json TEXT NOT NULL
+    );
 
     CREATE TABLE IF NOT EXISTS mortgage_payment_decisions (
       sequence INTEGER PRIMARY KEY,

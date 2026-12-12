@@ -25,6 +25,7 @@ const validationFields: Record<ValidationCode, keyof ManualEntryFormValues | nul
   INVALID_ACCOUNT_ID: "accountId",
   INVALID_BOOKED_AT_ISO: "bookedAtIso",
   INVALID_AMOUNT_MINOR_INTEGER: "amountNok",
+  INVALID_CURRENCY_CODE: "amountNok",
   INVALID_AMOUNT_NOK: "amountNok",
   INVALID_MERCHANT_RAW: "merchantRaw",
   INVALID_CATEGORY_ID: "categoryId",
@@ -35,6 +36,7 @@ const validationMessages: Record<ManualEntryValidationErrorCode, string> = {
   INVALID_ACCOUNT_ID: "Choose an account belonging to this household.",
   INVALID_BOOKED_AT_ISO: "Choose a valid booked date.",
   INVALID_AMOUNT_MINOR_INTEGER: "Enter a NOK amount with up to two decimals.",
+  INVALID_CURRENCY_CODE: "The transaction currency is invalid. Try again.",
   INVALID_MERCHANT_RAW: "Enter a description or merchant, not just spaces.",
   INVALID_CATEGORY_ID: "Choose a category or leave the transaction uncategorized for review.",
 };
@@ -70,6 +72,7 @@ function toManualEntryInput(
     accountId: values.accountId,
     bookedAtIso: values.bookedAtIso,
     amountMinor,
+    currencyCode: "NOK",
     merchantRaw: values.merchantRaw,
     ...(categoryId.length > 0 ? { categoryId } : {}),
   };

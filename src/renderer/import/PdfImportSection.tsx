@@ -11,9 +11,10 @@ import { getImportPendingMessage, ImportStageProgress, type ImportWorkflowStage 
 import { ImportAccountSelect } from "./ImportAccountSelect.js";
 import { DuplicateBulkActions } from "./DuplicateBulkActions.js";
 import { ImportReconciliationSummary } from "./ImportReconciliationSummary.js";
-import { formatCurrencyAmount as formatAmount } from "../formatCurrencyAmount.js";
+import { formatRecordedCurrencyAmount } from "../formatCurrencyAmount.js";
 import { useImportPreflight } from "./useImportPreflight.js";
 import { ImportPreflightStatus } from "./ImportPreflightStatus.js";
+import { MortgageImportReviewReminder } from "./MortgageImportReviewReminder.js";
 
 type ImportState =
   | { status: "idle" }
@@ -59,6 +60,7 @@ interface PdfImportSectionProps {
   onOpenLedger: () => void;
   onReviewUncategorized: () => void;
   onReviewImportItems: () => void;
+  onOpenLoans: (loanId?: string) => void;
 }
 
 export function PdfImportSection({
@@ -72,6 +74,7 @@ export function PdfImportSection({
   onOpenLedger,
   onReviewUncategorized,
   onReviewImportItems,
+  onOpenLoans,
 }: PdfImportSectionProps): React.JSX.Element {
   const [filePath, setFilePath] = React.useState(initialFilePath);
   const statementFormat = classifyImportFilePath(filePath) === "text" ? "Text statement" : "PDF";
@@ -107,6 +110,7 @@ export function PdfImportSection({
     (previewPage + 1) * PREVIEW_PAGE_SIZE
   ) ?? [];
   const validationErrors = importState.status === "validation" ? importState.errors.errors : [];
+  const unsupportedCurrencyError = validationErrors.find((error) => error.code === "UNSUPPORTED_CURRENCY");
   const unresolvedInput = importState.status === "validation" ? importState.errors.unresolvedInput : undefined;
   const validationReportPageCount = Math.max(1, Math.ceil(validationErrors.length / PREVIEW_PAGE_SIZE));
   const visibleValidationErrors = validationErrors.slice(
@@ -419,6 +423,7 @@ export function PdfImportSection({
               </p>
             )}
             <ImportReconciliationSummary reconciliation={importState.reconciliation} />
+            <MortgageImportReviewReminder importJobId={importState.importJobId} onOpenLoans={onOpenLoans} />
             <p className="import-original-file-note">
               The original statement file stays in its original folder. The import saves transaction rows and a history record, not a copy of the statement.
             </p>
@@ -447,7 +452,14 @@ export function PdfImportSection({
         <div role="alert">
           <p>Import validation failed:</p>
           <p>{validationErrors.length} issue{validationErrors.length === 1 ? "" : "s"} found. No transactions were saved.</p>
-          <p>Open the validation report, correct the source, then preview again.</p>
+          {unsupportedCurrencyError === undefined ? (
+            <p>Open the validation report, correct the source, then preview again.</p>
+          ) : (
+            <>
+              <p>{unsupportedCurrencyError.message}</p>
+              <p>Choose a statement in a supported currency.</p>
+            </>
+          )}
           <details className="import-validation-report">
             <summary>{statementFormat} validation report ({importState.errors.errors.length} issue{importState.errors.errors.length === 1 ? "" : "s"})</summary>
             <ul>
@@ -537,7 +549,7 @@ export function PdfImportSection({
                 <ul aria-label={`${statementFormat} pending transactions`}>
                   {pendingObservations.map((observation) => (
                     <li key={observation.id}>
-                      Line {observation.sourceRowIndex + 1} · {formatDate(observation.transactionDateIso)} · {observation.merchantRaw} · {formatAmount(observation.amountMinor, observation.currencyCode ?? "NOK")} · {observation.sourceStatus}
+                      Line {observation.sourceRowIndex + 1} · {formatDate(observation.transactionDateIso)} · {observation.merchantRaw} · {formatRecordedCurrencyAmount(observation.amountMinor, observation.currencyCode)} · {observation.sourceStatus}
                       {observation.sourceReference === undefined
                         ? " · No source reference"
                         : ` · Reference ${observation.sourceReference}`}
@@ -583,8 +595,8 @@ export function PdfImportSection({
                       <td data-label="Merchant">
                         <span className="import-preview-cell-value">{transaction.merchantRaw}</span>
                       </td>
-                      <td data-label="Amount">{formatAmount(transaction.amountMinor, transaction.currencyCode ?? "NOK")}</td>
-                      <td data-label="Currency">{transaction.currencyCode ?? "NOK"}</td>
+                      <td data-label="Amount">{formatRecordedCurrencyAmount(transaction.amountMinor, transaction.currencyCode)}</td>
+                      <td data-label="Currency">{transaction.currencyCode ?? "Unknown"}</td>
                       <td data-label="Status and duplicate decision">
                         {duplicateCandidate === undefined
                           ? "Booked · will import"
@@ -595,7 +607,7 @@ export function PdfImportSection({
                               <details className="import-duplicate-match-details">
                                 <summary>Compare existing transaction</summary>
                                 <span className="import-duplicate-match">
-                                  Existing: {duplicateCandidate.duplicateMatch.matchingTransaction.bookedAtIso.slice(0, 10)} · {duplicateCandidate.duplicateMatch.matchingTransaction.merchantRaw} · {formatAmount(duplicateCandidate.duplicateMatch.matchingTransaction.amountMinor, duplicateCandidate.duplicateMatch.matchingTransaction.currencyCode ?? "NOK")}
+                                  Existing: {duplicateCandidate.duplicateMatch.matchingTransaction.bookedAtIso.slice(0, 10)} · {duplicateCandidate.duplicateMatch.matchingTransaction.merchantRaw} · {formatRecordedCurrencyAmount(duplicateCandidate.duplicateMatch.matchingTransaction.amountMinor, duplicateCandidate.duplicateMatch.matchingTransaction.currencyCode)}
                                 </span>
                               </details>
                               <fieldset aria-label={`Duplicate decision for row ${rowIndex + 1}`}>

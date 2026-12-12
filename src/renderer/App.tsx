@@ -20,6 +20,7 @@ import { DataSafetyWorkspace } from "./workspaces/DataSafetyWorkspace.js";
 import { HoldingRegistrySection } from "./workspaces/holding/HoldingRegistrySection.js";
 import { ImportWorkspace } from "./workspaces/ImportWorkspace.js";
 import { LoanRegistrySection } from "./workspaces/loan/LoanRegistrySection.js";
+import type { MortgageReviewNavigationRequest } from "./workspaces/loan/loanFormState.js";
 import { PendingTransactionsWorkspace } from "./workspaces/PendingTransactionsWorkspace.js";
 import { PropertyRegistrySection } from "./workspaces/property/PropertyRegistrySection.js";
 import { ReviewWorkspace } from "./workspaces/ReviewWorkspace.js";
@@ -105,6 +106,8 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
   const [mortgageRevision, setMortgageRevision] = React.useState(0);
   const [propertyRegistryRevision, setPropertyRegistryRevision] = React.useState(0);
   const [requestedPropertyId, setRequestedPropertyId] = React.useState<string | null>(null);
+  const [requestedMortgageReview, setRequestedMortgageReview] =
+    React.useState<MortgageReviewNavigationRequest | null>(null);
   const [isChangingMonth, setIsChangingMonth] = React.useState(false);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [monthChangeError, setMonthChangeError] = React.useState<string | null>(null);
@@ -117,6 +120,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
   const selectedYearMonthRef = React.useRef(initialYearMonth);
   const selectedPeriodStartDateIsoRef = React.useRef<string | undefined>(undefined);
   const latestViewRequestRef = React.useRef(0);
+  const mortgageReviewRequestIdRef = React.useRef(0);
   const workspaceRef = React.useRef<HTMLElement>(null);
   const previousWorkspaceRef = React.useRef(activeWorkspace);
   const focusDestinationRef = React.useRef(false);
@@ -330,6 +334,20 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
   function openPropertyRecord(propertyId: string): void {
     setRequestedPropertyId(propertyId);
     openWorkspace("properties");
+  }
+
+  function openMortgageReview(loanId: string): void {
+    setRequestedMortgageReview({
+      loanId,
+      requestId: ++mortgageReviewRequestIdRef.current,
+    });
+    openWorkspace("loans", true);
+  }
+
+  function handleMortgageReviewRequestHandled(requestId: number): void {
+    setRequestedMortgageReview((current) =>
+      current?.requestId === requestId ? null : current
+    );
   }
 
   function openPrimaryWorkspace(workspaceId: PrimaryWorkspaceId): void {
@@ -550,6 +568,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
             refreshError={refreshError}
             onMonthChange={handleMonthChange}
             onOpenTransactions={openReviewQueue}
+            onOpenMortgageReview={openMortgageReview}
             onOpenPeriodTransactions={openPeriodTransactions}
             onOpenCoverage={() => openWorkspace("coverage")}
             onOpenExchangeRates={() => openWorkspace("settings", true)}
@@ -603,6 +622,9 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
                 setRefreshCounter((counter) => counter + 1);
               }}
               onOpenLedger={() => openWorkspace("transactions", true)}
+              onOpenLoans={(loanId) => loanId === undefined
+                ? openWorkspace("loans", true)
+                : openMortgageReview(loanId)}
               onReviewUncategorized={openReviewQueue}
             />
           )}
@@ -658,6 +680,8 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
                 refreshRevision={refreshCounter + propertyRegistryRevision}
                 onViewProperty={openPropertyRecord}
                 onMortgageDataChanged={() => setMortgageRevision((revision) => revision + 1)}
+                requestedMortgageReview={requestedMortgageReview}
+                onMortgageReviewRequestHandled={handleMortgageReviewRequestHandled}
               />
             </section>
           )}

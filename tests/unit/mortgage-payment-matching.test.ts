@@ -90,6 +90,29 @@ describe("automatic mortgage payment matching", () => {
     }]);
   });
 
+  it("does not reuse an automatically matched debit in a combined review", () => {
+    const firstIdentity = { ...identity, loanId: "loan-b" };
+    const firstCombinedObligation: MortgageAutomaticMatchObligation = {
+      ...obligation,
+      ...firstIdentity,
+      obligationId: mortgageObligationId(firstIdentity),
+      amountMinor: 700,
+      revision: "obligation-revision-2",
+    };
+    const secondIdentity = { ...identity, loanId: "loan-c" };
+    const secondCombinedObligation: MortgageAutomaticMatchObligation = {
+      ...obligation,
+      ...secondIdentity,
+      obligationId: mortgageObligationId(secondIdentity),
+      amountMinor: 400,
+      revision: "obligation-revision-3",
+    };
+    const obligations = [obligation, firstCombinedObligation, secondCombinedObligation];
+
+    expect(findAutomaticMortgagePaymentMatches(obligations, [transaction], emptyState)).toHaveLength(1);
+    expect(findMortgagePaymentGroupReviews(obligations, [transaction], emptyState)).toEqual([]);
+  });
+
   it("does not propose split or combined review for unreferenced or competing equal-sum evidence", () => {
     const otherReference = { keyId: "key-a", digest: "different-loan" };
     const splitCandidates = [

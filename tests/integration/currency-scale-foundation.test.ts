@@ -1,5 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { Socket as DatagramSocket } from "node:dgram";
 import dns from "node:dns";
 import { Socket } from "node:net";
@@ -13,6 +14,55 @@ import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlit
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 
 describe("currency-scale database boundary", () => {
+  it.each([1, 2])("migrates ledger generation %i without losing transactions and reopens it safely", (generation) => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-currency-migration-"));
+    const dbPath = join(directory, "ledger.sqlite");
+    const transaction = {
+      id: "legacy-tx", householdId: "hh", accountId: "acc", bookedAtIso: "2026-01-29",
+      amountMinor: -105000, merchantRaw: "Synthetic lender",
+    };
+    let ledger: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      ledger = createLocalLedgerDatabase({
+        dbPath,
+        seedData: {
+          household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
+          accounts: [{ id: "acc", householdId: "hh", name: "Current", currencyCode: "NOK" }],
+          transactions: [transaction], importJobs: [], monthlyCategoryTargets: [],
+        },
+      });
+      ledger.close();
+      ledger = undefined;
+      const old = new DatabaseSync(dbPath);
+      try {
+        old.exec("DROP TABLE mortgage_payment_scopes");
+        if (generation === 1) old.exec("ALTER TABLE transactions DROP COLUMN currency_confirmation_json");
+        const schema = old.prepare(`
+          SELECT type, name, tbl_name, sql FROM sqlite_schema
+          WHERE type IN ('table', 'index', 'view')
+            AND name NOT LIKE 'sqlite_%' AND name != 'ledger_format'
+          ORDER BY type, name
+        `).all();
+        old.prepare("UPDATE ledger_format SET schema_hash = ?")
+          .run(createHash("sha256").update(JSON.stringify(schema)).digest("hex"));
+        old.exec(`PRAGMA user_version = ${generation}`);
+      } finally {
+        old.close();
+      }
+      ledger = createLocalLedgerDatabase({
+        dbPath, assertExistingSnapshot: (snapshot) => expect(snapshot.transactions).toContainEqual(transaction),
+      });
+      expect(() => ledger!.getTransactionById(transaction.id)).not.toThrow();
+      expect(ledger.getTransactionById(transaction.id)).toEqual(transaction);
+      ledger.close();
+      ledger = createLocalLedgerDatabase({ dbPath });
+      expect(ledger.getTransactionById(transaction.id)).toEqual(transaction);
+    } finally {
+      ledger?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reopens the previous amounts and undo history after a failed version 27 restore", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-currency-restore-failure-"));
     const dbPath = join(directory, "ledger.sqlite");
@@ -146,7 +196,14 @@ describe("currency-scale database boundary", () => {
       expect(before.transactions).toEqual(expect.arrayContaining(transactions));
       createBackupSnapshot({ ...before, outputPath: snapshotPath });
       const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as { metadata: { version: string } };
-      expect(snapshot.metadata.version).toBe("27");
+      expect(snapshot.metadata.version).toBe("29");
+      const previousPath = join(directory, "previous-version.json");
+      writeFileSync(previousPath, JSON.stringify({
+        ...snapshot, metadata: { ...snapshot.metadata, version: "27" },
+      }));
+      const previous = restoreBackupSnapshot({ snapshotPath: previousPath });
+      expect(previous.categories).toEqual(before.categories);
+      expect(previous.recoveryHistory).toEqual(before.recoveryHistory);
       const recovered = restoreBackupSnapshot({ snapshotPath });
       restored = createLocalLedgerDatabase({ dbPath: restoredPath });
       restored.replaceLedgerSnapshotData(recovered);

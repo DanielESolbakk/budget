@@ -52,6 +52,7 @@ interface ReviewWorkspaceProps {
   onMonthChange: (yearMonth: string) => void;
   onReportingModeChange: (mode: "calendar-month" | "payday-period") => void;
   onOpenTransactions: () => void;
+  onOpenMortgageReview?: (loanId: string) => void;
   onOpenPeriodTransactions: (range: ReportingPeriodRange, rule: ReportingPeriodRule) => void;
   onOpenCoverage: () => void;
   onOpenExchangeRates: () => void;
@@ -72,6 +73,7 @@ export function ReviewWorkspace({
   onMonthChange,
   onReportingModeChange,
   onOpenTransactions,
+  onOpenMortgageReview,
   onOpenPeriodTransactions,
   onOpenCoverage,
   onOpenExchangeRates,
@@ -182,6 +184,7 @@ export function ReviewWorkspace({
             <MonthlyTotalsSection
               viewContract={state.viewContract}
               refreshKey={refreshKey}
+              {...(onOpenMortgageReview === undefined ? {} : { onOpenMortgageReview })}
               onOpenTransactions={() => {
                 if (snapshot !== null) onOpenPeriodTransactions(
                   snapshot.reportingPeriodRange,
@@ -341,7 +344,7 @@ export function ReviewWorkspace({
               refreshKey={refreshKey}
               monthlyAttention={monthlyAttention}
               isPaydayPeriod={isCalendarMonth === false}
-              isIncomplete={(snapshot?.currencyReport?.incompleteCurrencies.length ?? 0) > 0}
+              isIncomplete={snapshot?.currencyReport?.nokSubtotalMinor === null}
               hasTargets={isCalendarMonth && (snapshot?.targetVsActualCategoryRows.rows.some(
                 (row) => row.targetMinor !== null
               ) ?? false)}

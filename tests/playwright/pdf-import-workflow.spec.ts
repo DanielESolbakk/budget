@@ -667,6 +667,28 @@ test.describe("PDF import renderer workflow", () => {
     await expect(reviewRow).toContainText("Needs review");
   });
 
+  test("explains unsupported statement currency before saving", async ({ pdfImport, databasePath }) => {
+    const transactionsBeforePreview = loadPersistedSnapshot(databasePath).transactions;
+    const statementPath = join(createTemporaryDirectory(), "synthetic-yen-statement.txt");
+    writeFileSync(statementPath, [
+      "ROGALAND SPAREBANK",
+      "Kontoopplysninger",
+      "Valuta: JPY",
+      "Dato         Beskrivelse                              Beløp          Saldo",
+      "29.01.2026   SYNTHETIC LENDER                        -100,00     10 000,00",
+    ].join("\n"), "utf8");
+
+    await pdfImport.enterFilePath(statementPath);
+    await pdfImport.importButton.click();
+
+    await expect(pdfImport.errorAlert.getByText(
+      "Statements in JPY cannot be imported yet. No transactions were saved.",
+      { exact: true }
+    ).first()).toBeVisible();
+    await expect(pdfImport.confirmImportButton).not.toBeVisible();
+    expect(loadPersistedSnapshot(databasePath).transactions).toEqual(transactionsBeforePreview);
+  });
+
   test("unsupported layouts retain the original source text for review", async ({ pdfImport, databasePath }) => {
     const transactionsBeforePreview = loadPersistedSnapshot(databasePath).transactions;
     await pdfImport.enterFilePath(writeUnsupportedFixture());
@@ -813,18 +835,17 @@ test.describe("PDF import renderer workflow", () => {
     const snapshot = loadPersistedSnapshot(databasePath);
     const importedTransactions = snapshot.transactions.filter((transaction) => transaction.sourceType === "pdf");
     expect(importedTransactions).toHaveLength(2);
+    expect(importedTransactions.map((transaction) => transaction.currencyCode)).toEqual([undefined, undefined]);
     expect(importedTransactions).toEqual(expect.arrayContaining([
       expect.objectContaining({
         bookedAtIso: "2026-05-27T00:00:00Z",
         amountMinor: 5_000_000,
         merchantRaw: "SALARY",
-        currencyCode: "NOK",
       }),
       expect.objectContaining({
         bookedAtIso: "2026-05-26T00:00:00Z",
         amountMinor: -9_770,
         merchantRaw: "MERCHANT-005 Butikkjop",
-        currencyCode: "NOK",
       }),
     ]));
 
@@ -848,9 +869,9 @@ test.describe("PDF import renderer workflow", () => {
     window,
   }) => {
     const generatedPdfPath = join(createTemporaryDirectory(), `rogaland-ten-transactions-${randomUUID()}.pdf`);
-    writeFileSync(generatedPdfPath, createSyntheticPdfWithText(readFileSync(FIXTURE_PATH, "utf8")));
+    writeFileSync(generatedPdfPath, createSyntheticPdfWithText(`Valuta: NOK\n${readFileSync(FIXTURE_PATH, "utf8")}`));
     const baselineTransactions = loadPersistedSnapshot(databasePath).transactions.filter((transaction) =>
-      transaction.bookedAtIso.startsWith("2026-05")
+      transaction.bookedAtIso.startsWith("2026-05") && transaction.currencyCode === "NOK"
     );
     const baselineIncomeMinor = baselineTransactions.reduce(
       (total, transaction) => total + Math.max(0, transaction.amountMinor),

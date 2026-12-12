@@ -2,7 +2,6 @@ import React from "react";
 import type { Transaction } from "../../domain/types.js";
 import { useCategoryCatalog } from "../categories/CategoryCatalogContext.js";
 import { CategoryManagementButton } from "../categories/CategoryManagementButton.js";
-import { formatMinorUnits } from "../../domain/money/minorUnits.js";
 import { getAllocationRoomGuidance, parseAllocationDraft, type AllocationDraft, type AllocationEditorError } from "./transactionAllocationDraft.js";
 export type { AllocationDraft, AllocationEditorError } from "./transactionAllocationDraft.js";
 
@@ -13,7 +12,7 @@ interface TransactionAllocationEditorProps {
   totalMinor: bigint;
   incompleteAllocationCount: number;
   invalidAmountIndex: number;
-  currencyFormatter: Intl.NumberFormat;
+  formatAmount: (value: number | bigint) => string;
   error: AllocationEditorError | null;
   isSaving: boolean;
   isRefreshing: boolean;
@@ -36,7 +35,7 @@ export function TransactionAllocationEditor({
   totalMinor,
   incompleteAllocationCount,
   invalidAmountIndex,
-  currencyFormatter,
+  formatAmount,
   error,
   isSaving,
   isRefreshing,
@@ -106,7 +105,7 @@ export function TransactionAllocationEditor({
         <span>
           {invalidAmountIndex >= 0
             ? "Remaining: unavailable"
-            : `${overAllocatedMinor === null ? "Remaining:" : "Over-allocated:"} ${formatMinorUnits(overAllocatedMinor ?? remainingMinor, currencyFormatter)}`}
+            : `${overAllocatedMinor === null ? "Remaining:" : "Over-allocated:"} ${formatAmount(overAllocatedMinor ?? remainingMinor)}`}
         </span>
       </p>
       <details className="transaction-allocation-totals">
@@ -114,11 +113,11 @@ export function TransactionAllocationEditor({
         <div className="transaction-allocation-metrics">
           <p>
             Source transaction:
-            <strong>{formatMinorUnits(transaction.amountMinor, currencyFormatter)}</strong>
+            <strong>{formatAmount(transaction.amountMinor)}</strong>
           </p>
           <p>
             {invalidAmountIndex >= 0 ? "Valid amounts so far:" : incompleteAllocationCount === 0 ? "Allocation total:" : "Allocated so far:"}
-            <strong>{formatMinorUnits(totalMinor, currencyFormatter)}</strong>
+            <strong>{formatAmount(totalMinor)}</strong>
           </p>
           <p>
             {overAllocatedMinor === null
@@ -126,7 +125,7 @@ export function TransactionAllocationEditor({
                 ? "Remaining to allocate:"
                 : "Balance after entered amounts:"
               : "Over-allocated by:"}
-            <strong>{invalidAmountIndex >= 0 ? "Unavailable" : formatMinorUnits(overAllocatedMinor ?? remainingMinor, currencyFormatter)}</strong>
+            <strong>{invalidAmountIndex >= 0 ? "Unavailable" : formatAmount(overAllocatedMinor ?? remainingMinor)}</strong>
           </p>
           {incompleteAllocationCount > 0 && (
             <p className="transaction-allocation-incomplete">

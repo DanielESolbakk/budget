@@ -85,6 +85,7 @@ function commitmentStatusLabel(status: RecurringCommitment["status"]): string {
 }
 
 function dueStatusLabel(occurrence: RecurringCommitmentScheduleOccurrence): string {
+  if (occurrence.paymentStatus === "currency-review") return "Payment needs review";
   const paymentTiming = bookedPaymentTimingLabel(occurrence);
   if (paymentTiming !== null) return paymentTiming;
   if (occurrence.dueStatus === "past-due" && occurrence.paymentStatus === "matched") {
@@ -124,12 +125,16 @@ function dueStatusClass(occurrence: RecurringCommitmentScheduleOccurrence): stri
 
 function paymentStatusLabel(occurrence: RecurringCommitmentScheduleOccurrence): string {
   if (occurrence.paymentStatus === "unmatched") return "Unmatched";
+  if (occurrence.paymentStatus === "currency-review") return "Linked currency needs review";
   return occurrence.linkedTransactionId === undefined
     ? "Matched to pending payment"
     : "Matched to booked transaction";
 }
 
 function linkedPaymentHint(occurrence: RecurringCommitmentScheduleOccurrence): string {
+  if (occurrence.paymentStatus === "currency-review") {
+    return "This existing link is retained, but its payment currency is missing or differs. Review the payment currency before relying on this link.";
+  }
   if (occurrence.linkedTransactionId === undefined) {
     return "A pending payment is linked; it is not booked yet.";
   }
@@ -731,6 +736,9 @@ export function RecurringCommitmentsSection({
 
           <section aria-label="Recurring schedule">
             <h3>Upcoming and past-due schedule</h3>
+            {occurrences.some((occurrence) => occurrence.paymentStatus === "unmatched") && (
+              <p className="field-help">Payments with unknown currency are not available to link.</p>
+            )}
             {occurrences.length === 0 ? (
               <p>Confirmed active commitments will appear here. Suggestions are not scheduled.</p>
             ) : (

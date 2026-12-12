@@ -162,6 +162,27 @@ test("recorded currency survives review, ledger, allocations and pending trackin
     .toContainText(/12,50\s+GBP/);
 });
 
+test("unknown currency remains explicit in pending and category allocation review", async ({
+  appShell, csvImport, ledger,
+}) => {
+  const statement = writeStatement("unknown-currency.csv", [
+    "Utført dato;Bokført dato;Beskrivelse;Beløp inn;Beløp ut;Valuta;Status",
+    "30.05.2026;30.05.2026;UNKNOWN BOOKED;;-78.00;;Bokført",
+    "31.05.2026;;UNKNOWN PENDING;;-12.50;;Reservert",
+  ].join("\n"));
+  await appShell.openWorkspace("Import");
+  await csvImport.submitImport(statement);
+  await expect(csvImport.successStatus).toBeVisible();
+  await appShell.openWorkspace("Pending");
+  await expect.soft(appShell.workspace("Pending").getByRole("listitem").filter({ hasText: "UNKNOWN PENDING" }))
+    .toContainText("currency unknown");
+  await appShell.openWorkspace("Transactions");
+  const allocation = await ledger.openSplitEditor("UNKNOWN BOOKED");
+  await expect(allocation).toContainText("currency unknown");
+  await expect(allocation.locator("details").filter({ hasText: "Source transaction:" }))
+    .toContainText("currency unknown");
+});
+
 for (const width of [1440, 390]) {
   test(`populated category correction stays readable and operable at ${width}px`, async ({
     appShell, csvImport, reviewQueue, window,

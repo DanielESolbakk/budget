@@ -71,6 +71,16 @@ describe("manual-entry-duplicate integration", () => {
   });
 
   describe("AC-1: valid manual transaction is persisted with correct fields", () => {
+    it("persists an explicitly supplied currency and rejects an invalid one", () => {
+      const invalid = submitManualEntry({ ...validInput, currencyCode: "invalid" }, [], ledger);
+      expect(invalid).toMatchObject({ ok: false, reason: "validation", code: "INVALID_CURRENCY_CODE" });
+      expect(ledger.loadLedgerSnapshotData().transactions).toHaveLength(0);
+
+      const result = submitManualEntry({ ...validInput, currencyCode: "NOK" }, [], ledger);
+      expect(result.ok).toBe(true);
+      expect(ledger.loadLedgerSnapshotData().transactions[0]).toMatchObject({ currencyCode: "NOK" });
+    });
+
     it("persists the transaction and manual import job in SQLite", () => {
       const result = submitManualEntry(validInput, ledger.loadLedgerSnapshotData().transactions, ledger);
 

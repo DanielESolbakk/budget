@@ -147,6 +147,8 @@ function parseManualPaymentProposal(value: unknown): MortgageManualMatchPreview 
   const bookedAmountMinor = value["bookedAmountMinor"];
   const merchantRaw = value["merchantRaw"];
   const previouslyRejected = value["previouslyRejected"];
+  const statementReference = value["statementReference"];
+  const referenceComparison = value["referenceComparison"];
   if (![periodStartIso, periodEndExclusiveIso, bookedDateIso].every(isIsoCalendarDate) ||
       (dueDateIso !== null && !isIsoCalendarDate(dueDateIso)) ||
       periodStartIso >= periodEndExclusiveIso || !isCurrencyCode(currencyCode) ||
@@ -154,7 +156,9 @@ function parseManualPaymentProposal(value: unknown): MortgageManualMatchPreview 
       scheduledAmountMinor <= 0 ||
       typeof bookedAmountMinor !== "number" || !Number.isSafeInteger(bookedAmountMinor) ||
       bookedAmountMinor >= 0 || typeof merchantRaw !== "string" ||
-      typeof previouslyRejected !== "boolean") {
+      typeof previouslyRejected !== "boolean" ||
+      (statementReference !== null && typeof statementReference !== "string") ||
+      (referenceComparison !== "same" && referenceComparison !== "different" && referenceComparison !== "unknown")) {
     throw new Error("Mortgage payment proposal contains invalid evidence.");
   }
   return {
@@ -165,12 +169,15 @@ function parseManualPaymentProposal(value: unknown): MortgageManualMatchPreview 
     sourceVersionId: parseNonEmptyString(value["sourceVersionId"], "sourceVersionId"),
     periodStartIso, periodEndExclusiveIso, bookedDateIso, dueDateIso,
     scheduledAmountMinor, bookedAmountMinor, currencyCode, merchantRaw, previouslyRejected,
+    statementReference, referenceComparison,
   };
 }
 
 function parsePaymentProposal(value: unknown): MortgageAutomaticMatchPreview {
   if (!isRecord(value)) throw new Error("Mortgage payment proposal must be an object.");
-  const proposal = parseManualPaymentProposal({ ...value, previouslyRejected: false });
+  const proposal = parseManualPaymentProposal({
+    ...value, previouslyRejected: false, statementReference: null, referenceComparison: "unknown",
+  });
   if (proposal.dueDateIso === null) throw new Error("An automatic payment proposal requires a bank due date.");
   return { ...proposal, dueDateIso: proposal.dueDateIso };
 }
@@ -241,6 +248,18 @@ function parseManualCandidatePage(value: unknown): number {
     throw new Error("manualPage must be a non-negative safe page number.");
   }
   return page;
+}
+
+function parseShowRejected(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") throw new Error("showRejected must be a boolean.");
+  return value;
+}
+
+function parsePaymentSearchWindow(value: unknown): 3 | 14 {
+  if (value === undefined) return 3;
+  if (value !== 3 && value !== 14) throw new Error("searchWindowDays must be 3 or 14.");
+  return value;
 }
 
 function parseUndoPreviewIdInput(value: unknown): { previewId: string } {
@@ -395,16 +414,84 @@ export function registerMortgageImportChannels({
     return mortgageBankImportService.previewUndo(request.loanId);
   });
 
+  ipcMain.handle("mortgageImport:getPaymentScope", (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    if (!isRecord(input)) throw new Error("Mortgage payment scope request must be an object.");
+    const loanId = parseNonEmptyString(input["loanId"], "loanId");
+    const metadata = localLedgerDatabase.loadRuntimeMetadata();
+    if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+    return mortgageReconciliationService.getPaymentScope({ householdId: metadata.household.id, loanId });
+  });
+
+  ipcMain.handle("mortgageImport:reviewImportedPayments", (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    if (!isRecord(input)) throw new Error("Mortgage import review request must be an object.");
+    const importJobId = parseNonEmptyString(input["importJobId"], "importJobId");
+    return ledgerOperationCoordinator.runExclusive(() => {
+      const metadata = localLedgerDatabase.loadRuntimeMetadata();
+      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      return mortgageReconciliationService.reviewImportedPayments({ householdId: metadata.household.id, importJobId });
+    });
+  });
+
+  ipcMain.handle("mortgageImport:savePaymentScope", (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    if (!isRecord(input)) throw new Error("Mortgage payment scope request must be an object.");
+    const loanId = parseNonEmptyString(input["loanId"], "loanId");
+    const accountId = parseNonEmptyString(input["accountId"], "accountId");
+    const scope = input["scope"];
+    if (scope !== "full" && scope !== "partial" && scope !== "unknown") {
+      throw new Error("Mortgage payment cash scope is invalid.");
+    }
+    return ledgerOperationCoordinator.runExclusive(() => {
+      const metadata = localLedgerDatabase.loadRuntimeMetadata();
+      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      const result = mortgageReconciliationService.savePaymentScope({
+        householdId: metadata.household.id, loanId, accountId, scope,
+      });
+      runtimeState.ledgerGeneration += 1;
+      return result;
+    });
+  });
+
   ipcMain.handle("mortgageImport:previewPayments", (event, input: unknown) => {
     assertTrustedRenderer(event);
     if (!isRecord(input)) throw new Error("Mortgage payment preview request must be an object.");
     const loanId = parseNonEmptyString(input["loanId"], "loanId");
     const accountId = parseNonEmptyString(input["accountId"], "accountId");
     const manualPage = parseManualCandidatePage(input["manualPage"]);
+    const showRejected = parseShowRejected(input["showRejected"]);
+    const searchWindowDays = parsePaymentSearchWindow(input["searchWindowDays"]);
     const metadata = localLedgerDatabase.loadRuntimeMetadata();
     if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
     return mortgageReconciliationService.previewAutomaticMatches({
-      householdId: metadata.household.id, loanId, accountId, manualPage,
+      householdId: metadata.household.id, loanId, accountId, manualPage, showRejected, searchWindowDays,
+    });
+  });
+
+  ipcMain.handle("mortgageImport:confirmPaymentCurrency", (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    if (!isRecord(input) || !isRecord(input["candidate"])) {
+      throw new Error("Currency confirmation request must contain a candidate.");
+    }
+    const loanId = parseNonEmptyString(input["loanId"], "loanId");
+    const accountId = parseNonEmptyString(input["accountId"], "accountId");
+    const currencyCode = parseNonEmptyString(input["currencyCode"], "currencyCode");
+    const searchWindowDays = parsePaymentSearchWindow(input["searchWindowDays"]);
+    if (!isCurrencyCode(currencyCode)) throw new Error("currencyCode must be a supported currency code.");
+    assertCurrencyAvailable(currencyCode);
+    const candidate = {
+      transactionId: parseNonEmptyString(input["candidate"]["transactionId"], "transactionId"),
+      transactionRevision: parseNonEmptyString(input["candidate"]["transactionRevision"], "transactionRevision"),
+    };
+    return ledgerOperationCoordinator.runExclusive(() => {
+      const metadata = localLedgerDatabase.loadRuntimeMetadata();
+      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      const transaction = mortgageReconciliationService.confirmPaymentCurrency({
+        householdId: metadata.household.id, loanId, accountId, candidate, currencyCode, searchWindowDays,
+      });
+      runtimeState.ledgerGeneration += 1;
+      return transaction;
     });
   });
 
@@ -468,23 +555,28 @@ export function registerMortgageImportChannels({
     });
   }
 
-  ipcMain.handle("mortgageImport:confirmManualPayment", (event, input: unknown) => {
-    assertTrustedRenderer(event);
-    if (!isRecord(input)) throw new Error("Mortgage payment decision request must be an object.");
-    const loanId = parseNonEmptyString(input["loanId"], "loanId");
-    const accountId = parseNonEmptyString(input["accountId"], "accountId");
-    const manualPage = parseManualCandidatePage(input["manualPage"]);
-    const proposal = parseManualPaymentProposal(input["proposal"]);
-    return ledgerOperationCoordinator.runExclusive(() => {
-      const metadata = localLedgerDatabase.loadRuntimeMetadata();
-      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
-      const decision = mortgageReconciliationService.confirmManualMatch({
-        householdId: metadata.household.id, loanId, accountId, proposal, manualPage,
+  for (const action of ["confirm", "reject"] as const) {
+    ipcMain.handle(`mortgageImport:${action}ManualPayment`, (event, input: unknown) => {
+      assertTrustedRenderer(event);
+      if (!isRecord(input)) throw new Error("Mortgage payment decision request must be an object.");
+      const loanId = parseNonEmptyString(input["loanId"], "loanId");
+      const accountId = parseNonEmptyString(input["accountId"], "accountId");
+      const manualPage = parseManualCandidatePage(input["manualPage"]);
+      const showRejected = parseShowRejected(input["showRejected"]);
+      const searchWindowDays = parsePaymentSearchWindow(input["searchWindowDays"]);
+      const proposal = parseManualPaymentProposal(input["proposal"]);
+      return ledgerOperationCoordinator.runExclusive(() => {
+        const metadata = localLedgerDatabase.loadRuntimeMetadata();
+        if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+        const request = { householdId: metadata.household.id, loanId, accountId, proposal, manualPage, showRejected, searchWindowDays };
+        const decision = action === "confirm"
+          ? mortgageReconciliationService.confirmManualMatch(request)
+          : mortgageReconciliationService.rejectManualMatch(request);
+        runtimeState.ledgerGeneration += 1;
+        return decision;
       });
-      runtimeState.ledgerGeneration += 1;
-      return decision;
     });
-  });
+  }
 
   ipcMain.handle("mortgageImport:reconfirmPayment", (event, input: unknown) => {
     assertTrustedRenderer(event);

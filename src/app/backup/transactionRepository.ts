@@ -27,7 +27,8 @@ import type {
   Transaction,
   TransactionCategoryAllocation,
 } from "../../domain/types.js";
-import { isYearMonth } from "../../domain/types.js";
+import { isCurrencyCode, isYearMonth } from "../../domain/types.js";
+import { getCurrencyMinorUnitScale } from "../../domain/money/currencyScales.js";
 import { isIsoCalendarDate, nextYearMonth } from "../../domain/date/calendarDate.js";
 import type { LocalLedgerDatabase } from "./localLedgerContracts.js";
 import { createCategoryIdReader } from "./categoryRepository.js";
@@ -42,6 +43,7 @@ type TransactionRepository = Pick<LocalLedgerDatabase,
   | "getTransactionsForAccount"
   | "listPendingTransactionObservations"
   | "getTransactionById"
+  | "confirmTransactionCurrency"
   | "updateTransactionCategoryAllocations"
   | "queryTransactions"
   | "getFilteredTransactions"
@@ -94,7 +96,7 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
     if (!isYearMonth(yearMonth)) throw new Error(`Invalid dashboard month: ${yearMonth}`);
     const rows = db.prepare(`
       SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-        currency_code, source_type, source_reference, category_id, import_job_id,
+        currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id,
         category_allocations_json, categorization_json
       FROM transactions
       WHERE household_id = ? AND booked_at_iso >= ? AND booked_at_iso < ?
@@ -124,7 +126,7 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
     }
     const rows = db.prepare(`
       SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-        currency_code, source_type, source_reference, category_id, import_job_id,
+        currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id,
         category_allocations_json, categorization_json
       FROM transactions
       WHERE household_id = ? AND booked_at_iso >= ? AND booked_at_iso < ?
@@ -144,7 +146,7 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
     const readCategoryIds = createCategoryIdReader(db);
     const rows = db.prepare(`
       SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-        currency_code, source_type, source_reference, category_id, import_job_id,
+        currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id,
         categorization_json, category_allocations_json
       FROM transactions
       WHERE account_id = ?
@@ -170,7 +172,7 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
   function getTransactionById(transactionId: string): Transaction | undefined {
     const row = db.prepare(`
       SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-        currency_code, source_type, source_reference, category_id, import_job_id,
+        currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id,
         categorization_json, category_allocations_json
       FROM transactions
       WHERE id = ?
@@ -178,6 +180,47 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
     return row === undefined ? undefined : mapTransactionRow(
       row, row.category_allocations_json == null ? [] : createCategoryIdReader(db)(row.household_id),
     );
+  }
+
+  function confirmTransactionCurrency(
+    input: { householdId: string; accountId: string; transactionId: string; currencyCode: string },
+    assertCurrent: (transaction: Transaction) => void
+  ): Transaction {
+    if (!isCurrencyCode(input.currencyCode)) throw new Error("The confirmed currency is invalid.");
+    if (getCurrencyMinorUnitScale(input.currencyCode) !== 2) {
+      throw new Error("Only two-decimal currencies can be confirmed for this transaction.");
+    }
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const current = getTransactionById(input.transactionId);
+      if (current === undefined || current.householdId !== input.householdId ||
+          current.accountId !== input.accountId) {
+        throw new Error("Transaction not found in the selected household and account.");
+      }
+      if (current.currencyCode !== undefined && current.currencyConfirmation === undefined) {
+        throw new Error("Transaction currency is already recorded from its source.");
+      }
+      assertCurrent(current);
+      if (current.currencyCode === input.currencyCode) throw new Error("Transaction currency is already confirmed.");
+      const previous = current.currencyConfirmation === undefined || current.currencyCode === undefined
+        ? []
+        : [...(current.currencyConfirmation.previous ?? []), {
+          currencyCode: current.currencyCode, confirmedAtIso: current.currencyConfirmation.confirmedAtIso,
+        }];
+      const confirmation = {
+        actor: "user", confirmedAtIso: new Date().toISOString(),
+        ...(previous.length === 0 ? {} : { previous }),
+      } as const;
+      db.prepare("UPDATE transactions SET currency_code = ?, currency_confirmation_json = ? WHERE id = ?")
+        .run(input.currencyCode, JSON.stringify(confirmation), current.id);
+      const updated = getTransactionById(current.id);
+      if (updated === undefined) throw new Error("The confirmed transaction could not be read.");
+      db.exec("COMMIT");
+      return updated;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   function updateTransactionCategoryAllocations(
@@ -313,7 +356,7 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
     const sortDirection: TransactionSortDirection = query.sortDirection ?? "desc";
     const transactionRows = db.prepare(`
       SELECT t.id, t.household_id, t.account_id, t.booked_at_iso, t.amount_minor,
-        t.merchant_raw, t.currency_code, t.source_type, t.source_reference,
+        t.merchant_raw, t.currency_code, t.currency_confirmation_json, t.source_type, t.source_reference,
         t.category_id, t.import_job_id, t.category_allocations_json
       ${fromClause}
       WHERE ${whereClause}
@@ -335,7 +378,7 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
   function listUncategorizedTransactions(householdId: string): Transaction[] {
     const transactions = db.prepare(`
       SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-        currency_code, source_type, source_reference, category_id, import_job_id,
+        currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id,
         category_allocations_json
       FROM transactions
       WHERE household_id = ? AND category_id IS NULL
@@ -411,6 +454,7 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
     getTransactionsForAccount,
     listPendingTransactionObservations,
     getTransactionById,
+    confirmTransactionCurrency,
     updateTransactionCategoryAllocations,
     queryTransactions,
     getFilteredTransactions,

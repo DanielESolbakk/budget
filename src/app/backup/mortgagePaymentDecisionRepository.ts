@@ -8,13 +8,44 @@ import {
   type MortgageHistoricalPaymentDecision,
 } from "../../domain/import/mortgageHistoricalPaymentDecisions.js";
 import type { LocalLedgerDatabase } from "./localLedgerContracts.js";
+import { isMortgagePaymentScopeSetting, type MortgagePaymentScopeSetting } from "../../shared/mortgageCashEvents.js";
 
 type MortgagePaymentDecisionRepository = Pick<LocalLedgerDatabase,
+  "listMortgagePaymentScopes" | "saveMortgagePaymentScope" |
   "listMortgagePaymentDecisions" | "appendMortgagePaymentDecision" |
   "listMortgageHistoricalPaymentDecisions" | "appendMortgageHistoricalPaymentDecision"
 >;
 
 export function createMortgagePaymentDecisionRepository(db: DatabaseSync): MortgagePaymentDecisionRepository {
+  function listMortgagePaymentScopes(householdId: string): MortgagePaymentScopeSetting[] {
+    const table = db.prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'mortgage_payment_scopes'").get();
+    if (table === undefined) return [];
+    return db.prepare("SELECT setting_json FROM mortgage_payment_scopes WHERE household_id = ? ORDER BY loan_id")
+      .all(householdId).map((row) => {
+        const setting: unknown = JSON.parse(String(row["setting_json"]));
+        if (!isMortgagePaymentScopeSetting(setting) || setting.householdId !== householdId) {
+          throw new Error("Stored mortgage payment scope is invalid.");
+        }
+        return setting;
+      });
+  }
+
+  function saveMortgagePaymentScope(setting: MortgagePaymentScopeSetting, validateCurrent: () => void): void {
+    if (!isMortgagePaymentScopeSetting(setting)) throw new Error("Mortgage payment scope is invalid.");
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      validateCurrent();
+      db.prepare(`
+        INSERT INTO mortgage_payment_scopes (loan_id, household_id, setting_json) VALUES (?, ?, ?)
+        ON CONFLICT(loan_id) DO UPDATE SET household_id = excluded.household_id, setting_json = excluded.setting_json
+      `).run(setting.loanId, setting.householdId, JSON.stringify(setting));
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
   function listMortgagePaymentDecisions(householdId: string): MortgagePaymentDecision[] {
     const decisions = db.prepare(`
       SELECT decision_json FROM mortgage_payment_decisions
@@ -122,6 +153,7 @@ export function createMortgagePaymentDecisionRepository(db: DatabaseSync): Mortg
   }
 
   return {
+    listMortgagePaymentScopes, saveMortgagePaymentScope,
     listMortgagePaymentDecisions, appendMortgagePaymentDecision,
     listMortgageHistoricalPaymentDecisions, appendMortgageHistoricalPaymentDecision,
   };

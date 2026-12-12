@@ -1,6 +1,37 @@
 import { isIsoCalendarDate } from "../domain/date/calendarDate.js";
 import type { CurrencyCode } from "../domain/types.js";
 
+export interface MortgagePaymentScopeSetting {
+  readonly householdId: string;
+  readonly loanId: string;
+  readonly accountId: string;
+  readonly scope: "full" | "partial" | "unknown";
+  readonly identityRevision: string;
+  readonly updatedAtIso: string;
+}
+
+export interface MortgagePaymentScope extends MortgagePaymentScopeSetting {
+  readonly requiresReconfirmation: boolean;
+}
+
+export interface MortgageImportReviewHint {
+  readonly loanId: string;
+  readonly loanLabel: string;
+  readonly differentAccount: boolean;
+  readonly paymentAccountConfigured: boolean;
+}
+
+export function isMortgagePaymentScopeSetting(value: unknown): value is MortgagePaymentScopeSetting {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = Object.fromEntries(Object.entries(value));
+  return typeof record["householdId"] === "string" && record["householdId"].trim().length > 0 &&
+    typeof record["loanId"] === "string" && record["loanId"].trim().length > 0 &&
+    typeof record["accountId"] === "string" && record["accountId"].trim().length > 0 &&
+    (record["scope"] === "full" || record["scope"] === "partial" || record["scope"] === "unknown") &&
+    typeof record["identityRevision"] === "string" && /^[a-f0-9]{64}$/.test(record["identityRevision"]) &&
+    typeof record["updatedAtIso"] === "string" && !Number.isNaN(Date.parse(record["updatedAtIso"]));
+}
+
 export interface MortgageObligationIdentity {
   readonly householdId: string;
   readonly loanId: string;
@@ -11,6 +42,7 @@ export interface MortgageObligationIdentity {
 
 export interface MortgageCashEvent extends MortgageObligationIdentity {
   readonly obligationId: string;
+  readonly loanLabel: string;
   readonly sourceVersionId: string;
   readonly sourceValidityRevision: string;
   readonly settlementRevision: string;
@@ -87,6 +119,28 @@ export interface MortgageAutomaticMatchPreview {
 export interface MortgageManualMatchPreview extends Omit<MortgageAutomaticMatchPreview, "dueDateIso"> {
   readonly dueDateIso: string | null;
   readonly previouslyRejected: boolean;
+  readonly statementReference: string | null;
+  readonly referenceComparison: "same" | "different" | "unknown";
+}
+
+export interface MortgageCurrencyUnknownCandidate {
+  readonly transactionId: string;
+  readonly transactionRevision: string;
+  readonly bookedDateIso: string;
+  readonly amountMinor: number;
+  readonly merchantRaw: string;
+  readonly accountName: string;
+  readonly accountCurrencyCode: string;
+  readonly sourceName: string | null;
+  readonly statementReference: string | null;
+}
+
+export interface MortgageCurrencyConfirmationRequest {
+  readonly loanId: string;
+  readonly accountId: string;
+  readonly candidate: Pick<MortgageCurrencyUnknownCandidate, "transactionId" | "transactionRevision">;
+  readonly currencyCode: string;
+  readonly searchWindowDays?: 3 | 14;
 }
 
 export type MortgageReconciliationIncompleteReason =
@@ -110,6 +164,15 @@ export interface MortgageReconciliationPreview {
     readonly status: "split-review" | "combined-review";
     readonly obligationIds: readonly string[];
     readonly transactionIds: readonly string[];
+    readonly obligations: readonly {
+      readonly obligationId: string;
+      readonly loanId: string;
+      readonly loanLabel: string;
+      readonly periodStartIso: string;
+      readonly amountMinor: number;
+      readonly currencyCode: CurrencyCode;
+      readonly plannedComponents: MortgageCashEvent["plannedComponents"];
+    }[];
     readonly transactions: readonly {
       readonly transactionId: string;
       readonly bookedAtIso: string;
@@ -120,6 +183,10 @@ export interface MortgageReconciliationPreview {
   }[];
   readonly matches: readonly MortgageAutomaticMatchPreview[];
   readonly manualCandidates: readonly MortgageManualMatchPreview[];
+  readonly currencyUnknownCandidates: readonly MortgageCurrencyUnknownCandidate[];
+  readonly confirmedCurrencyCandidates: readonly (MortgageCurrencyUnknownCandidate & {
+    readonly currencyCode: string;
+  })[];
   readonly manualCandidateHasPrevious: boolean;
   readonly manualCandidateHasNext: boolean;
   readonly associations: readonly {
@@ -162,6 +229,8 @@ export interface MortgageManualPaymentDecisionRequest {
   readonly accountId: string;
   readonly proposal: MortgageManualMatchPreview;
   readonly manualPage?: number;
+  readonly showRejected?: boolean;
+  readonly searchWindowDays?: 3 | 14;
 }
 
 export interface MortgageHistoricalPaymentCandidate {

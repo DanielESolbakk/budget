@@ -2,6 +2,7 @@ import React from "react";
 import type { NokMonthlyReport, NokValuationReport } from "../../shared/dashboard.js";
 import type { ExchangeRate } from "../../domain/types.js";
 import { toLocalIsoDate, toLocalYearMonth } from "../../domain/date/localDateDefaults.js";
+import { formatRecordedCurrencyAmount } from "../formatCurrencyAmount.js";
 
 const amountFormatter = new Intl.NumberFormat("nb-NO", {
   minimumFractionDigits: 2,
@@ -442,7 +443,9 @@ export function ExchangeRatesSection({
               </div>
               {report.nokSubtotalMinor === null ? (
                 <p className="converted-report-status is-incomplete" role="status">
-                  NOK subtotal incomplete. Missing rates: {report.incompleteCurrencies.join(", ")}.
+                  NOK subtotal incomplete.
+                  {report.unknownCurrencyTransactionCount > 0 && <> Currency is unknown for {report.unknownCurrencyTransactionCount} transaction(s).</>}
+                  {report.incompleteCurrencies.length > 0 && <> Missing rates: {report.incompleteCurrencies.join(", ")}.</>}
                   Partial converted subtotal: {formatMinor(report.partialNokSubtotalMinor, "NOK")}.
                 </p>
               ) : (
@@ -460,7 +463,7 @@ export function ExchangeRatesSection({
                       <section role="group" aria-label={item.merchantRaw}>
                         <h4>{item.merchantRaw}</h4>
                         <p>
-                          {formatMinor(item.nativeAmountMinor, item.nativeCurrencyCode)}
+                          {formatRecordedCurrencyAmount(item.nativeAmountMinor, item.nativeCurrencyCode ?? undefined)}
                           {" — "}
                           {item.nokAmountMinor === null
                             ? "NOK conversion incomplete"

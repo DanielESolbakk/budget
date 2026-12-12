@@ -26,6 +26,7 @@ export interface MonthlyTotalsSectionProps {
   refreshKey: number;
   periodControls?: React.ReactNode;
   onOpenTransactions?: () => void;
+  onOpenMortgageReview?: (loanId: string) => void;
   isChangingPeriod?: boolean;
   isReportStale?: boolean;
 }
@@ -37,6 +38,7 @@ export function MonthlyTotalsSection({
   refreshKey,
   periodControls,
   onOpenTransactions,
+  onOpenMortgageReview,
   isChangingPeriod = false,
   isReportStale = false,
 }: MonthlyTotalsSectionProps): React.JSX.Element {
@@ -59,7 +61,7 @@ export function MonthlyTotalsSection({
   }
 
   const { monthlyTotals, currencyReport, mortgageCashEvents } = viewContract.snapshot;
-  const isIncomplete = (currencyReport?.incompleteCurrencies.length ?? 0) > 0;
+  const isIncomplete = currencyReport?.nokSubtotalMinor === null;
   const netLabel = isPaydayPeriod ? "Period net" : "Monthly net";
 
   return (
@@ -73,9 +75,14 @@ export function MonthlyTotalsSection({
       )}
       {isIncomplete && (
         <p className="currency-warning" role="status">
-          <strong>Incomplete NOK subtotal.</strong> Missing dated rates: {currencyReport?.incompleteCurrencies.join(", ")}.
+          <strong>Incomplete NOK subtotal.</strong>
+          {(currencyReport?.unknownCurrencyTransactionCount ?? 0) > 0 && (
+            <> Currency is unknown for {currencyReport?.unknownCurrencyTransactionCount} transaction(s).</>
+          )}
+          {(currencyReport?.incompleteCurrencies.length ?? 0) > 0 && (
+            <> Missing dated rates: {currencyReport?.incompleteCurrencies.join(", ")}. Record local rates in Household &gt; Settings &gt; Exchange rates.</>
+          )}
           {" "}Income, expenses and net include only amounts convertible to NOK.
-          Record local rates in Household &gt; Settings &gt; Exchange rates to complete this period.
         </p>
       )}
       <dl>
@@ -102,7 +109,10 @@ export function MonthlyTotalsSection({
           <p className="field-help">
             Scheduled obligations are separate from recorded transaction totals. A missing payment link does not establish arrears.
           </p>
-          <MortgageCashEventsList events={mortgageCashEvents} />
+          <MortgageCashEventsList
+            events={mortgageCashEvents}
+            {...(onOpenMortgageReview === undefined ? {} : { onOpenMortgageReview })}
+          />
         </div>
       )}
       <div className="monthly-report-actions">
@@ -179,7 +189,7 @@ function MonthlyComparisonSummary({
   const today = toLocalIsoDate(new Date());
   const isFuturePeriod = currentRange.startDateIso > today;
   const isInProgress = currentRange.startDateIso <= today && today < currentRange.endDateExclusiveIso;
-  const currentIsIncomplete = (viewContract.snapshot.currencyReport?.incompleteCurrencies.length ?? 0) > 0;
+  const currentIsIncomplete = viewContract.snapshot.currencyReport?.nokSubtotalMinor === null;
   const [retryCount, setRetryCount] = React.useState(0);
   const [comparison, setComparison] = React.useState<MonthlyComparisonState>({
     status: "loading",
@@ -208,7 +218,7 @@ function MonthlyComparisonSummary({
           status: "ready",
           previousYearMonth,
           previousExpenseMinor: previousView.snapshot.monthlyTotals.expenseMinor,
-          isIncomplete: (previousView.snapshot.currencyReport?.incompleteCurrencies.length ?? 0) > 0,
+          isIncomplete: previousView.snapshot.currencyReport?.nokSubtotalMinor === null,
           isEmpty: previousView.state === "empty",
         });
       })

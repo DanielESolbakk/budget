@@ -7,6 +7,7 @@ import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlit
 import {
   applySameMerchantPropagation,
   listCategorizationReviewQueue,
+  previewSameMerchantPropagation,
   undoSameMerchantPropagation,
 } from "../../src/app/reviewQueue.js";
 import type { CategorizationDecision } from "../../src/domain/types.js";
@@ -502,7 +503,7 @@ describe("same-merchant correction persistence", () => {
         transactions: [
           SOURCE_TRANSACTION,
           { ...SOURCE_TRANSACTION, id: "tx-selected", merchantRaw: "Rema 1000" },
-          { ...SOURCE_TRANSACTION, id: "tx-unselected", merchantRaw: "REMA 1000 ASA" },
+          { ...SOURCE_TRANSACTION, id: "tx-unselected", merchantRaw: "REMA 1000 ASA", currencyCode: "EUR" },
           { ...SOURCE_TRANSACTION, id: "tx-unrelated", merchantRaw: "Stavanger Taxi" },
           { ...SOURCE_TRANSACTION, id: "tx-already-categorized", categoryId: "transport" },
         ],
@@ -522,6 +523,12 @@ describe("same-merchant correction persistence", () => {
         categoryId: "groceries",
         transactionIds: ["tx-selected"],
       };
+      expect(previewSameMerchantPropagation(database, SOURCE_TRANSACTION.id).candidates).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ transactionId: "tx-selected", currencyCode: undefined }),
+          expect.objectContaining({ transactionId: "tx-unselected", currencyCode: "EUR" }),
+        ]),
+      );
 
       expect(() => applySameMerchantPropagation(database, {
         ...input,

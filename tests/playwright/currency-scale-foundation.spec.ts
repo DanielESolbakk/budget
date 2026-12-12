@@ -26,7 +26,7 @@ test("preserves a NOK amount through desktop backup, restore and restart", async
   await recovery.backupCreateButton.click();
   await expect(recovery.backupSuccess).toContainText(snapshotPath);
   const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as { metadata: { version: string } };
-  expect(snapshot.metadata.version).toBe("27");
+  expect(snapshot.metadata.version).toBe("29");
   await recovery.restorePathInput.fill(snapshotPath);
   await recovery.reviewSnapshotButton.click();
   await expect(recovery.snapshotReviewSuccess).toBeVisible();
@@ -51,7 +51,7 @@ test("preserves a NOK amount through desktop backup, restore and restart", async
   }
 });
 
-for (const version of ["26", "28"] as const) {
+for (const version of ["26", "30"] as const) {
   test(`rejects snapshot version ${version} without replacing the ledger`, async ({
     recovery, appShell, window, databasePath,
   }) => {

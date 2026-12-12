@@ -15,7 +15,7 @@ import {
   type MortgageAutomaticMatchTransaction,
 } from "../domain/import/mortgagePaymentMatching.js";
 import { getMortgageScheduleDueDate } from "../domain/import/rogalandMortgageHtml.js";
-import type { AccountStatementCoveragePeriod, PendingTransactionObservation } from "../domain/types.js";
+import type { AccountStatementCoveragePeriod, PendingTransactionObservation, Transaction } from "../domain/types.js";
 import { isIsoCalendarDate } from "../domain/date/calendarDate.js";
 import {
   getActiveMortgageHistoricalPaymentDecisions,
@@ -31,11 +31,15 @@ import {
   type MortgageCashEvent,
   type MortgageAutomaticMatchPreview,
   type MortgageManualMatchPreview,
+  type MortgageCurrencyUnknownCandidate,
   type MortgageHistoricalPaymentCandidate,
   type MortgageHistoricalPaymentPreview,
   type MortgageReconciliationIncompleteReason,
   type MortgageReconciliationPreview,
   type MortgagePaymentReversalCandidate,
+  type MortgagePaymentScope,
+  type MortgagePaymentScopeSetting,
+  type MortgageImportReviewHint,
 } from "../shared/mortgageCashEvents.js";
 import type {
   MortgageEvidenceAcceptanceEvent,
@@ -57,6 +61,8 @@ interface ManualMortgageMatchDecisionInput {
   readonly accountId: string;
   readonly proposal: MortgageManualMatchPreview;
   readonly manualPage?: number;
+  readonly showRejected?: boolean;
+  readonly searchWindowDays?: 3 | 14;
 }
 
 interface HistoricalPaymentContext {
@@ -70,17 +76,23 @@ interface HistoricalPaymentContext {
 export type MortgageReconciliationDatabase = Pick<LocalLedgerDatabase,
   | "appendMortgageHistoricalPaymentDecision"
   | "appendMortgagePaymentDecision"
+  | "confirmTransactionCurrency"
   | "getAccountsForHousehold"
   | "getTransactionById"
   | "getTransactionsForAccount"
+  | "getTransactionsForImportJob"
+  | "loadLedgerSnapshotData"
   | "listPendingTransactionObservations"
   | "listAccountStatementCoveragePeriods"
+  | "listImportJobHistory"
   | "listLoanChangeEvents"
   | "listLoanRecords"
   | "listMortgageEvidenceLifecycleEvents"
   | "listMortgageEvidenceVersions"
   | "listMortgageHistoricalPaymentDecisions"
   | "listMortgagePaymentDecisions"
+  | "listMortgagePaymentScopes"
+  | "saveMortgagePaymentScope"
   | "listSourceOnlyLoanRecords"
   | "mortgageIdentityFingerprinter"
 >;
@@ -106,8 +118,8 @@ function obligationRevision(value: unknown, prefix = obligationRevisionPrefix): 
 }
 
 function sameProposal(
-  left: Omit<MortgageManualMatchPreview, "previouslyRejected"> | undefined,
-  right: Omit<MortgageManualMatchPreview, "previouslyRejected">
+  left: (Omit<MortgageAutomaticMatchPreview, "dueDateIso"> & { readonly dueDateIso: string | null }) | undefined,
+  right: Omit<MortgageAutomaticMatchPreview, "dueDateIso"> & { readonly dueDateIso: string | null }
 ): boolean {
   return left !== undefined && left.obligationId === right.obligationId &&
     left.transactionId === right.transactionId &&
@@ -150,6 +162,14 @@ function confirmedWindowDays(
 }
 
 export interface MortgageReconciliationService {
+  reviewImportedPayments: (input: {
+    readonly householdId: string; readonly importJobId: string;
+  }) => readonly MortgageImportReviewHint[];
+  getPaymentScope: (input: { readonly householdId: string; readonly loanId: string }) => MortgagePaymentScope | null;
+  savePaymentScope: (input: {
+    readonly householdId: string; readonly loanId: string; readonly accountId: string;
+    readonly scope: MortgagePaymentScopeSetting["scope"];
+  }) => MortgagePaymentScope;
   listCashEvents: (input: {
     readonly householdId: string;
     readonly loanId: string;
@@ -160,9 +180,20 @@ export interface MortgageReconciliationService {
     readonly loanId: string;
     readonly accountId: string;
     readonly manualPage?: number;
+    readonly showRejected?: boolean;
+    readonly searchWindowDays?: 3 | 14;
   }) => MortgageReconciliationPreview;
+  confirmPaymentCurrency: (input: {
+    readonly householdId: string;
+    readonly loanId: string;
+    readonly accountId: string;
+    readonly candidate: Pick<MortgageCurrencyUnknownCandidate, "transactionId" | "transactionRevision">;
+    readonly currencyCode: string;
+    readonly searchWindowDays?: 3 | 14;
+  }) => Transaction;
   confirmAutomaticMatch: (input: AutomaticMortgageMatchDecisionInput) => MortgagePaymentDecision;
   confirmManualMatch: (input: ManualMortgageMatchDecisionInput) => MortgagePaymentDecision;
+  rejectManualMatch: (input: ManualMortgageMatchDecisionInput) => MortgagePaymentDecision;
   rejectAutomaticMatch: (input: AutomaticMortgageMatchDecisionInput) => MortgagePaymentDecision;
   reconfirmPayment: (
     input: AutomaticMortgageMatchDecisionInput & { readonly decisionId: string }
@@ -225,35 +256,203 @@ export function createMortgageReconciliationService(
     });
   }
 
+  function recordManualProposal(
+    { householdId, loanId, accountId, proposal, manualPage = 0, showRejected = false, searchWindowDays = 3 }: ManualMortgageMatchDecisionInput,
+    action: "confirm" | "reject"
+  ): MortgagePaymentDecision {
+    return database.appendMortgagePaymentDecision({
+      id: randomUUID(),
+      householdId,
+      loanId,
+      loanPartId: null,
+      accountId,
+      obligationId: proposal.obligationId,
+      sourceVersionId: proposal.sourceVersionId,
+      transactionId: proposal.transactionId,
+      obligationRevision: proposal.obligationRevision,
+      transactionRevision: proposal.transactionRevision,
+      periodStartIso: proposal.periodStartIso,
+      periodEndExclusiveIso: proposal.periodEndExclusiveIso,
+      action,
+      matchMethod: "manual",
+      recordedAtIso: new Date().toISOString(),
+    }, () => {
+      const fresh = service.previewAutomaticMatches({ householdId, loanId, accountId, manualPage, showRejected, searchWindowDays }).manualCandidates
+        .find((candidate) => candidate.obligationId === proposal.obligationId &&
+          candidate.transactionId === proposal.transactionId);
+      if (!sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected ||
+          fresh?.statementReference !== proposal.statementReference ||
+          fresh?.referenceComparison !== proposal.referenceComparison) {
+        throw new Error("Mortgage payment evidence changed; review it again.");
+      }
+    });
+  }
+
+  function paymentScopeIdentity(householdId: string, loanId: string, accountId: string): string {
+    const account = database.getAccountsForHousehold(householdId).find((entry) => entry.id === accountId);
+    const loan = [...database.listLoanRecords(householdId), ...database.listSourceOnlyLoanRecords(householdId)]
+      .find((entry) => entry.id === loanId);
+    if (account === undefined || loan === undefined) throw new Error("Mortgage loan or payment account is not in this household.");
+    const history = database.listMortgageEvidenceLifecycleEvents(householdId, loanId);
+    const selectedVersionId = getMortgageEvidenceLifecycleState(history, loanId).selectedVersionId;
+    const selectedVersion = database.listMortgageEvidenceVersions(householdId, loanId)
+      .find((entry) => entry.id === selectedVersionId);
+    const document = selectedVersion?.documents.find((entry) => entry.role === "schedule");
+    const fingerprint = document?.identityFingerprint;
+    const identity = fingerprint !== undefined && fingerprint.references.length === 1
+      ? { keyId: fingerprint.keyId, reference: fingerprint.references[0],
+        parts: [...(fingerprint.partReferences ?? [])].sort() }
+      : { versionId: selectedVersionId };
+    return revision({
+      householdId, loanId, accountId, accountCurrency: account.currencyCode,
+      accountArchived: account.archivedAtIso !== undefined, loanCurrency: loan.currencyCode,
+      sourceCurrency: document?.parsedDocument.identityEvidence.currencyCode ?? null, identity,
+    });
+  }
+
   const service: MortgageReconciliationService = {
+    reviewImportedPayments: ({ householdId, importJobId }) => {
+      const job = database.listImportJobHistory(householdId).find((entry) => entry.id === importJobId);
+      if (job === undefined) throw new Error("Statement import was not found in this household.");
+      const importedTransactions = database.getTransactionsForImportJob(importJobId);
+      if ((job.duplicateCount > 0 || (job.sourceType === "pdf" && job.candidateCount > job.importedCount)) &&
+          job.accountId !== null && job.sourceType !== "manual") {
+        const snapshot = database.loadLedgerSnapshotData();
+        const source = snapshot.importJobs.find((entry) => entry.id === importJobId);
+        const identity = job.sourceType === "pdf"
+          ? source?.provenance?.contentDigest : source?.provenance?.sourceIdentity;
+        if (identity !== undefined && identity !== "") {
+          const matchingJobs = new Set(snapshot.importJobs.filter((entry) =>
+            entry.id !== importJobId &&
+            entry.householdId === householdId &&
+            entry.sourceType === job.sourceType &&
+            entry.provenance?.accountId === job.accountId &&
+            (job.sourceType === "pdf"
+              ? entry.provenance?.contentDigest === identity
+              : entry.provenance?.sourceIdentity === identity)
+          ).map((entry) => entry.id));
+          importedTransactions.push(...snapshot.transactions.filter((entry) =>
+            entry.importJobId !== undefined && matchingJobs.has(entry.importJobId) &&
+            entry.accountId === job.accountId
+          ));
+        }
+      }
+      const booked = importedTransactions
+        .filter((entry) => entry.householdId === householdId && entry.amountMinor < 0)
+        .map((entry) => ({
+          accountId: entry.accountId, date: entry.bookedAtIso.slice(0, 10),
+          amountMinor: entry.amountMinor, currencyCode: entry.currencyCode,
+        }));
+      const pending = database.listPendingTransactionObservations(householdId)
+        .filter((entry) => entry.importJobId === importJobId && entry.amountMinor < 0 &&
+          entry.reconciledTransactionId === undefined)
+        .map((entry) => ({
+          accountId: entry.accountId, date: entry.transactionDateIso.slice(0, 10),
+          amountMinor: entry.amountMinor, currencyCode: entry.currencyCode,
+        }));
+      const imported = [...booked, ...pending];
+      if (imported.length === 0) return [];
+      const loans = [...database.listLoanRecords(householdId), ...database.listSourceOnlyLoanRecords(householdId)];
+      const scopes = database.listMortgagePaymentScopes(householdId);
+      const configuredLoanIds = new Set(scopes.map((setting) => setting.loanId));
+      const scopedHints = scopes.flatMap((setting) => {
+        const loan = loans.find((entry) => entry.id === setting.loanId);
+        if (loan === undefined) throw new Error("Saved mortgage payment loan is unavailable.");
+        const events = service.listCashEvents({ householdId, loanId: loan.id, accountId: setting.accountId })
+          .filter((event) => event.sourceValidity === "active" && event.settlement.status !== "booked");
+        const related = imported.filter((entry) => events.some((event) => {
+          const start = event.collectionDate.kind === "lender"
+            ? dateOffset(event.collectionDate.dateIso, -3) : dateOffset(event.periodStartIso, -3);
+          const end = event.collectionDate.kind === "lender"
+            ? dateOffset(event.collectionDate.dateIso, 3) : dateOffset(event.periodEndExclusiveIso, 2);
+          return entry.date >= start && entry.date <= end &&
+            (entry.accountId === setting.accountId ||
+              (-entry.amountMinor === event.amountMinor &&
+                (entry.currencyCode === undefined || entry.currencyCode === event.currencyCode)));
+        }));
+        return related.length === 0 ? [] : [{
+          loanId: loan.id, loanLabel: loan.label,
+          differentAccount: related.every((entry) => entry.accountId !== setting.accountId),
+          paymentAccountConfigured: true,
+        }];
+      });
+      const importedPaymentKeysByAccount = new Map<string, Set<string>>();
+      const paymentKey = (dateIso: string, currencyCode: string, amountMinor: number): string =>
+        JSON.stringify([dateIso, currencyCode, amountMinor]);
+      for (const entry of imported) {
+        if (entry.currencyCode === undefined) continue;
+        const accountKeys = importedPaymentKeysByAccount.get(entry.accountId) ?? new Set<string>();
+        accountKeys.add(paymentKey(entry.date, entry.currencyCode, -entry.amountMinor));
+        importedPaymentKeysByAccount.set(entry.accountId, accountKeys);
+      }
+      const setupHints = loans.flatMap((loan) => {
+        if (configuredLoanIds.has(loan.id)) return [];
+        const hasPossiblePayment = [...importedPaymentKeysByAccount].some(([accountId, paymentKeys]) =>
+          service.listCashEvents({ householdId, loanId: loan.id, accountId })
+            .some((event) => {
+              if (event.sourceValidity !== "active" || event.settlement.status === "booked" ||
+                  event.collectionDate.kind !== "lender") return false;
+              for (let offset = -3; offset <= 3; offset += 1) {
+                if (paymentKeys.has(paymentKey(
+                  dateOffset(event.collectionDate.dateIso, offset),
+                  event.currencyCode,
+                  event.amountMinor
+                ))) return true;
+              }
+              return false;
+            })
+        );
+        return hasPossiblePayment ? [{
+          loanId: loan.id,
+          loanLabel: loan.label,
+          differentAccount: false,
+          paymentAccountConfigured: false,
+        }] : [];
+      });
+      return [...scopedHints, ...setupHints];
+    },
+    getPaymentScope: ({ householdId, loanId }) => {
+      const setting = database.listMortgagePaymentScopes(householdId).find((entry) => entry.loanId === loanId);
+      if (setting === undefined) return null;
+      return {
+        ...setting,
+        requiresReconfirmation: setting.identityRevision !== paymentScopeIdentity(householdId, loanId, setting.accountId),
+      };
+    },
+    savePaymentScope: ({ householdId, loanId, accountId, scope }) => {
+      if (scope !== "full" && scope !== "partial" && scope !== "unknown") {
+        throw new Error("Mortgage payment cash scope is invalid.");
+      }
+      const account = database.getAccountsForHousehold(householdId).find((entry) => entry.id === accountId);
+      if (account === undefined || account.archivedAtIso !== undefined) throw new Error("Choose an active payment account.");
+      const identityRevision = paymentScopeIdentity(householdId, loanId, accountId);
+      const setting: MortgagePaymentScopeSetting = {
+        householdId, loanId, accountId, scope, identityRevision, updatedAtIso: new Date().toISOString(),
+      };
+      database.saveMortgagePaymentScope(setting, () => {
+        if (paymentScopeIdentity(householdId, loanId, accountId) !== identityRevision) {
+          throw new Error("Mortgage payment account or loan identity changed; review it again.");
+        }
+      });
+      return { ...setting, requiresReconfirmation: false };
+    },
+    confirmPaymentCurrency: ({ householdId, loanId, accountId, candidate, currencyCode, searchWindowDays = 3 }) =>
+      database.confirmTransactionCurrency({
+        householdId, accountId, transactionId: candidate.transactionId, currencyCode,
+      }, (current) => {
+        const preview = service.previewAutomaticMatches({ householdId, loanId, accountId, searchWindowDays });
+        if (revision(current) !== candidate.transactionRevision ||
+            ![...preview.currencyUnknownCandidates, ...preview.confirmedCurrencyCandidates]
+              .some((entry) => entry.transactionId === current.id &&
+                entry.transactionRevision === candidate.transactionRevision)) {
+          throw new Error("Transaction evidence changed; review its currency again.");
+        }
+      }),
     listCashEvents: (input) => service.previewAutomaticMatches(input).cashEvents,
     rejectAutomaticMatch: (input) => recordProposal(input, "reject"),
     confirmAutomaticMatch: (input) => recordProposal(input, "confirm"),
-    confirmManualMatch: ({ householdId, loanId, accountId, proposal, manualPage = 0 }) =>
-      database.appendMortgagePaymentDecision({
-        id: randomUUID(),
-        householdId,
-        loanId,
-        loanPartId: null,
-        accountId,
-        obligationId: proposal.obligationId,
-        sourceVersionId: proposal.sourceVersionId,
-        transactionId: proposal.transactionId,
-        obligationRevision: proposal.obligationRevision,
-        transactionRevision: proposal.transactionRevision,
-        periodStartIso: proposal.periodStartIso,
-        periodEndExclusiveIso: proposal.periodEndExclusiveIso,
-        action: "confirm",
-        matchMethod: "manual",
-        recordedAtIso: new Date().toISOString(),
-      }, () => {
-        const fresh = service.previewAutomaticMatches({ householdId, loanId, accountId, manualPage }).manualCandidates
-          .find((candidate) => candidate.obligationId === proposal.obligationId &&
-            candidate.transactionId === proposal.transactionId);
-        if (!sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected) {
-          throw new Error("Mortgage payment evidence changed; review it again.");
-        }
-      }),
+    confirmManualMatch: (input) => recordManualProposal(input, "confirm"),
+    rejectManualMatch: (input) => recordManualProposal(input, "reject"),
     reconfirmPayment: ({ householdId, loanId, accountId, decisionId, proposal }) => {
       const original = getActiveMortgagePaymentDecisions(database.listMortgagePaymentDecisions(householdId))
         .find((decision) => decision.id === decisionId && decision.loanId === loanId &&
@@ -301,7 +500,9 @@ export function createMortgageReconciliationService(
           .find((entry) => entry.decisionId === decisionId);
         const fresh = association?.manualReviewProposal;
         if (association?.status !== "needs-review" || fresh === null ||
-            !sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected) {
+            !sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected ||
+            fresh?.statementReference !== proposal.statementReference ||
+            fresh?.referenceComparison !== proposal.referenceComparison) {
           throw new Error("Mortgage payment evidence changed; review it again.");
         }
       });
@@ -468,19 +669,24 @@ export function createMortgageReconciliationService(
         }
       });
     },
-    previewAutomaticMatches: ({ householdId, loanId, accountId, manualPage = 0 }) => {
+    previewAutomaticMatches: ({ householdId, loanId, accountId, manualPage = 0, showRejected = false, searchWindowDays = 3 }) => {
       if (!Number.isSafeInteger(manualPage) || manualPage < 0 ||
           manualPage > Math.floor(Number.MAX_SAFE_INTEGER / 50) - 1) {
         throw new Error("Mortgage payment candidate page is invalid.");
       }
+      if (typeof showRejected !== "boolean") throw new Error("Mortgage rejected-payment view is invalid.");
+      if (searchWindowDays !== 3 && searchWindowDays !== 14) throw new Error("Mortgage payment search window is invalid.");
       const householdAccounts = database.getAccountsForHousehold(householdId);
       const account = householdAccounts.find((candidate) => candidate.id === accountId);
       if (account === undefined) throw new Error("Mortgage payment account is not in this household.");
-      const loanIds = new Set([
-        ...database.listLoanRecords(householdId).map((loan) => loan.id),
-        ...database.listSourceOnlyLoanRecords(householdId).map((loan) => loan.id),
-      ]);
-      if (!loanIds.has(loanId)) throw new Error("Mortgage loan is not in this household.");
+      const loans = [
+        ...database.listLoanRecords(householdId),
+        ...database.listSourceOnlyLoanRecords(householdId),
+      ];
+      const loanIds = new Set(loans.map((loan) => loan.id));
+      const loan = loans.find((candidate) => candidate.id === loanId);
+      if (loan === undefined) throw new Error("Mortgage loan is not in this household.");
+      const paymentScope = service.getPaymentScope({ householdId, loanId });
       const coverageByAccount = new Map(householdAccounts.map((candidate) => [
         candidate.id,
         database.listAccountStatementCoveragePeriods(candidate.id),
@@ -878,6 +1084,22 @@ export function createMortgageReconciliationService(
         });
       }
 
+      const selectedObligations = cashObligations.filter((obligation) => obligation.loanId === loanId);
+      function isInCurrencyReviewWindow(transaction: Transaction, days: 3 | 14): boolean {
+        return selectedObligations.some((obligation) => {
+          const date = transaction.bookedAtIso.slice(0, 10);
+          const start = obligation.dueDate.kind === "lender"
+            ? dateOffset(obligation.dueDate.dateIso, -days) : dateOffset(obligation.periodStartIso, -days);
+          const end = obligation.dueDate.kind === "lender"
+            ? dateOffset(obligation.dueDate.dateIso, days) : dateOffset(obligation.periodEndExclusiveIso, days - 1);
+          return date >= start && date <= end;
+        });
+      }
+      const currencyReviewTransactions = transactions.filter((transaction) =>
+        (transaction.currencyCode === undefined || transaction.currencyConfirmation !== undefined) &&
+        transaction.amountMinor < 0 && isInCurrencyReviewWindow(transaction, searchWindowDays)
+      );
+      const unknownTransactions = currencyReviewTransactions.filter((transaction) => transaction.currencyCode === undefined);
       const matchingTransactions: MortgageAutomaticMatchTransaction[] = transactions
         .filter((transaction) => transaction.currencyCode !== undefined)
         .map((transaction) => ({
@@ -895,7 +1117,9 @@ export function createMortgageReconciliationService(
             : null,
           revision: revision(transaction),
         }));
-      if (transactions.some((transaction) => transaction.currencyCode === undefined)) {
+      const automaticCurrencyUnknown = reasons.has("currency-unknown") ||
+        unknownTransactions.some((transaction) => isInCurrencyReviewWindow(transaction, 3));
+      if (unknownTransactions.length > 0) {
         reasons.add("currency-unknown");
       }
       const transactionById = new Map(matchingTransactions.map((transaction) => [transaction.transactionId, transaction]));
@@ -915,7 +1139,7 @@ export function createMortgageReconciliationService(
         const source = sourceByObligation.get(match.obligationId);
         const transaction = transactionById.get(match.transactionId);
         if (source?.loanId !== loanId || transaction === undefined ||
-            reasons.has("currency-unknown") || reasons.has("competing-source-unknown") ||
+            automaticCurrencyUnknown || reasons.has("competing-source-unknown") ||
             reasons.has("unsupported-period") || reasons.has("source-invalidated")) return [];
         const obligation = obligationById.get(match.obligationId);
         const booked = bookedById.get(match.transactionId);
@@ -942,6 +1166,9 @@ export function createMortgageReconciliationService(
       const rejectedPairs = new Set(state.rejectedPairs.map((pair) =>
         JSON.stringify([pair.obligationId, pair.transactionId])
       ));
+      const rejectedEvidence = new Map(state.rejectedPairs.map((pair) =>
+        [JSON.stringify([pair.obligationId, pair.transactionId]), pair] as const
+      ));
       const unavailableObligations = new Set(state.unavailableObligationIds);
       const unavailableTransactions = new Set(state.unavailableTransactionIds);
       const active = getActiveMortgagePaymentDecisions(decisions)
@@ -955,13 +1182,15 @@ export function createMortgageReconciliationService(
       const transactionsByDate = new Map<string, MortgageAutomaticMatchTransaction[]>();
       for (const transaction of matchingTransactions) {
         if (transaction.amountMinor >= 0) continue;
-        const key = JSON.stringify([transaction.currencyCode, -transaction.amountMinor, transaction.bookedDateIso]);
+        const key = JSON.stringify([transaction.currencyCode, transaction.bookedDateIso]);
         const bucket = transactionsByDate.get(key) ?? [];
         bucket.push(transaction);
         transactionsByDate.set(key, bucket);
       }
       const manualCandidates: MortgageManualMatchPreview[] = [];
       const obligationsWithBookedCandidates = new Set(matches.map((match) => match.obligationId));
+      const activeCandidateObligations = new Set(matches.map((match) => match.obligationId));
+      const activeCandidateTransactions = new Set(matches.map((match) => match.transactionId));
       const manualReviewByPair = new Map<string, MortgageManualMatchPreview>();
       let manualCandidateHasNext = false;
       for (const obligation of obligations) {
@@ -971,12 +1200,16 @@ export function createMortgageReconciliationService(
         const source = sourceByObligation.get(obligation.obligationId);
         if (source === undefined) throw new Error("Mortgage payment candidate evidence was not found.");
         const start = obligation.dueDate.kind === "lender"
-          ? dateOffset(obligation.dueDate.dateIso, -3) : dateOffset(obligation.periodStartIso, -3);
+          ? dateOffset(obligation.dueDate.dateIso, -searchWindowDays) : dateOffset(obligation.periodStartIso, -searchWindowDays);
         const end = obligation.dueDate.kind === "lender"
+          ? dateOffset(obligation.dueDate.dateIso, searchWindowDays) : dateOffset(obligation.periodEndExclusiveIso, searchWindowDays - 1);
+        const defaultStart = obligation.dueDate.kind === "lender"
+          ? dateOffset(obligation.dueDate.dateIso, -3) : dateOffset(obligation.periodStartIso, -3);
+        const defaultEnd = obligation.dueDate.kind === "lender"
           ? dateOffset(obligation.dueDate.dateIso, 3) : dateOffset(obligation.periodEndExclusiveIso, 2);
         let candidateCount = 0;
         for (let date = start; date <= end; date = dateOffset(date, 1)) {
-          const key = JSON.stringify([obligation.currencyCode, obligation.amountMinor, date]);
+          const key = JSON.stringify([obligation.currencyCode, date]);
           for (const transaction of transactionsByDate.get(key) ?? []) {
             const pair = JSON.stringify([obligation.obligationId, transaction.transactionId]);
             if (automaticPairs.has(pair)) continue;
@@ -984,11 +1217,25 @@ export function createMortgageReconciliationService(
             if (activeDecision === undefined && unavailableTransactions.has(transaction.transactionId)) continue;
             const reference = obligation.loanReferenceFingerprint;
             const paymentReference = transaction.loanReferenceFingerprint;
-            if (reference !== null && paymentReference !== null &&
-                (reference.keyId !== paymentReference.keyId || reference.digest !== paymentReference.digest)) {
-              continue;
+            const referenceComparison = reference === null || paymentReference === null ||
+                reference.keyId !== paymentReference.keyId
+              ? "unknown" as const
+              : reference.digest === paymentReference.digest ? "same" as const : "different" as const;
+            const rejection = rejectedEvidence.get(pair);
+            const unchangedRejection = rejection !== undefined &&
+              rejection.obligationRevision === obligation.revision &&
+              rejection.transactionRevision === transaction.revision;
+            if (date >= defaultStart && date <= defaultEnd && activeDecision === undefined && !unchangedRejection &&
+                (-transaction.amountMinor === obligation.amountMinor ||
+                  referenceComparison === "same")) {
+              obligationsWithBookedCandidates.add(obligation.obligationId);
             }
-            if (activeDecision === undefined) obligationsWithBookedCandidates.add(obligation.obligationId);
+            if (date >= defaultStart && date <= defaultEnd && activeDecision === undefined && !unchangedRejection &&
+                -transaction.amountMinor === obligation.amountMinor) {
+              activeCandidateObligations.add(obligation.obligationId);
+              activeCandidateTransactions.add(transaction.transactionId);
+            }
+            if (activeDecision === undefined && unchangedRejection !== showRejected) continue;
             candidateCount += 1;
             if (candidateCount > 50) {
               reasons.add("too-many-candidates");
@@ -1017,6 +1264,8 @@ export function createMortgageReconciliationService(
               bookedAmountMinor: transaction.amountMinor,
               currencyCode: transaction.currencyCode,
               merchantRaw: booked.merchantRaw,
+              statementReference: booked.sourceReference?.trim() || null,
+              referenceComparison,
             };
             if (activeDecision === undefined) manualCandidates.push(candidate);
             else manualReviewByPair.set(pair, candidate);
@@ -1024,7 +1273,6 @@ export function createMortgageReconciliationService(
         }
       }
       const matchedIds = new Set(matches.map((match) => match.obligationId));
-      const selectedObligations = cashObligations.filter((obligation) => obligation.loanId === loanId);
       const activeObligations = new Set(active.map((decision) => decision.obligationId));
       const activeTransactions = new Set(active.map((decision) => decision.transactionId));
       const reviewCandidates = active.length === 0 ? [] :
@@ -1110,14 +1358,6 @@ export function createMortgageReconciliationService(
       const activeGroupReviews = findMortgagePaymentGroupReviews(obligations, matchingTransactions, state);
       const activeGroupObligations = new Set(activeGroupReviews.flatMap((review) => review.obligationIds));
       const activeGroupTransactions = new Set(activeGroupReviews.flatMap((review) => review.transactionIds));
-      const activeCandidateObligations = new Set([
-        ...matches.map((match) => match.obligationId),
-        ...manualCandidates.map((candidate) => candidate.obligationId),
-      ]);
-      const activeCandidateTransactions = new Set([
-        ...matches.map((match) => match.transactionId),
-        ...manualCandidates.map((candidate) => candidate.transactionId),
-      ]);
       const hasCompetingActiveCandidate = (obligationIds: readonly string[], transactionIds: readonly string[]): boolean =>
         obligations.some((obligation) => {
           if (obligationIds.includes(obligation.obligationId) ||
@@ -1147,29 +1387,59 @@ export function createMortgageReconciliationService(
             review.transactionIds.every((id) => !activeGroupTransactions.has(id) && !activeCandidateTransactions.has(id)) &&
             !hasCompetingActiveCandidate(review.obligationIds, review.transactionIds)
           );
+      const cashObligationById = new Map(cashObligations.map((obligation) =>
+        [obligation.obligationId, obligation] as const
+      ));
+      const loanById = new Map(loans.map((candidate) => [candidate.id, candidate] as const));
       const groupReviews = [...activeGroupReviews, ...historicalGroupReviews]
         .filter((review) => review.obligationIds.some((obligationId) =>
           sourceByObligation.get(obligationId)?.loanId === loanId
         ))
-        .map((review) => ({
-          ...review,
-          transactions: review.transactionIds.map((transactionId) => {
-            const transaction = bookedById.get(transactionId);
-            if (transaction === undefined) {
-              throw new Error("Mortgage payment group review transaction was not found.");
+        .map((review) => {
+          const reviewObligations = review.obligationIds.map((obligationId) => {
+            const obligation = cashObligationById.get(obligationId);
+            const source = sourceByObligation.get(obligationId);
+            const obligationLoan = obligation === undefined
+              ? undefined
+              : loanById.get(obligation.loanId);
+            if (obligation === undefined || source === undefined || obligationLoan === undefined) {
+              throw new Error("Mortgage payment group review obligation was not found.");
             }
             return {
-              transactionId,
-              bookedAtIso: transaction.bookedAtIso,
-              amountMinor: transaction.amountMinor,
-              currencyCode: transaction.currencyCode ?? null,
-              merchantRaw: transaction.merchantRaw,
+              obligationId,
+              loanId: obligation.loanId,
+              loanLabel: obligationLoan.label,
+              periodStartIso: obligation.periodStartIso,
+              amountMinor: obligation.amountMinor,
+              currencyCode: obligation.currencyCode,
+              plannedComponents: source.plannedComponents,
             };
-          }),
-        }));
+          });
+          return {
+            ...review,
+            obligations: reviewObligations,
+            transactions: review.transactionIds.map((transactionId) => {
+              const transaction = bookedById.get(transactionId);
+              if (transaction === undefined) {
+                throw new Error("Mortgage payment group review transaction was not found.");
+              }
+              return {
+                transactionId,
+                bookedAtIso: transaction.bookedAtIso,
+                amountMinor: transaction.amountMinor,
+                currencyCode: transaction.currencyCode ?? null,
+                merchantRaw: transaction.merchantRaw,
+              };
+            }),
+          };
+        });
       const groupReviewByObligation = new Map(groupReviews.flatMap((review) =>
         review.obligationIds.map((obligationId) => [obligationId, review] as const)
       ));
+      const visibleManualCandidates = manualCandidates.filter((candidate) =>
+        !groupReviews.some((review) => review.obligationIds.includes(candidate.obligationId) &&
+          review.transactionIds.includes(candidate.transactionId))
+      );
       if (selectedObligations.some((obligation) =>
         sourceByObligation.get(obligation.obligationId)?.sourceValidity !== "superseded" &&
         !sourceByObligation.get(obligation.obligationId)?.sourceUndone &&
@@ -1250,6 +1520,7 @@ export function createMortgageReconciliationService(
         return {
           householdId: obligation.householdId,
           loanId: obligation.loanId,
+          loanLabel: loan.label,
           loanPartId: obligation.loanPartId,
           periodStartIso: obligation.periodStartIso,
           periodEndExclusiveIso: obligation.periodEndExclusiveIso,
@@ -1260,6 +1531,7 @@ export function createMortgageReconciliationService(
             decision: decision ?? null,
             association: association ?? null,
             pendingObservationRevision: pending?.revision ?? null,
+            settlementStatus,
           }),
           precision: "month",
           currencyCode: obligation.currencyCode,
@@ -1267,8 +1539,9 @@ export function createMortgageReconciliationService(
           plannedComponents: source.plannedComponents,
           cashScope: {
             householdId: obligation.householdId,
-            accountIds: decision === undefined ? [] : [decision.accountId],
-            status: decision === undefined ? "unknown" : "partial",
+            accountIds: paymentScope?.accountId === accountId ? [accountId] : [],
+            status: paymentScope?.accountId === accountId && !paymentScope.requiresReconfirmation &&
+              source.sourceValidity === "active" ? paymentScope.scope : "unknown",
           },
           coverage,
           collectionDate: obligation.dueDate.kind === "lender"
@@ -1286,7 +1559,8 @@ export function createMortgageReconciliationService(
             decisionIds,
             reversals,
             bookedAmountMinor,
-            remainingAmountMinor: comparableBookedAmountMinor === null
+            remainingAmountMinor: comparableBookedAmountMinor === null ||
+                comparableBookedAmountMinor !== obligation.amountMinor
               ? null
               : Math.max(0, obligation.amountMinor - comparableBookedAmountMinor),
             differenceMinor: comparableBookedAmountMinor === null
@@ -1296,13 +1570,33 @@ export function createMortgageReconciliationService(
           },
         };
       });
+      const sourceNames = new Map((currencyReviewTransactions.length === 0 ? [] : database.listImportJobHistory(householdId))
+        .map((job) => [job.id, job.sourceName]));
+      const currencyCandidate = (transaction: Transaction): MortgageCurrencyUnknownCandidate => ({
+        transactionId: transaction.id,
+        transactionRevision: revision(transaction),
+        bookedDateIso: transaction.bookedAtIso.slice(0, 10),
+        amountMinor: transaction.amountMinor,
+        merchantRaw: transaction.merchantRaw,
+        accountName: account.name,
+        accountCurrencyCode: account.currencyCode,
+        sourceName: transaction.importJobId === undefined ? null : sourceNames.get(transaction.importJobId) ?? null,
+        statementReference: transaction.sourceReference ?? null,
+      });
+      const currencyUnknownCandidates = unknownTransactions.map(currencyCandidate);
+      const confirmedCurrencyCandidates = currencyReviewTransactions.flatMap((transaction) =>
+        transaction.currencyConfirmation === undefined || transaction.currencyCode === undefined
+          ? [] : [{ ...currencyCandidate(transaction), currencyCode: transaction.currencyCode }]
+      );
       return {
         status: reasons.size === 0 ? "review-required" : "incomplete",
         reasons: [...reasons].sort(),
         cashEvents,
         groupReviews,
         matches,
-        manualCandidates,
+        manualCandidates: visibleManualCandidates,
+        currencyUnknownCandidates,
+        confirmedCurrencyCandidates,
         manualCandidateHasPrevious: manualPage > 0,
         manualCandidateHasNext,
         associations,

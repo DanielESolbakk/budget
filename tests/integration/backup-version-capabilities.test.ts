@@ -44,6 +44,43 @@ describe("backup version capabilities", () => {
     });
   });
 
+  it("restores a version 28 backup without inventing a cash-scope decision", () => {
+    const value = snapshot();
+    value.metadata = { ...(value.metadata as object), version: "28" };
+    delete value.mortgagePaymentScopes;
+    withSnapshot(value, snapshotPath => {
+      expect(restoreBackupSnapshot({ snapshotPath })).toMatchObject({
+        mortgagePaymentScopes: [],
+        recoveryHistory: {
+          merchantCorrections: [], sameMerchantPropagations: [], importOperations: [],
+          transactionCategoryEdits: [],
+        },
+      });
+    });
+  });
+
+  it.each(["wrong-account", "wrong-loan", "duplicate", "invalid-revision"])(
+    "rejects malformed mortgage payment scope: %s", (invalid) => {
+      const value = snapshot();
+      value.loanRecords = [{
+        id: "loan", householdId: "hh", label: "Mortgage", principalMinor: 100000,
+        annualInterestRateBasisPoints: 500, termMonths: 12, paymentAmountMinor: 9000,
+        paymentFrequency: "monthly", currencyCode: "NOK", createdAtIso: "2026-01-01T00:00:00Z",
+        responsibilityShareBasisPoints: 10000,
+      }];
+      const scope = {
+        householdId: "hh", loanId: invalid === "wrong-loan" ? "missing" : "loan",
+        accountId: invalid === "wrong-account" ? "missing" : "acc", scope: "full",
+        identityRevision: invalid === "invalid-revision" ? "invalid" : "a".repeat(64),
+        updatedAtIso: "2026-05-01T00:00:00Z",
+      };
+      value.mortgagePaymentScopes = invalid === "duplicate" ? [scope, scope] : [scope];
+      withSnapshot(value, snapshotPath => {
+        expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/mortgage payment scope/i);
+      });
+    }
+  );
+
   it.each(Array.from({ length: 26 }, (_, index) => String(index + 1)))(
     "rejects legacy snapshot version %s",
     version => {
@@ -62,7 +99,7 @@ describe("backup version capabilities", () => {
     "recurringCommitments", "recurringCommitmentPaymentLinks", "recurringCommitmentDecisions",
     "sourceOnlyLoanRecords", "mortgageEvidenceVersions", "loanChangeEvents",
     "mortgageBankLayoutMappings", "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions",
-    "categories", "recoveryHistory", "reportingPeriodRule",
+    "categories", "recoveryHistory", "reportingPeriodRule", "mortgagePaymentScopes",
   ])("rejects a current snapshot missing %s", collection => {
     const value = snapshot();
     delete value[collection];
@@ -92,7 +129,7 @@ describe("backup version capabilities", () => {
     });
   });
 
-  it.each(["0", "28", "01", 10, null])("rejects unsupported version %j", version => {
+  it.each(["0", "30", "01", 10, null])("rejects unsupported version %j", version => {
     const value = snapshot();
     value.metadata = { ...(value.metadata as object), version };
     withSnapshot(value, snapshotPath => {
