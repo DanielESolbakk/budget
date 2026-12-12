@@ -2,6 +2,7 @@ import type {
   MortgageEvidenceContinuityDecision,
   MortgageEvidencePeriodReconciliationRequest,
   MortgageImportTarget,
+  MortgageImportPreviewTarget,
 } from "../../src/shared/mortgageBankEvidence.js";
 import { isIsoCalendarDate } from "../../src/domain/date/calendarDate.js";
 import { isCurrencyCode } from "../../src/domain/types.js";
@@ -51,7 +52,7 @@ function parseTarget(value: unknown): MortgageImportTarget {
 
 function parsePreviewInput(value: unknown): {
   requestId: string;
-  target: MortgageImportTarget;
+  target: MortgageImportPreviewTarget;
 } {
   if (!isRecord(value)) throw new Error("Mortgage preview request must be an object.");
   if (Object.hasOwn(value, "filePaths")) {
@@ -62,7 +63,9 @@ function parsePreviewInput(value: unknown): {
   }
   return {
     requestId: parseNonEmptyString(value["requestId"], "requestId"),
-    target: parseTarget(value["target"]),
+    target: isRecord(value["target"]) && value["target"]["kind"] === "unassigned"
+      ? { kind: "unassigned" }
+      : parseTarget(value["target"]),
   };
 }
 
@@ -347,6 +350,15 @@ export function registerMortgageImportChannels({
     return mortgageBankImportService.revealAttachmentIdentity(
       parseNonEmptyString(previewId, "previewId")
     );
+  });
+
+  ipcMain.handle("mortgageImport:assignTarget", async (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    if (!isRecord(input)) throw new Error("Mortgage loan setup must be an object.");
+    return mortgageBankImportService.assignTarget({
+      previewId: parseNonEmptyString(input["previewId"], "previewId"),
+      target: parseTarget(input["target"]),
+    });
   });
 
   ipcMain.handle("mortgageImport:confirmAttachment", (event, input: unknown) => {

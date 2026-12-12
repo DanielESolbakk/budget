@@ -28,7 +28,7 @@ import type { MortgageIdentityFingerprinter } from "./mortgageIdentityFingerprin
 
 export { createMortgageIdentityFingerprinter } from "./mortgageIdentityFingerprint.js";
 
-export const ROGALAND_MORTGAGE_PARSER_VERSION = "3" as const;
+export const ROGALAND_MORTGAGE_PARSER_VERSION = "4" as const;
 
 const NORWEGIAN_AMOUNT_PATTERN = /^(-?)(\d{1,3}([ .])\d{3}(?:\3\d{3})*|\d+)(?:,(\d{1,2}))?$/;
 const IGNORED_TAGS = new Set(["aside", "footer", "header", "iframe", "nav", "noscript", "script", "style", "template"]);
@@ -767,9 +767,10 @@ function detailFieldForLabel(label: string): MortgageDetailFieldEvidence["field"
 
 function parseRateBasisPoints(value: string): number | null {
   const percentMatch = /^(.+?)\s*%$/.exec(value.trim());
-  return percentMatch === null
+  const rate = percentMatch?.[1]?.trim().replace(/\u2212/g, "-");
+  return rate === undefined || !/^-?\d+(?:[.,]\d{1,2})?$/.test(rate)
     ? null
-    : parseRogalandMortgageMinorUnits(percentMatch[1] ?? "");
+    : parseRogalandMortgageMinorUnits(rate.replace(".", ","));
 }
 
 function collectDetailsPairs(document: HtmlNode): { sourceLabel: string; sourceValue: string }[] {
@@ -805,6 +806,19 @@ function collectDetailsPairs(document: HtmlNode): { sourceLabel: string; sourceV
           sourceValue: textContent(definition).trim(),
         });
       }
+    }
+  }
+
+  for (const row of collectElements(document, (element) => element.tagName === "div")) {
+    const spans = childNodes(row).filter(isElement);
+    for (const [index, label] of spans.entries()) {
+      if (label.tagName !== "span") continue;
+      const sourceLabel = textContent(label).trim();
+      const normalized = normalizeLabel(sourceLabel);
+      if (!NOMINAL_RATE_LABELS.has(normalized) && !EFFECTIVE_RATE_LABELS.has(normalized)) continue;
+      const value = spans[index + 1];
+      if (value?.tagName !== "span") continue;
+      pairs.push({ sourceLabel, sourceValue: textContent(value).trim() });
     }
   }
   return pairs;
@@ -1233,7 +1247,6 @@ export function validateRogalandMortgageSchedule(
   let hasInvalidIssue = false;
   let previousMonthly: { period: Extract<MortgageSchedulePeriod, { granularity: "monthly" }>; balanceMinor: number | null } | null = null;
   let previousAnnual: { period: Extract<MortgageSchedulePeriod, { granularity: "annual" }>; balanceMinor: number | null } | null = null;
-  let firstGranularity: "monthly" | "annual" | null = null;
 
   function addIssue(
     code: MortgageScheduleValidationIssue["code"],
@@ -1291,9 +1304,6 @@ export function validateRogalandMortgageSchedule(
     }
 
     if (row.period.granularity === "unknown") continue;
-    if (firstGranularity === null) firstGranularity = row.period.granularity;
-    else if (firstGranularity !== row.period.granularity) addIssue("mixed-period-granularity", rowIndex);
-
     let openingBalanceForRow: number | null | undefined;
     const previousPeriod = row.period.granularity === "monthly"
       ? previousMonthly

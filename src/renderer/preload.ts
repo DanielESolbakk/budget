@@ -115,6 +115,7 @@ import type {
   MortgageEvidenceUndoEvent,
   MortgageEvidenceUndoPreview,
   MortgageImportTarget,
+  MortgageImportPreviewTarget,
   MortgageScheduleHeaderMapping,
 } from "../shared/mortgageBankEvidence.js";
 import type {
@@ -196,9 +197,13 @@ export interface FileDialogApi {
 
 export interface MortgageImportApi {
   previewFiles: (input: {
-    target: MortgageImportTarget;
+    target: MortgageImportPreviewTarget;
     requestId: string;
   }) => Promise<MortgageBankImportPreview | null>;
+  assignTarget: (input: {
+    previewId: string;
+    target: MortgageImportTarget;
+  }) => Promise<MortgageBankImportPreview>;
   applyScheduleMapping: (input: {
     previewId: string;
     sourceIndex: number;
@@ -564,6 +569,8 @@ const budgetApi: BudgetApi = {
   mortgageImport: {
     previewFiles: (input) =>
       ipcRenderer.invoke("mortgageImport:previewFiles", input),
+    assignTarget: (input) =>
+      ipcRenderer.invoke("mortgageImport:assignTarget", input),
     applyScheduleMapping: (input) =>
       ipcRenderer.invoke("mortgageImport:applyScheduleMapping", input),
     revealAttachmentIdentity: (previewId) =>
