@@ -106,8 +106,8 @@ function obligationRevision(value: unknown, prefix = obligationRevisionPrefix): 
 }
 
 function sameProposal(
-  left: Omit<MortgageManualMatchPreview, "previouslyRejected"> | undefined,
-  right: Omit<MortgageManualMatchPreview, "previouslyRejected">
+  left: (Omit<MortgageAutomaticMatchPreview, "dueDateIso"> & { readonly dueDateIso: string | null }) | undefined,
+  right: Omit<MortgageAutomaticMatchPreview, "dueDateIso"> & { readonly dueDateIso: string | null }
 ): boolean {
   return left !== undefined && left.obligationId === right.obligationId &&
     left.transactionId === right.transactionId &&
@@ -250,7 +250,9 @@ export function createMortgageReconciliationService(
       const fresh = service.previewAutomaticMatches({ householdId, loanId, accountId, manualPage }).manualCandidates
         .find((candidate) => candidate.obligationId === proposal.obligationId &&
           candidate.transactionId === proposal.transactionId);
-      if (!sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected) {
+      if (!sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected ||
+          fresh?.statementReference !== proposal.statementReference ||
+          fresh?.referenceComparison !== proposal.referenceComparison) {
         throw new Error("Mortgage payment evidence changed; review it again.");
       }
     });
@@ -309,7 +311,9 @@ export function createMortgageReconciliationService(
           .find((entry) => entry.decisionId === decisionId);
         const fresh = association?.manualReviewProposal;
         if (association?.status !== "needs-review" || fresh === null ||
-            !sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected) {
+            !sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected ||
+            fresh?.statementReference !== proposal.statementReference ||
+            fresh?.referenceComparison !== proposal.referenceComparison) {
           throw new Error("Mortgage payment evidence changed; review it again.");
         }
       });
@@ -992,13 +996,13 @@ export function createMortgageReconciliationService(
             if (activeDecision === undefined && unavailableTransactions.has(transaction.transactionId)) continue;
             const reference = obligation.loanReferenceFingerprint;
             const paymentReference = transaction.loanReferenceFingerprint;
-            if (reference !== null && paymentReference !== null &&
-                (reference.keyId !== paymentReference.keyId || reference.digest !== paymentReference.digest)) {
-              continue;
-            }
-            if (activeDecision === undefined &&
+            const referenceComparison = reference === null || paymentReference === null ||
+                reference.keyId !== paymentReference.keyId
+              ? "unknown" as const
+              : reference.digest === paymentReference.digest ? "same" as const : "different" as const;
+            if (activeDecision === undefined && !rejectedPairs.has(pair) &&
                 (-transaction.amountMinor === obligation.amountMinor ||
-                  (reference !== null && paymentReference !== null))) {
+                  referenceComparison === "same")) {
               obligationsWithBookedCandidates.add(obligation.obligationId);
             }
             candidateCount += 1;
@@ -1029,6 +1033,8 @@ export function createMortgageReconciliationService(
               bookedAmountMinor: transaction.amountMinor,
               currencyCode: transaction.currencyCode,
               merchantRaw: booked.merchantRaw,
+              statementReference: booked.sourceReference?.trim() || null,
+              referenceComparison,
             };
             if (activeDecision === undefined) manualCandidates.push(candidate);
             else manualReviewByPair.set(pair, candidate);
@@ -1278,6 +1284,7 @@ export function createMortgageReconciliationService(
             decision: decision ?? null,
             association: association ?? null,
             pendingObservationRevision: pending?.revision ?? null,
+            settlementStatus,
           }),
           precision: "month",
           currencyCode: obligation.currencyCode,

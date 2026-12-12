@@ -4,9 +4,74 @@ import { DatabaseSync } from "node:sqlite";
 import { test, expect } from "./fixtures/electron.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
 import { DashboardPage } from "./pom/DashboardPage.js";
+import { CsvImportPage } from "./pom/CsvImportPage.js";
 import type { BudgetApi } from "../../src/renderer/preload.js";
 
 test.use({ databaseSeed: "empty" });
+
+test("reviews an imported statement payment with a different KID", async ({
+  appShell, databasePath, electronApp, window,
+}) => {
+  const accountId = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    await api.setup.create({ householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK" });
+    const account = (await api.accounts.getCurrent())?.accounts[0];
+    if (account === undefined) throw new Error("Expected an account.");
+    return account.id;
+  });
+  await window.reload();
+  const csvPath = join(dirname(databasePath), "synthetic-mortgage-payment.csv");
+  writeFileSync(csvPath, [
+    "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+    "29.01.2026;SYNTETISK BANK;-1050.00;NOK;9988776655",
+  ].join("\n"), "utf8");
+  await electronApp.evaluate((_, selectedPath: string) => {
+    process.env["BUDGET_TEST_IMPORT_FILE_DIALOG"] = "csv-selected";
+    process.env["BUDGET_TEST_CSV_IMPORT_PATH"] = selectedPath;
+  }, csvPath);
+  await appShell.openWorkspace("Import");
+  await appShell.selectImportFormat("CSV statement");
+  const csv = new CsvImportPage(window);
+  await csv.submitImport(csvPath);
+  await expect(csv.successStatus).toContainText("Added 1 transaction");
+
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Mortgage KID review", principal: "100000", annualInterestRate: "5", termYears: "25",
+    paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+  });
+  const loan = loans.loan("Mortgage KID review");
+  const schedulePath = join(dirname(databasePath), "synthetic-kid-schedule.html");
+  writeFileSync(schedulePath, `<h1>Nedbetalingsplan</h1>
+    <dl><dt>Utskriftsdato</dt><dd>15.01.2026</dd><dt>Inngående saldo</dt><dd>100 000,00</dd>
+      <dt>Lånenummer</dt><dd>loan-123</dd><dt>Lånevaluta</dt><dd>NOK</dd></dl>
+    <table><tr><th>Termin</th><th>Forfallsdato</th><th>Avdrag</th><th>Renter</th>
+      <th>Gebyr</th><th>Terminbeløp</th><th>Restgjeld</th></tr>
+      <tr><td>Januar 2026</td><td>29.01.2026</td><td>1 000,00</td>
+        <td>90,00</td><td>10,00</td><td>1 100,00</td><td>99 000,00</td></tr></table>`, "utf8");
+  await electronApp.evaluate((_, selectedPath: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+  }, schedulePath);
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const panel = window.getByRole("region", { name: "Mortgage evidence import for Mortgage KID review", exact: true });
+  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = window.getByRole("region", { name: "Mortgage evidence preview for Mortgage KID review", exact: true });
+  await preview.getByRole("button", { name: "Confirm attachment to Mortgage KID review", exact: true }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await review.getByLabel("Payment account").selectOption(accountId);
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  const candidate = review.getByRole("listitem").filter({ hasText: "SYNTETISK BANK" });
+  await expect(candidate).toContainText("9988776655");
+  await expect(candidate).toContainText("differs from the bank plan");
+  await candidate.getByRole("button", { name: "Link this payment", exact: true }).click();
+  await expect(review).toContainText("Confirmed link");
+  await expect(review).toContainText("bank plan may be outdated");
+});
 
 test("reviews a different mortgage payment without changing the booked transaction or plan", async ({
   appShell,

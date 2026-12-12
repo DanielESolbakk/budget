@@ -883,6 +883,9 @@ describe("Electron channel registration and live ledger wiring", () => {
         ...context, proposal: { ...manualCandidate, previouslyRejected: true },
       }))).rejects.toThrow(/changed/i);
       await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmManualPayment", {
+        ...context, proposal: { ...manualCandidate, referenceComparison: "same" },
+      }))).rejects.toThrow(/changed/i);
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmManualPayment", {
         ...context, proposal: { ...manualCandidate, dueDateIso: null },
       }))).rejects.toThrow(/changed/i);
       const manualDecision = getRecord(await invoke("mortgageImport:confirmManualPayment", {

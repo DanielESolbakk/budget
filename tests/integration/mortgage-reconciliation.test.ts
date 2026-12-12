@@ -7,6 +7,8 @@ import { describe, expect, it } from "vitest";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
 import { createMortgageReconciliationService } from "../../src/app/mortgageReconciliationService.js";
+import { runCsvImportWorkflow } from "../../src/app/import/importCsv.js";
+import { parseCsvText } from "../../src/domain/import/parseCsvText.js";
 import { queryHouseholdDashboardView } from "../../src/app/dashboardApi.js";
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
@@ -89,6 +91,53 @@ async function createContinuityFixture(directory: string, linked: boolean) {
 }
 
 describe("mortgage reconciliation", () => {
+  it("offers a different CSV KID for manual review without automatically matching it", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-csv-reference-"));
+    const fixture = await createContinuityFixture(directory, false);
+    const { database, service, context } = fixture;
+    try {
+      const csv = [
+        "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+        "29.01.2026;SYNTETISK BANK;-1050.00;NOK;9988776655",
+        "29.01.2026;SYNTETISK ANNEN;-1150.00;NOK;",
+        "29.01.2026;SYNTETISK MATCH;-1100.00;NOK;loan-123",
+      ].join("\n");
+      const result = runCsvImportWorkflow({
+        rows: parseCsvText(csv),
+        filePath: "synthetic.csv",
+        householdId: context.householdId,
+        accountId: context.accountId,
+        importJobId: "csv-reference-test",
+        sourceIdentity: "synthetic-reference-csv",
+        sourceScope: "synthetic.csv",
+        startedAtIso: "2026-02-01T00:00:00Z",
+        finishedAtIso: "2026-02-01T00:00:01Z",
+      }, { categoryRules: new Map(), ...database });
+      expect(result.ok).toBe(true);
+      const review = service.previewAutomaticMatches(context);
+      expect(review.matches).toMatchObject([{ merchantRaw: "SYNTETISK MATCH" }]);
+      expect(review.manualCandidates).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          merchantRaw: "SYNTETISK BANK", statementReference: "9988776655", referenceComparison: "different",
+        }),
+        expect.objectContaining({
+          merchantRaw: "SYNTETISK ANNEN", statementReference: null, referenceComparison: "unknown",
+        }),
+      ]));
+      const candidate = review.manualCandidates.find((entry) => entry.merchantRaw === "SYNTETISK BANK");
+      if (candidate === undefined) throw new Error("Expected the imported payment candidate.");
+      expect(() => service.confirmManualMatch({
+        ...context, proposal: { ...candidate, referenceComparison: "same" },
+      })).toThrow(/changed/i);
+      expect(service.confirmManualMatch({ ...context, proposal: candidate })).toMatchObject({
+        action: "confirm", matchMethod: "manual", transactionId: candidate.transactionId,
+      });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it.each(["split", "combined"] as const)(
     "keeps the %s group review in its original month through future-only refreshes and month navigation",
     async (kind) => {
@@ -1427,12 +1476,13 @@ describe("mortgage reconciliation", () => {
       expect(result).toMatchObject({
         status: "incomplete",
         manualCandidates: [
+          { transactionId: "other-reference", referenceComparison: "different" },
           { transactionId: "payment-a", bookedDateIso: "2026-01-29", scheduledAmountMinor: 110000 },
           { transactionId: "payment-b", bookedDateIso: "2026-02-01", scheduledAmountMinor: 110000 },
         ],
       });
       expect(service).toHaveProperty("confirmManualMatch");
-      const candidate = result.manualCandidates[1]!;
+      const candidate = result.manualCandidates[2]!;
       const decision = service.confirmManualMatch({ ...context, proposal: candidate });
       expect(decision).toMatchObject({ transactionId: "payment-b", action: "confirm", matchMethod: "manual" });
       expect(service.previewAutomaticMatches(context)).toMatchObject({

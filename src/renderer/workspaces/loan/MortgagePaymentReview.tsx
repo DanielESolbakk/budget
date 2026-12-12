@@ -441,6 +441,16 @@ export function MortgagePaymentReview({
                         )}. Check whether this is the mortgage payment; the bank plan may be outdated.
                       </p>
                     )}
+                    {candidate.statementReference !== null && (
+                      <p>
+                        Statement reference: {candidate.statementReference}.{" "}
+                        {candidate.referenceComparison === "different"
+                          ? "This differs from the bank plan's loan reference; a KID may be a different identifier."
+                          : candidate.referenceComparison === "same"
+                            ? "This matches the bank plan's loan reference."
+                            : "The bank plan reference cannot be compared."}
+                      </p>
+                    )}
                     {candidate.previouslyRejected && <p>You previously rejected or unlinked this payment.</p>}
                     <button type="button" disabled={isWorking} onClick={() => void changeLink("manual", candidate)}>
                       {candidate.previouslyRejected ? "Relink this payment" : "Link this payment"}

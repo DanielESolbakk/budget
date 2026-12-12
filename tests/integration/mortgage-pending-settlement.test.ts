@@ -150,6 +150,32 @@ function expectReadyDashboard(database: ReturnType<typeof createLocalLedgerDatab
 }
 
 describe("mortgage pending settlement read model", () => {
+  it("shows a pending payment after rejecting a different booked candidate", async () => {
+    const fixture = await createMortgageFixture();
+    try {
+      fixture.database.appendImportJobAndTransactions(
+        importJob("pending-import", "2026-01-29T12:00:00.000Z"), [], [], [pendingObservation()]
+      );
+      fixture.database.appendTransactions([{
+        id: "unrelated-booked", householdId, accountId, bookedAtIso: "2026-01-29",
+        amountMinor: -105000, currencyCode: "NOK", merchantRaw: "SYNTHETIC OTHER DEBIT",
+        sourceReference: "loan-123", sourceType: "manual",
+      }]);
+      const reconciliation = createMortgageReconciliationService(fixture.database);
+      const candidate = reconciliation.previewAutomaticMatches(fixture.context).manualCandidates
+        .find((entry) => entry.transactionId === "unrelated-booked");
+      if (candidate === undefined) throw new Error("Expected a candidate to reject.");
+      const before = reconciliation.listCashEvents(fixture.context)[0];
+      expect(before?.settlement.status).toBe("unmatched");
+      reconciliation.rejectManualMatch({ ...fixture.context, proposal: candidate });
+      const after = reconciliation.listCashEvents(fixture.context)[0];
+      expect(after?.settlement.status).toBe("pending");
+      expect(after?.settlementRevision).not.toBe(before?.settlementRevision);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("preserves an unchanged confirmed link through a future-only refresh", async () => {
     const fixture = await createMortgageFixture();
     try {

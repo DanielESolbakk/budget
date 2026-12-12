@@ -87,6 +87,8 @@ export interface MortgageAutomaticMatchPreview {
 export interface MortgageManualMatchPreview extends Omit<MortgageAutomaticMatchPreview, "dueDateIso"> {
   readonly dueDateIso: string | null;
   readonly previouslyRejected: boolean;
+  readonly statementReference: string | null;
+  readonly referenceComparison: "same" | "different" | "unknown";
 }
 
 export type MortgageReconciliationIncompleteReason =

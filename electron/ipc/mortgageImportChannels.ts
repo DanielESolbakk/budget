@@ -144,6 +144,8 @@ function parseManualPaymentProposal(value: unknown): MortgageManualMatchPreview 
   const bookedAmountMinor = value["bookedAmountMinor"];
   const merchantRaw = value["merchantRaw"];
   const previouslyRejected = value["previouslyRejected"];
+  const statementReference = value["statementReference"];
+  const referenceComparison = value["referenceComparison"];
   if (![periodStartIso, periodEndExclusiveIso, bookedDateIso].every(isIsoCalendarDate) ||
       (dueDateIso !== null && !isIsoCalendarDate(dueDateIso)) ||
       periodStartIso >= periodEndExclusiveIso || !isCurrencyCode(currencyCode) ||
@@ -151,7 +153,9 @@ function parseManualPaymentProposal(value: unknown): MortgageManualMatchPreview 
       scheduledAmountMinor <= 0 ||
       typeof bookedAmountMinor !== "number" || !Number.isSafeInteger(bookedAmountMinor) ||
       bookedAmountMinor >= 0 || typeof merchantRaw !== "string" ||
-      typeof previouslyRejected !== "boolean") {
+      typeof previouslyRejected !== "boolean" ||
+      (statementReference !== null && typeof statementReference !== "string") ||
+      (referenceComparison !== "same" && referenceComparison !== "different" && referenceComparison !== "unknown")) {
     throw new Error("Mortgage payment proposal contains invalid evidence.");
   }
   return {
@@ -162,12 +166,15 @@ function parseManualPaymentProposal(value: unknown): MortgageManualMatchPreview 
     sourceVersionId: parseNonEmptyString(value["sourceVersionId"], "sourceVersionId"),
     periodStartIso, periodEndExclusiveIso, bookedDateIso, dueDateIso,
     scheduledAmountMinor, bookedAmountMinor, currencyCode, merchantRaw, previouslyRejected,
+    statementReference, referenceComparison,
   };
 }
 
 function parsePaymentProposal(value: unknown): MortgageAutomaticMatchPreview {
   if (!isRecord(value)) throw new Error("Mortgage payment proposal must be an object.");
-  const proposal = parseManualPaymentProposal({ ...value, previouslyRejected: false });
+  const proposal = parseManualPaymentProposal({
+    ...value, previouslyRejected: false, statementReference: null, referenceComparison: "unknown",
+  });
   if (proposal.dueDateIso === null) throw new Error("An automatic payment proposal requires a bank due date.");
   return { ...proposal, dueDateIso: proposal.dueDateIso };
 }
