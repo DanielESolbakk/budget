@@ -44,6 +44,7 @@ import type {
   MortgageHtmlParseLimits,
   MortgageHtmlParseResult,
   MortgageImportTarget,
+  MortgageImportPreviewTarget,
   MortgagePayoffConsistency,
   MortgageIdentityReferenceDisclosure,
   MortgageSourceRole,
@@ -122,8 +123,12 @@ export interface MortgageBankImportService {
   previewFiles: (input: {
     readonly requestId?: string;
     readonly filePaths: readonly string[];
-    readonly target: MortgageImportTarget;
+    readonly target: MortgageImportPreviewTarget;
     readonly attachmentConfirmed: boolean;
+  }) => Promise<MortgageBankImportPreview>;
+  assignTarget: (input: {
+    readonly previewId: string;
+    readonly target: MortgageImportTarget;
   }) => Promise<MortgageBankImportPreview>;
   revealAttachmentIdentity: (previewId: string) => MortgageBankImportPreview;
   confirmAttachmentPreview: (
@@ -1063,7 +1068,7 @@ function assessMortgageTargetAttachment(
 function compareMortgageTerms(
   database: LocalLedgerDatabase,
   householdId: string,
-  target: MortgageImportTarget,
+  target: MortgageImportPreviewTarget,
   sourceDocuments: StoredMortgageImportPreview["sourceDocuments"],
   sourceAsOfDateIso: string | null,
   useSavedCurrencyForUnidentifiedSource: boolean
@@ -1176,7 +1181,7 @@ export function createMortgageBankImportService(
   async function previewFiles(input: {
     readonly requestId?: string;
     readonly filePaths: readonly string[];
-    readonly target: MortgageImportTarget;
+    readonly target: MortgageImportPreviewTarget;
     readonly attachmentConfirmed: boolean;
   }, mappingApplication?: {
     readonly sourceIndex: number;
@@ -1510,7 +1515,7 @@ export function createMortgageBankImportService(
         metadata.household.id,
         input.target.loanId
       ).length;
-    } else {
+    } else if (input.target.kind === "new-source-only") {
       const currencies = new Set(sourceDocuments.flatMap((document) => (
         document.parsedDocument.identityEvidence.currencyCode === null
           ? []
@@ -1760,11 +1765,53 @@ export function createMortgageBankImportService(
     }
   }
 
+  async function assignTarget(input: {
+    readonly previewId: string;
+    readonly target: MortgageImportTarget;
+  }): Promise<MortgageBankImportPreview> {
+    await revalidatePreview(input.previewId);
+    const stored = previews.get(input.previewId);
+    if (stored === undefined) throw new Error("Mortgage import preview was not found or has expired.");
+    if (stored.preview.target.kind !== "unassigned") {
+      throw new Error("This mortgage import already has a loan. Choose the files again to change it.");
+    }
+    const metadata = database.loadRuntimeMetadata();
+    if (
+      metadata === null || metadata.household.id !== stored.householdId ||
+      stored.databaseGeneration !== (options.getDatabaseGeneration?.() ?? 0)
+    ) {
+      previews.delete(input.previewId);
+      throw new Error("Mortgage import context changed after preview.");
+    }
+    if (activePreviewRequests.has(input.previewId)) {
+      throw new Error("Mortgage loan setup is already in progress.");
+    }
+    activePreviewRequests.set(input.previewId, new AbortController());
+    try {
+      const preview = await previewFiles({
+        requestId: input.previewId,
+        filePaths: stored.filePaths,
+        target: input.target,
+        attachmentConfirmed: false,
+      });
+      if (stored.databaseGeneration !== (options.getDatabaseGeneration?.() ?? 0)) {
+        previews.delete(input.previewId);
+        throw new Error("Mortgage import context changed after preview.");
+      }
+      return preview;
+    } finally {
+      finishPreviewRequest(input.previewId);
+    }
+  }
+
   function revealAttachmentIdentity(previewId: string): MortgageBankImportPreview {
     const currentTime = now().getTime();
     removeExpiredPreviews(currentTime);
     const stored = previews.get(previewId);
     if (stored === undefined) throw new Error("Mortgage import preview was not found or has expired.");
+    if (stored.preview.target.kind === "unassigned") {
+      throw new Error("Choose a loan and confirm its missing details before reviewing the attachment.");
+    }
     if (stored.databaseGeneration !== (options.getDatabaseGeneration?.() ?? 0)) {
       previews.delete(previewId);
       throw new Error("Mortgage import context changed after preview.");
@@ -1802,6 +1849,9 @@ export function createMortgageBankImportService(
     removeExpiredPreviews(currentTime);
     const stored = previews.get(previewId);
     if (stored === undefined) throw new Error("Mortgage import preview was not found or has expired.");
+    if (stored.preview.target.kind === "unassigned") {
+      throw new Error("Choose a loan and confirm its missing details before reviewing the attachment.");
+    }
     if (stored.databaseGeneration !== (options.getDatabaseGeneration?.() ?? 0)) {
       previews.delete(previewId);
       throw new Error("Mortgage import context changed after preview.");
@@ -1974,6 +2024,9 @@ export function createMortgageBankImportService(
     }
     const stored = previews.get(previewId);
     if (stored === undefined) throw new Error("Mortgage import preview was not found or has expired.");
+    if (stored.preview.target.kind === "unassigned") {
+      throw new Error("Choose a loan and confirm its missing details before accepting the import.");
+    }
     if (stored.databaseGeneration !== (options.getDatabaseGeneration?.() ?? 0)) {
       previews.delete(previewId);
       throw new Error("Mortgage import context changed after preview.");
@@ -2468,6 +2521,7 @@ export function createMortgageBankImportService(
     beginPreviewRequest,
     finishPreviewRequest,
     previewFiles,
+    assignTarget,
     revealAttachmentIdentity,
     confirmAttachmentPreview,
     acceptPreview,
