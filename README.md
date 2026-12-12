@@ -165,7 +165,7 @@ On each property, edit the household ownership share; on each loan, edit the hou
 In **Household** > **Data safety**, create a local backup, export ledger data, or restore a saved backup snapshot.
 Restore failures show a next step first, with wrapped technical diagnostics available on demand. A failed restore requires snapshot review again before another replacement attempt.
 If the backup was restored to disk but the app cannot reopen the ledger in the current session, ledger operations are blocked. Quit and reopen Budget before making changes; do not retry the restore in the blocked session.
-Version 9 backups missing a property ownership share or loan responsibility share are rejected rather than restoring an incorrect share. Older backups without these shares restore them as 100%.
+Current backups missing a property ownership share or loan responsibility share are rejected rather than restoring an incorrect share. Versions before 27 are not supported.
 
 If a restore or undo replaces the ledger while adding an account, confirming a recurring commitment, or importing exchange rates from CSV, the app rejects the pending write instead of applying it to the replacement ledger. Review the current data and start the action again.
 
@@ -267,9 +267,9 @@ budgeting. It:
 - `src/app/categoryManagementService.ts` resolves the current household for every operation, including after restore. It owns category identity/timestamp generation; category IPC handlers in `reviewLedgerChannels.ts` validate input and serialize writes through the shared ledger-operation coordinator.
 - Activity category management distinguishes failed writes from saved changes awaiting a catalog refresh. Retry reloads the catalog without repeating a committed write, preserves a newly edited create draft, and refreshes dependent views when recovery succeeds or the saved-change dialog is dismissed.
 
-New backups use version 25 and retain source-only loan changes, separately held mortgage evidence, explicit lender payment dates, and mortgage payment decisions without changing the active plan. Version 24 and earlier supported backups remain readable; older applications cannot restore version 25. Backups also require the category catalog, including custom names and timestamps, plus correction, same-merchant propagation, and import-operation history. Original import-undo baselines remain byte-identical, including split allocations: after restore, undo can remove unchanged imported transactions while protecting changed transactions and retaining completed undo outcomes. Malformed history or category references fail before replacement; rename never rewrites historical evidence or saved snapshot files.
+This release writes and restores **version 27** snapshots only. Versions 1-26 and newer formats are rejected before the active ledger is replaced. Backups retain source-only loan changes, separately held mortgage evidence, explicit lender payment dates, and mortgage payment decisions without changing the active plan. Backups also require the category catalog, including custom names and timestamps, plus correction, same-merchant propagation, and import-operation history. Original import-undo baselines remain byte-identical, including split allocations: after restore, undo can remove unchanged imported transactions while protecting changed transactions and retaining completed undo outcomes. Malformed history or category references fail before replacement; rename never rewrites historical evidence or saved snapshot files.
 
-Do not open a database containing lender payment dates with an older application: older versions can remove those dates during startup. Keep a version 25 backup before any downgrade and restore it with this version or newer.
+Snapshot versions and SQLite database generations are separate. This release requires SQLite generation 1 and a matching schema; it does not migrate an unmarked database. Keep the original file and use a separate database path if startup rejects it. For recovery, use an application release that explicitly supports the saved artifact's format. Do not open the active database with an older application or assume it can detect incompatibility without writing.
 
 Data safety also offers a separate versioned JSON export of loan records, balance history, loan changes, mortgage evidence and lifecycle history, and payment decisions. It includes retained parsed source context, not original bank HTML. It can contain sensitive financial information, excludes transactions, and is not a restorable full backup. Replacing an existing file requires confirmation; the replacement is staged and the destination is checked again before it is replaced. If a restore replaces the ledger, start the export again instead of reusing an earlier confirmation. The active database and its journal files cannot be export destinations. Replacements are serialized across app processes using the same ledger. The transaction CSV export remains separate.
 
@@ -277,7 +277,7 @@ A successful restore (including undo restore) clears unsaved property, loan, and
 
 Restore also clears unsaved recurring commitment edits and removes the previous schedule's actions until the restored schedule loads. Refreshing commitments without restoring keeps the current draft.
 
-Historical versions 1-12 remain readable with their existing capabilities; restoring them initializes default categories without inferring custom categories from old references or inventing missing undo evidence. Split allocations are validated against the household catalog rather than a fixed category list. Version 1 discards merchant rules; versions 2+ require them. Coverage/rates are required from version 3, properties from 4, loans from 6, holdings from 7, household shares from 9, and recurring collections from 10. Earlier absent registry collections normalize to empty arrays; pending observations remain optional. Snapshot and list queries deliberately retain their different ordering and household scopes, and financial data remains local.
+Split allocations are validated against the household catalog rather than a fixed category list. Snapshot and list queries deliberately retain their different ordering and household scopes, and financial data remains local.
 
 ## AI Oversight Snapshot
 
@@ -305,8 +305,9 @@ Historical versions 1-12 remain readable with their existing capabilities; resto
 ## Architecture at a glance
 
 Start with the [capability map](docs/capability-map.md) for product boundaries,
-record ownership, and dependencies. The diagram below is a generated technical
-overview.
+record ownership, and dependencies. The [architecture risk register](docs/architecture-risks.md)
+records the current handoff, evidence, and next investigation. The diagram below
+is a generated technical overview.
 
 [![Architecture diagram of danielesolbakk/budget](https://gitdiagram.com/danielesolbakk/budget/diagram.png)](https://gitdiagram.com/danielesolbakk/budget?utm_source=readme&utm_medium=picture)
 

@@ -9,6 +9,7 @@ Path-specific rules live in `.github/instructions/**/*.instructions.md`.
 
 - Keep changes small and local to the assigned issue.
 - Prefer the issue body, linked planning issue, and linked test issue as the primary task context.
+- For architecture-risk or recovery work, start with the dated handoff in [architecture risk register](docs/architecture-risks.md); verify its branch and issue states before resuming.
 - Before writing code, enforce blocker discipline from `.github/copilot-instructions.md` (open `Blocked by` issues and missing `Implementation Entry Points` are stop conditions). Check blocker states live; a closed prerequisite does not require an issue edit before starting.
 - Follow PR guardrails from `.github/copilot-instructions.md`: AC mapping, test evidence checkbox, and planning-validity checks.
 - Follow planning formatting and hierarchy rules from `.github/copilot-instructions.md` and issue templates.
