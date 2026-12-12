@@ -148,6 +148,9 @@ describe("mortgage reconciliation", () => {
       expect(dashboard.snapshot.mortgageCashEvents[0]?.cashScope).toMatchObject({
         accountIds: [second.id], status: "partial",
       });
+      expect(dashboard.snapshot.mortgageCashEvents[0]?.coverage).toMatchObject({
+        status: "partial", accountIds: [context.accountId],
+      });
       database.archiveAccount(second.id, "2026-06-05T00:00:00.000Z");
       expect(service.getPaymentScope(context)).toMatchObject({ requiresReconfirmation: true });
       expect(service.listCashEvents({ ...context, accountId: second.id })[0]?.cashScope.status).toBe("unknown");
