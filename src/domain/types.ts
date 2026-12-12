@@ -1084,7 +1084,7 @@ export interface RecurringCommitmentPaymentCandidate {
 export interface RecurringCommitmentScheduleOccurrence extends RecurringCommitmentOccurrence {
   description: string;
   dueStatus: "upcoming" | "due" | "past-due";
-  paymentStatus: "matched" | "unmatched";
+  paymentStatus: "matched" | "unmatched" | "currency-review";
   nativeAmountMinor: number | null;
   nativeCurrencyCode: CurrencyCode;
   nokAmountMinor: number | null;

@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -190,6 +191,149 @@ afterEach(() => {
 });
 
 describe("recurring commitments in backup snapshots", () => {
+  it("does not offer or link payments whose currency is unknown", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-recurring-unknown-currency-"));
+    const pending: PendingTransactionObservation = { ...pendingElectricity };
+    delete pending.currencyCode;
+    const ledger = openLedger(join(directory, "ledger.sqlite"), [pending]);
+    try {
+      const service = createService(ledger);
+      const bill = service.confirm(service.create(commitmentInput).id);
+      ledger.appendTransactions([{
+        id: "unknown-currency-payment",
+        householdId: household.id,
+        accountId: "account-nok",
+        bookedAtIso: "2026-03-31T12:00:00.000Z",
+        amountMinor: -12_900,
+        merchantRaw: "Synthetic household bill",
+        sourceType: "manual",
+      }]);
+
+      const schedule = service.getSchedule("2026-03-31T12:00:00.000Z");
+      expect(schedule.paymentCandidates.map((candidate) => candidate.id)).not.toContain("unknown-currency-payment");
+      expect(schedule.paymentCandidates.map((candidate) => candidate.id)).not.toContain(pending.id);
+      for (const source of [
+        { transactionId: "unknown-currency-payment" },
+        { pendingObservationId: pending.id },
+      ]) {
+        expect(() => service.linkPayment({
+          commitmentId: bill.id,
+          occurrenceDateIso: "2026-03-31",
+          ...source,
+        })).toThrow(/currency.*unknown/i);
+      }
+    } finally {
+      ledger.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("retains a legacy link but flags its unknown currency instead of declaring it paid", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-recurring-legacy-currency-"));
+    const databasePath = join(directory, "ledger.sqlite");
+    const ledger = openLedger(databasePath);
+    try {
+      const service = createService(ledger);
+      const bill = service.confirm(service.create(commitmentInput).id);
+      ledger.appendTransactions([{
+        id: "legacy-payment",
+        householdId: household.id,
+        accountId: "account-nok",
+        bookedAtIso: "2026-05-31T12:00:00.000Z",
+        amountMinor: -15_900,
+        merchantRaw: "Synthetic household bill",
+        currencyCode: "NOK",
+        sourceType: "manual",
+      }, {
+        id: "legacy-april",
+        householdId: household.id,
+        accountId: "account-nok",
+        bookedAtIso: "2026-04-30T12:00:00.000Z",
+        amountMinor: -17_900,
+        merchantRaw: "Synthetic household bill",
+        currencyCode: "NOK",
+        sourceType: "manual",
+      }, {
+        id: "legacy-may",
+        householdId: household.id,
+        accountId: "account-nok",
+        bookedAtIso: "2026-03-31T12:00:00.000Z",
+        amountMinor: -12_900,
+        merchantRaw: "Synthetic household bill",
+        currencyCode: "NOK",
+        sourceType: "manual",
+      }]);
+      service.linkPayment({
+        commitmentId: bill.id,
+        occurrenceDateIso: "2026-05-31",
+        transactionId: "legacy-payment",
+      });
+      for (const [date, id] of [
+        ["2026-04-30", "legacy-april"],
+        ["2026-03-31", "legacy-may"],
+      ]) {
+        service.linkPayment({
+          commitmentId: bill.id,
+          occurrenceDateIso: date!,
+          transactionId: id!,
+        });
+      }
+      expect(service.getSchedule("2026-05-31T12:00:00.000Z").priceChanges).toHaveLength(1);
+      const raw = new DatabaseSync(databasePath);
+      try {
+        raw.prepare("UPDATE transactions SET currency_code = NULL WHERE id = ?").run("legacy-payment");
+      } finally {
+        raw.close();
+      }
+
+      const schedule = service.getSchedule("2026-03-31T12:00:00.000Z");
+      expect(schedule.occurrences.find((item) => item.dueDateIso === "2026-05-31")).toMatchObject({
+        paymentStatus: "currency-review",
+        linkedTransactionId: "legacy-payment",
+      });
+      expect(schedule.priceChanges).toEqual([]);
+      expect(schedule.paymentCandidates).not.toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: "legacy-payment" }),
+      ]));
+      const snapshotPath = join(directory, "legacy-backup.json");
+      createBackupSnapshot({
+        ...ledger.loadLedgerSnapshotData(),
+        outputPath: snapshotPath,
+        createdAtIso: "2026-03-31T12:00:00.000Z",
+      });
+      const restored = restoreBackupSnapshot({ snapshotPath });
+      const restoredLedger = openLedger(join(directory, "restored.sqlite"));
+      try {
+        restoredLedger.replaceLedgerSnapshotData(restored);
+        expect(createService(restoredLedger).getSchedule("2026-03-31T12:00:00.000Z")
+          .occurrences.find((item) => item.dueDateIso === "2026-05-31")).toMatchObject({
+            paymentStatus: "currency-review",
+            linkedTransactionId: "legacy-payment",
+          });
+      } finally {
+        restoredLedger.close();
+      }
+      const correction = new DatabaseSync(databasePath);
+      try {
+        correction.prepare("UPDATE transactions SET currency_code = ? WHERE id = ?")
+          .run("EUR", "legacy-payment");
+        expect(service.getSchedule("2026-05-31T12:00:00.000Z")
+          .occurrences.find((item) => item.dueDateIso === "2026-05-31")?.paymentStatus)
+          .toBe("currency-review");
+        correction.prepare("UPDATE transactions SET currency_code = ? WHERE id = ?")
+          .run("NOK", "legacy-payment");
+        const corrected = service.getSchedule("2026-05-31T12:00:00.000Z");
+        expect(corrected.occurrences.find((item) => item.dueDateIso === "2026-05-31")?.paymentStatus)
+          .toBe("matched");
+        expect(corrected.priceChanges).toHaveLength(1);
+      } finally {
+        correction.close();
+      }
+    } finally {
+      ledger.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
   it("persists a confirmed commitment and its decision across restart and backup restore", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-recurring-persistence-"));
     const sourcePath = join(directory, "source.sqlite");

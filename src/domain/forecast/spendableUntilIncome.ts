@@ -428,6 +428,18 @@ export function calculateSpendableUntilIncome(
 
   for (const commitment of input.commitments) {
     if (
+      commitment.dueDateIso >= input.evaluatedAtIso.slice(0, 10) &&
+      commitment.dueDateIso < input.nextIncomeDateIso &&
+      commitment.paymentStatus === "currency-review"
+    ) {
+      return incomplete({
+        code: "unknown-currency",
+        message: `The currency of the linked payment for ${commitment.description} needs review.`,
+        commitmentId: commitment.commitmentId,
+        dateIso: commitment.dueDateIso,
+      });
+    }
+    if (
       commitment.dueDateIso < input.evaluatedAtIso.slice(0, 10) ||
       commitment.dueDateIso >= input.nextIncomeDateIso ||
       commitment.paymentStatus === "matched"
