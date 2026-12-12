@@ -193,7 +193,10 @@ export function findMortgagePaymentGroupReviews(
     ...state.unavailableObligationIds,
     ...exactMatches.map((match) => match.obligationId),
   ]);
-  const unavailableTransactions = new Set(state.unavailableTransactionIds);
+  const unavailableTransactions = new Set([
+    ...state.unavailableTransactionIds,
+    ...exactMatches.map((match) => match.transactionId),
+  ]);
   const rejectedPairs = new Set(state.rejectedPairs.map((pair) =>
     JSON.stringify([pair.obligationId, pair.transactionId])
   ));
