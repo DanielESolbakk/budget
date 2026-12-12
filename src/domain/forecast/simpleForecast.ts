@@ -3,6 +3,24 @@ import type { ForecastEntry, ForecastMethod, ForecastResult, MonthlyTotal } from
 
 const MOVING_AVERAGE_WINDOW = 3;
 
+export function getForecastHistoryWindow(history: readonly MonthlyTotal[]): MonthlyTotal[] {
+  return history.slice(-MOVING_AVERAGE_WINDOW);
+}
+
+export function getForecastMonths(
+  history: readonly MonthlyTotal[],
+  periods = 3,
+  fallbackStartYearMonth?: string
+): string[] {
+  const months: string[] = [];
+  let cursor = history.at(-1)?.yearMonth;
+  for (let index = 0; index < periods; index += 1) {
+    cursor = cursor === undefined ? fallbackStartYearMonth ?? currentYearMonth() : addOneMonth(cursor);
+    months.push(cursor);
+  }
+  return months;
+}
+
 /**
  * Computes a deterministic near-term forecast using a 3-month simple moving
  * average of historical monthly totals.
@@ -26,33 +44,21 @@ export function simpleForecast(
   periods = 3,
   fallbackStartYearMonth?: string
 ): ForecastResult {
+  const months = getForecastMonths(history, periods, fallbackStartYearMonth);
   if (history.length === 0) {
-    const startMonth = fallbackStartYearMonth ?? currentYearMonth();
-    const entries: ForecastEntry[] = [];
-    let cursor = startMonth;
-    for (let i = 0; i < periods; i++) {
-      if (i > 0) {
-        cursor = addOneMonth(cursor);
-      }
-      entries.push({ yearMonth: cursor, projectedMinor: 0, method: "fallback-zero" });
-    }
+    const entries: ForecastEntry[] = months.map((yearMonth) => ({
+      yearMonth, projectedMinor: 0, method: "fallback-zero",
+    }));
     return { entries, usedFallback: true };
   }
 
-  const window = history.slice(-MOVING_AVERAGE_WINDOW);
+  const window = getForecastHistoryWindow(history);
   const average = Math.round(
     window.reduce((sum, m) => sum + m.totalMinor, 0) / window.length
   );
   const method: ForecastMethod = "moving-average-3m";
 
-  // history.length > 0 is guaranteed by the early-return guard above.
-  const lastYearMonth = history[history.length - 1]!.yearMonth;
-  const entries: ForecastEntry[] = [];
-  let cursor = lastYearMonth;
-  for (let i = 0; i < periods; i++) {
-    cursor = addOneMonth(cursor);
-    entries.push({ yearMonth: cursor, projectedMinor: average, method });
-  }
+  const entries: ForecastEntry[] = months.map((yearMonth) => ({ yearMonth, projectedMinor: average, method }));
 
   return { entries, usedFallback: false };
 }

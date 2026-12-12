@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { runMortgageAssociationBenchmark } from "../../src/tooling/performance/runMortgageAssociationBenchmark.js";
 
+// This covers fixture setup and cleanup, not just the timed association workflow.
+const benchmarkTestTimeoutMs = 15_000;
+
 describe("mortgage association benchmark", () => {
   it("measures a correct 10K synthetic Norwegian mortgage association run", async () => {
     const result = await runMortgageAssociationBenchmark();
@@ -21,7 +24,7 @@ describe("mortgage association benchmark", () => {
       confirmedAssociationCount: 24,
       linkedAssociationCount: 24,
       allConfirmedLinksUseExpectedSyntheticTransactions: true,
-    });
+      });
     expect(result.metrics.timings.databaseSeedMs).toBeGreaterThanOrEqual(0);
     expect(result.metrics.timings.evidenceImportMs).toBeGreaterThanOrEqual(0);
     expect(result.metrics.timings.initialPreviewMs).toBeGreaterThanOrEqual(0);
@@ -35,7 +38,7 @@ describe("mortgage association benchmark", () => {
     expect(output).not.toContain("synthetic-household");
     expect(output).not.toContain("Fjordbank");
     expect(output).not.toMatch(/[A-Z]:\\/i);
-  });
+  }, benchmarkTestTimeoutMs);
 
   it("rejects a target account transaction count below 10,000", async () => {
     await expect(runMortgageAssociationBenchmark({

@@ -1,22 +1,63 @@
-# Budget Planner PRD
+# Budget Product Requirements
 
 ## Overview
 
-Budget Planner is a Windows-first desktop application for a household user managing multiple accounts on one machine. The product imports standalone text statements, binary bank statement PDFs, CSV exports, and manual entries, then organizes transactions with deterministic categorization rules and human review workflows.
+**Budget** is the product name for a Windows-first, local-first
+household-finance suite used by one household user managing multiple accounts on
+one machine. Budgeting is the primary entry point: the product imports standalone
+text statements, binary bank statement PDFs, CSV exports, and manual entries,
+then organizes transactions with deterministic categorization rules and human
+review workflows.
 
-The first milestone prioritizes reliable import, understandable categorization, searchable review, monthly dashboards, monthly category targets, simple forecasting, and backup and export.
+The suite architecture also accommodates manual asset and liability records,
+valuation history, and mortgage evidence and reconciliation. These capabilities
+retain separate domain ownership and truth semantics rather than becoming
+variations of a ledger transaction.
+
+The first milestone prioritizes reliable import, understandable categorization,
+searchable review, monthly dashboards, monthly category targets, simple
+forecasting, and backup and export. Product identity does not make every suite
+capability part of one release. Feature, Story/Enabler, and Test planning still
+determine approval, dependencies, assignment readiness, and release inclusion.
 
 ## Problem Statement
 
-The user needs a modern local desktop tool to understand income and expenses without depending on bank APIs, cloud processing, or third-party budgeting services. Existing budgeting tools often assume online sync, cloud storage, or opaque categorization. This product must keep financial transaction content on-device by default and still provide useful automation and review workflows.
+The user needs a modern local desktop tool to understand monthly income,
+expenses, targets, household obligations, and relevant asset context without
+depending on bank APIs, cloud processing, or third-party budgeting services.
+Existing budgeting tools often assume online sync, cloud storage, or opaque
+categorization. This product must keep financial content on-device by default
+and provide useful automation and review workflows without collapsing its
+different sources of truth into one ledger model.
 
 ## Target User
 
 - One local household user managing multiple accounts
 - Comfortable importing statements manually
 - Runs on Windows 11 Home or Pro, version 25H2 or newer. The owner-selected mortgage performance reference is a Windows 11 25H2 PC with an Intel Core i7-13700F (16 cores, 24 logical processors) and 32 GiB RAM. For `npm run benchmark:mortgage-association` on that reference, the owner-approved limits are 5 seconds for the association workflow and 512 MiB whole-process peak RSS. Measurements on it do not establish performance on smaller devices.
-- Needs clear monthly overviews, category tracking, and forecast visibility
+- Needs clear monthly overviews, category tracking, forecast visibility, and
+  source-aware context for assets and liabilities
 - Values privacy, local control, and understandable categorization logic
+
+## Product Charter
+
+- **Primary job:** help one household understand cashflow, category targets,
+  and near-term planning from a local, reviewable transaction ledger.
+- **Suite job:** support household net worth through asset and liability records,
+  dated valuations, and mortgage evidence without weakening the ledger's
+  provenance rules. Net-worth forecasting and offline value refresh require
+  separate approval and readiness; neither is a first-release commitment.
+- **Brand:** Budget remains the product name; "household-finance suite"
+  describes its scope rather than a rename.
+- **Deployment:** one local desktop user on one machine, with no baseline cloud
+  dependency.
+- **Release governance:** a capability's appearance in this charter or the
+  architecture does not establish delivery readiness. The approved work
+  hierarchy and Definition of Ready/Done continue to control release scope.
+
+The accepted
+[household finance suite and truth-boundary decision](adr-003-household-finance-suite-boundaries.md)
+defines the capability and record-authority rules used by this PRD.
 
 ## Goals
 
@@ -28,6 +69,9 @@ The user needs a modern local desktop tool to understand income and expenses wit
 - Support monthly category targets and simple forward-looking forecasts
 - Keep financial transaction content local by default
 - Provide backup and export without vendor lock-in
+- Keep booked transactions, projected bank evidence, manually entered
+  valuations, and calculated forecasts distinguishable in storage, workflows,
+  UI, backup, and export
 
 ## Non-Goals For First Milestone
 
@@ -60,7 +104,11 @@ The user needs a modern local desktop tool to understand income and expenses wit
   learning and validated allocation splitting
 - Monthly category targets
 - Simple forward cashflow projection
+- User-entered household asset and liability records with dated, append-only
+  valuation or balance history
 - Local, user-initiated import of saved Rogaland mortgage details and repayment-plan HTML as bank evidence
+- Mortgage payment reconciliation that keeps booked transactions authoritative
+  and source evidence explainable
 - Currency-aware financial amounts and clean-slate storage under F1.3
 - Backup and export workflows
 
@@ -71,6 +119,12 @@ The user needs a modern local desktop tool to understand income and expenses wit
 - Cloud-hosted intelligence over transaction content
 - Raw scanned receipt OCR as a first-milestone requirement
 - Business bookkeeping and accounting compliance workflows
+- Automatic bank synchronization, live market-data refresh, investment advice,
+  legal ownership determinations, or tax advice
+- Treating a forecast, bank repayment plan, or valuation snapshot as a booked
+  transaction or actual balance
+- Assuming that a roadmap capability is release-committed because the suite
+  architecture can accommodate it
 
 ## Core User Flows
 
@@ -102,6 +156,23 @@ The user needs a modern local desktop tool to understand income and expenses wit
 - Imported schedules remain projected bank evidence, never transactions or actual debt checkpoints. Unknown actual balances, source dates, and loan terms remain unknown.
 - Existing manual corrections and user-owned loan associations are preserved. Conflicts show both values and provenance and do not overwrite disputed fields.
 - Import preview distinguishes source-as-of dates from import time and shows coverage, limitations, and source-linked checkpoints before revision-checked acceptance.
+
+### Truth And Lifecycle Boundaries
+
+- A transaction is booked or manually entered financial activity associated
+  with the ledger and its import or correction provenance.
+- Bank repayment-plan rows are projected evidence with a bank-plan version and
+  source date; they never create ledger transactions or actual debt balances.
+- A mortgage payment decision associates evidence with reviewed transaction
+  activity without rewriting either source.
+- A valuation snapshot is a user-entered amount and effective date for an asset;
+  it is not a live quote, transaction, or legal ownership record.
+- A budget target is a user-set planning input compared with actuals.
+  A calculated forecast is derived from records and assumptions. Neither
+  represents booked activity or an actual balance.
+- A backup snapshot preserves each record type and its relationships. A
+  restored view must rehydrate runtime state from the same authoritative
+  ledger, not continue using pre-restore values.
 
 ### Categorization
 
@@ -167,7 +238,8 @@ The user needs a modern local desktop tool to understand income and expenses wit
 
 ## Dependencies
 
-- Architecture decision record for Electron, React, TypeScript, and SQLite
+- Architecture decision records for Electron, React, TypeScript, and SQLite and
+  for suite domain/truth boundaries
 - Domain glossary using the locked repository vocabulary
 - Sample sanitized digital text PDFs and CSV fixtures
 - CI and PR enforcement already added in `.github/`

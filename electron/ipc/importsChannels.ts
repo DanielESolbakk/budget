@@ -67,6 +67,27 @@ export function registerImportsChannels({
   | "accountBelongsToHousehold"
   | "applyRuntimeLedgerSnapshot"
 >): void {
+  type AppendImport = typeof localLedgerDatabase.appendImportJobAndTransactions;
+
+  function runClaimedStatementImport<T>(previewId: string, run: (append: AppendImport) => T): T {
+    let committed = false;
+    try {
+      return run((...args) => {
+        const insertedCount = localLedgerDatabase.appendImportJobAndTransactions(...args);
+        committed = true;
+        importPreviewRegistry.complete(previewId);
+        return insertedCount;
+      });
+    } catch (error) {
+      if (!committed) throw error;
+      throw new Error(
+        "The import was saved, but its result could not be prepared. Check Import history before importing again.",
+        { cause: error },
+      );
+    } finally {
+      if (!committed) importPreviewRegistry.release(previewId);
+    }
+  }
 
   ipcMain.handle("import:preflight:cancel", (event, requestId: unknown): boolean => {
     assertTrustedRenderer(event);
@@ -298,15 +319,14 @@ export function registerImportsChannels({
         throw error;
       }
 
-      const csvText = decodeCsvBytes(csvBytes);
-      const rows = parseRogalandCsvText(csvText);
-      const canonicalPath = process.platform === "win32" ? resolve(request.filePath).toLowerCase() : resolve(request.filePath);
-      const importJobId = `import-csv-${randomUUID()}`;
-      const now = new Date().toISOString();
-      const sourceIdentity = digestImportBytes(csvBytes);
-
-      try {
-        const response = runCsvImportWorkflow({
+      return runClaimedStatementImport(parsedInput.previewId!, (appendImportJobAndTransactions) => {
+        const csvText = decodeCsvBytes(csvBytes);
+        const rows = parseRogalandCsvText(csvText);
+        const canonicalPath = process.platform === "win32" ? resolve(request.filePath).toLowerCase() : resolve(request.filePath);
+        const importJobId = `import-csv-${randomUUID()}`;
+        const now = new Date().toISOString();
+        const sourceIdentity = digestImportBytes(csvBytes);
+        return runCsvImportWorkflow({
           ...request,
           rows,
           importJobId,
@@ -319,19 +339,10 @@ export function registerImportsChannels({
           categoryRules: learnedCategoryRules,
           loadLedgerSnapshotData: localLedgerDatabase.loadLedgerSnapshotData,
           getImportedTransactionsForSource: localLedgerDatabase.getImportedTransactionsForSource,
-          appendImportJobAndTransactions: localLedgerDatabase.appendImportJobAndTransactions,
+          appendImportJobAndTransactions,
           getTransactionsForImportJob: localLedgerDatabase.getTransactionsForImportJob,
         });
-        if (response.ok) {
-          importPreviewRegistry.complete(parsedInput.previewId!);
-        } else {
-          importPreviewRegistry.release(parsedInput.previewId!);
-        }
-        return response;
-      } catch (error) {
-        importPreviewRegistry.release(parsedInput.previewId!);
-        throw error;
-      }
+      });
       });
     }
   );
@@ -511,9 +522,8 @@ export function registerImportsChannels({
       const importJobId = `import-pdf-${randomUUID()}`;
       const now = new Date().toISOString();
 
-      let response: PdfImportResponse;
-      try {
-        response = runPdfImportWorkflow({
+      return runClaimedStatementImport(parsedInput.previewId!, (appendImportJobAndTransactions) =>
+        runPdfImportWorkflow({
           pdfText,
           sourceDocument,
           filePath: request.filePath,
@@ -534,18 +544,9 @@ export function registerImportsChannels({
           getAccountCurrencyCode: (accountId) =>
             localLedgerDatabase.getAccountsForHousehold(householdId)
               .find((account) => account.id === accountId)?.currencyCode,
-          appendImportJobAndTransactions: localLedgerDatabase.appendImportJobAndTransactions,
-        });
-      } catch (error) {
-        importPreviewRegistry.release(parsedInput.previewId!);
-        throw error;
-      }
-      if (response.ok) {
-        importPreviewRegistry.complete(parsedInput.previewId!);
-      } else {
-        importPreviewRegistry.release(parsedInput.previewId!);
-      }
-      return response;
+          appendImportJobAndTransactions,
+        })
+      );
       });
     }
   );

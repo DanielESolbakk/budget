@@ -24,6 +24,7 @@ import type {
   CategoryBreakdown,
   CurrencyCode,
   ExchangeRate,
+  ForecastResult,
   HoldingRecord,
   HoldingValuationSnapshot,
   LoanBalanceSnapshot,
@@ -65,7 +66,13 @@ export interface DashboardInput {
   fallbackStartYearMonth?: string;
 }
 
-export interface DashboardData extends MonthSeries {
+type AvailableDashboardForecast = ForecastResult & { state: "available" };
+
+export type DashboardForecast = AvailableDashboardForecast |
+  { state: "incomplete"; missingRateMonths: string[] };
+
+export interface DashboardData extends Omit<MonthSeries, "forecast"> {
+  forecast: DashboardForecast;
   incompleteCurrencyMonths?: string[];
 }
 
@@ -365,10 +372,10 @@ export function queryTargetVsActualCategoryRows(
  * a deterministic forecast.  Existing totals are passed through unchanged so
  * that adding forecast output cannot break existing totals or category flows.
  */
-export function buildDashboardData(input: DashboardInput): DashboardData {
+export function buildDashboardData(input: DashboardInput): MonthSeries & { forecast: AvailableDashboardForecast } {
   const { monthlyTotals, forecastPeriods, fallbackStartYearMonth } = input;
   const forecast = simpleForecast(monthlyTotals, forecastPeriods, fallbackStartYearMonth);
-  return { monthlyTotals, forecast };
+  return { monthlyTotals, forecast: { state: "available", ...forecast } };
 }
 
 /**

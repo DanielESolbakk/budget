@@ -153,7 +153,7 @@ export function resolveRendererBudgetApi(
       rename: desktopOnlyAction,
     },
     forecast: {
-      getEntries: desktopOnlyAction,
+      getResult: desktopOnlyAction,
     },
     spendableCash: {
       getEstimate: desktopOnlyAction,

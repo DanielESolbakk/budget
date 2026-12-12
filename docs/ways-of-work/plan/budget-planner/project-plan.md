@@ -1,8 +1,32 @@
-# Budget Planner Project Plan
+# Budget Project Plan
 
 ## Project Overview
 
-Budget Planner is a local-first desktop budget application for one household user managing multiple accounts. The project aims to deliver trustworthy transaction import, deterministic categorization, reviewable automation, and privacy-preserving budgeting workflows.
+**Budget** is a local-first desktop household-finance suite for one household
+user managing multiple accounts. Budgeting is the primary product workflow. The
+suite also has governed domains for household assets and liabilities, mortgage
+evidence and reconciliation, and data safety.
+
+The project aims to deliver trustworthy transaction import, deterministic
+categorization, reviewable automation, and privacy-preserving planning while
+preserving the distinction between booked transactions, bank projections,
+manually entered valuations, and calculated forecasts.
+
+## Product And Release Boundary
+
+- The product charter names the whole suite; it does not promise that all suite
+  capabilities ship in one milestone.
+- The current core slice owns transaction import, ledger review, categorization,
+  budgeting, simple forecasting, backup, and export.
+- Manual asset/liability records and mortgage evidence are separate suite
+  domains under the household-net-worth epic. Their Features and Stories control
+  delivery readiness and release inclusion.
+- Net-worth forecasts, offline refresh, and future intelligent automation remain
+  separately planned capabilities; the suite charter does not bring them into
+  the current release without their own approval and readiness evidence.
+- No capability may convert projected bank evidence, manually recorded
+  valuations, or calculated forecasts into ledger transactions or actual
+  balances.
 
 ## Feature Summary
 
@@ -12,6 +36,8 @@ Budget Planner is a local-first desktop budget application for one household use
 - Inline transaction category editing with optional local merchant learning
   and category splitting; see S3.3.2 (#598) and Tests #599-#601
 - Monthly dashboards, budget targets, and simple forecasting
+- Manual asset, liability, property, loan, and holding records with append-only
+  valuation or change history
 - Mortgage repayment scenarios and local Rogaland bank-evidence import, beginning with F9.2 (#264), Story #539, and Tests #541, #543, and #544
 - Local backup and export
 - F1.3 native-currency precision across financial workflows with clean-slate storage
@@ -46,6 +72,8 @@ Budget Planner is a local-first desktop budget application for one household use
 | Forecast scope creep | Medium | Keep first release to simple forward projections only |
 | Untrusted mortgage HTML or projected/actual confusion | High | Parse saved pages inertly, preserve unknowns and provenance, and keep bank projections separate from ledger and actual balances |
 | Old fixed-scale data is silently reinterpreted or new-scale consumers disagree | High | Reject incompatible old formats without modifying files; version new storage and test backup, repeat imports and all downstream consumers |
+| Product scope expands without a matching release boundary | High | Treat the suite charter as domain coverage, then require Feature/Story readiness and explicit release inclusion for delivery |
+| Projected, recorded, and booked values are presented as the same truth | High | Preserve typed source records and provenance; test domain boundaries through persistence, backup, reports, and UI |
 
 ## Work Item Hierarchy
 
@@ -126,7 +154,9 @@ graph TD
 
 ### Epic: Household net worth (#251)
 
-- F9.1 (#267) owns the manual asset and liability registry.
+- F9.1 (#267) owns the manual asset and liability registry. Valuations and
+  balance records remain user-recorded snapshots, not transactions or live
+  market data.
 - F9.2 (#264) remains the owner of mortgage evidence and repayment scenarios. Its first bank-import slice is #539; later refresh, reconciliation, calculator, and reporting Stories retain their existing owners.
 - #539 imports verified saved Rogaland HTML into an existing or explicitly incomplete loan. Tests #541, #543, and #544 own Unit, Integration, and Playwright verification respectively.
 - Household forecast and monthly reporting consumers remain with their existing Feature/Story owners; mortgage import does not absorb those responsibilities.

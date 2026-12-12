@@ -6,6 +6,8 @@ import { dirname, join } from "node:path";
 import { _electron as electron } from "@playwright/test";
 import { test, expect } from "./fixtures/electron.js";
 import { AppShellPage } from "./pom/AppShellPage.js";
+import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
+import { PropertyRegistryPage } from "./pom/PropertyRegistryPage.js";
 import { RecoveryPage } from "./pom/RecoveryPage.js";
 import { buildBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
@@ -63,6 +65,127 @@ function loadPersistedSnapshot(dbPath: string) {
 }
 
 test.describe("Recovery and portability renderer workflows", () => {
+  test("Settings reloads the rate book and discards the old monthly report after restore", async ({
+    appShell, recovery, window, databasePath,
+  }) => {
+    async function restoreRates(marker: string, rateNokPerUnit: string): Promise<void> {
+      const path = join(dirname(databasePath), `${marker}.json`);
+      writeFileSync(path, JSON.stringify(buildBackupSnapshot({
+        household: { id: "sample-hh", name: marker, createdAtIso: "2026-01-01T00:00:00Z" },
+        accounts: [{ id: "audit-eur", householdId: "sample-hh", name: "Synthetic EUR", currencyCode: "EUR" }],
+        transactions: [{
+          id: "audit-tx", householdId: "sample-hh", accountId: "audit-eur", bookedAtIso: "2026-05-20T10:00:00Z",
+          amountMinor: 10_000, merchantRaw: `${marker} income`, currencyCode: "EUR",
+        }],
+        importJobs: [], monthlyCategoryTargets: [],
+        exchangeRates: [{
+          id: "audit-rate", currencyCode: "EUR", rateNokPerUnit, effectiveDate: "2026-05-01",
+          kind: "dated", source: `${marker} rate`, provenance: "manual",
+        }],
+      })), "utf8");
+      await appShell.openWorkspace("Data safety");
+      await recovery.restorePathInput.fill(path);
+      await recovery.reviewSnapshotButton.click();
+      window.once("dialog", dialog => dialog.accept());
+      await recovery.restoreButton.click();
+      await expect(recovery.restoreSuccess).toContainText("1 transaction restored");
+      await expect.poll(() => window.evaluate(() => globalThis.window.budgetApi.exchangeRates.list("EUR")))
+        .toEqual([expect.objectContaining({ source: `${marker} rate`, rateNokPerUnit })]);
+    }
+
+    await restoreRates("Original synthetic", "11.50");
+    await appShell.openWorkspace("Settings");
+    const rates = window.getByRole("region", { name: "Settings workspace" })
+      .getByRole("region", { name: "Exchange rates", exact: true }).last();
+    const rateBook = rates.getByRole("button", { name: "Rate book", exact: true });
+    const table = rates.getByRole("table", { name: "Saved local exchange rates" });
+    await expect(table).toContainText("Original synthetic rate");
+    await rates.getByRole("button", { name: "Monthly report", exact: true }).click();
+    const month = rates.getByLabel("Report month");
+    const load = rates.getByRole("button", { name: "Load converted report" });
+    const report = rates.getByRole("region", { name: "Converted monthly report" });
+    await month.fill("2026-05");
+    await load.click();
+    await expect(report).toContainText("NOK 1 150,00");
+    await restoreRates("Replacement synthetic", "17.25");
+    await appShell.openWorkspace("Settings");
+    await rates.getByRole("button", { name: "Monthly report", exact: true }).click();
+    await expect.soft(report.getByRole("group", { name: "Original synthetic income" })).not.toBeVisible();
+    await month.fill("2026-05");
+    await load.click();
+    await expect(report.getByRole("group", { name: "Replacement synthetic income" })).toContainText("NOK 1 725,00");
+    await rateBook.click();
+    await expect(table.getByRole("row", { name: /EUR.*17\.25.*Replacement synthetic rate/ })).toBeVisible();
+    await expect(table).not.toContainText("Original synthetic rate");
+  });
+
+  test("registry drafts survive ordinary refresh but are reset for restored records with the same IDs", async ({
+    appShell, recovery, window, databasePath,
+  }) => {
+    const registry = new PropertyRegistryPage(window);
+    const loans = new LoanRegistryPage(window);
+    const holdingForm = (label: string) => window.getByRole("form", { name: `Add valuation for ${label}`, exact: true });
+    await window.evaluate(async () => {
+      const { holdingRegistry, loanRegistry } = globalThis.window.budgetApi;
+      await holdingRegistry.create({ label: "Original Audit Holding", quantity: 1, costBasisMinor: 5_000, currencyCode: "NOK" });
+      await loanRegistry.create({
+        label: "Original Audit Loan", principalMinor: 5_000_000, annualInterestRateBasisPoints: 450,
+        termMonths: 240, paymentAmountMinor: 60_000, paymentFrequency: "monthly", currencyCode: "NOK",
+      });
+    });
+    await appShell.openWorkspace("Investments");
+    const originalHolding = holdingForm("Original Audit Holding");
+    await originalHolding.getByLabel("Effective date").fill("2026-06-01");
+    await originalHolding.getByLabel("Amount", { exact: true }).fill("12500");
+    await appShell.openWorkspace("Loans");
+    await loans.selectLoan("Original Audit Loan");
+    await loans.balanceDateInput("Original Audit Loan").fill("2026-06-01");
+    await loans.balanceAmountInput("Original Audit Loan").fill("12500");
+    await appShell.openWorkspace("Properties");
+    await registry.addProperty("Original Audit Property");
+    await registry.openValuationForm("Original Audit Property");
+    await registry.effectiveDateInput("Original Audit Property").fill("2026-06-01");
+    await registry.amountInput("Original Audit Property").fill("12500");
+
+    await appShell.openWorkspace("Settings");
+    const rates = window.getByRole("region", { name: "Settings workspace" })
+      .getByRole("region", { name: "Exchange rates", exact: true }).last();
+    await rates.getByLabel("Rate NOK per 1 unit").fill("11.50");
+    await rates.getByLabel("Rate effective date").fill("2026-05-01");
+    await rates.getByLabel("Rate source").fill("Synthetic refresh rate");
+    await rates.getByRole("button", { name: "Save local exchange rate" }).click();
+    await expect(rates.getByRole("table", { name: "Saved local exchange rates" })).toContainText("Synthetic refresh rate");
+    await appShell.openWorkspace("Properties");
+    await expect(registry.amountInput("Original Audit Property")).toHaveValue("12500");
+
+    const snapshot = loadPersistedSnapshot(databasePath);
+    const snapshotPath = join(dirname(databasePath), "restore-property.json");
+    writeFileSync(snapshotPath, JSON.stringify(buildBackupSnapshot({
+      ...snapshot,
+      properties: (snapshot.properties ?? []).map(property => ({ ...property, label: "Replacement Audit Property" })),
+      holdings: (snapshot.holdings ?? []).map(holding => ({ ...holding, label: "Replacement Audit Holding", quantity: 10 })),
+      loanRecords: (snapshot.loanRecords ?? []).map(loan => ({ ...loan, label: "Replacement Audit Loan", principalMinor: 9_000_000 })),
+    })));
+    await appShell.openWorkspace("Data safety");
+    await recovery.restorePathInput.fill(snapshotPath);
+    await recovery.reviewSnapshotButton.click();
+    window.once("dialog", dialog => dialog.accept());
+    await recovery.restoreButton.click();
+    await expect(recovery.restoreSuccess).toBeVisible();
+    await appShell.openWorkspace("Properties");
+    await registry.selectProperty("Replacement Audit Property");
+    await expect.soft(registry.valuationForm("Replacement Audit Property")).toBeHidden();
+    await registry.openValuationForm("Replacement Audit Property");
+    await expect.soft(registry.amountInput("Replacement Audit Property")).toHaveValue("");
+    await appShell.openWorkspace("Investments");
+    const replacementHolding = holdingForm("Replacement Audit Holding");
+    await expect(replacementHolding).toBeVisible();
+    await expect.soft(replacementHolding.getByLabel("Amount", { exact: true })).toHaveValue("");
+    await appShell.openWorkspace("Loans");
+    await loans.selectLoan("Replacement Audit Loan");
+    await expect(loans.balanceAmountInput("Replacement Audit Loan")).toHaveValue("");
+  });
+
   test.describe("backup save-dialog selected result", () => {
     test.use({ backupOutputDialogBehavior: "selected" });
 
@@ -845,6 +968,44 @@ test.describe("Recovery and portability renderer workflows", () => {
       await appShell.openWorkspace("Review");
       await dashboard.selectMonth("2026-05");
       await expect(dashboard.categoryBreakdownSection).toContainText("Groceries & food");
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("tells the user to reopen Budget when a committed restore cannot refresh", async ({
+    recovery,
+    electronApp,
+    window,
+  }) => {
+    const tempDir = mkdtempSync(join(tmpdir(), "budget-restore-restart-"));
+    const snapshotPath = join(tempDir, "restore.json");
+    try {
+      writeFileSync(snapshotPath, JSON.stringify(buildBackupSnapshot(LEDGER_READ_SEED)), "utf8");
+      await recovery.restorePathInput.fill(snapshotPath);
+      await recovery.reviewSnapshotButton.click();
+      await expect(recovery.restoreButton).toBeEnabled();
+
+      await electronApp.evaluate(({ ipcMain }) => {
+        const handlers: unknown = Reflect.get(ipcMain, "_invokeHandlers");
+        const original: unknown = handlers instanceof Map ? handlers.get("backup:restore") : undefined;
+        if (typeof original !== "function") throw new Error("Restore IPC handler is unavailable.");
+        ipcMain.removeHandler("backup:restore");
+        ipcMain.handle("backup:restore", async (event, input: unknown) => {
+          await Reflect.apply(original, ipcMain, [event, input]);
+          throw new Error(
+            "The backup was written to disk, but the app could not reload it. Quit and reopen Budget before making changes."
+          );
+        });
+      });
+
+      window.once("dialog", (dialog) => dialog.accept());
+      await recovery.restoreButton.click();
+      await expect(recovery.restoreError.getByText("Backup restored to disk.", { exact: true })).toBeVisible();
+      await expect(recovery.restoreError.getByText("Quit and reopen Budget before making changes.", {
+        exact: true,
+      })).toBeVisible();
+      await expect(recovery.reviewSnapshotButton).toBeDisabled();
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

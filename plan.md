@@ -1,10 +1,28 @@
-# Plan: Local Budget Planner
+# Plan: Local Household Finance Suite
 
-Build a Windows-first, local-first household budgeting desktop app using Electron, React, TypeScript, and SQLite. Keep all financial transaction content on-device, start with digital PDF + CSV + manual entry, and use a deterministic merchant-normalization and rule-based categorization engine before adding optional local OCR or local ML. Pair the build with strong repo guidance, acceptance criteria, and test artifacts so a future LLM can implement it predictably.
+Build **Budget**, a Windows-first, local-first household-finance suite using
+Electron, React, TypeScript, and SQLite. Budgeting is the primary workflow and
+first product slice; approved suite capabilities also cover manual
+asset/liability records and mortgage evidence and reconciliation. Keep actual
+transactions, bank projections, imported evidence, manually entered valuations,
+and calculated forecasts as distinct records and sources of truth.
+
+Keep all financial transaction content on-device, start with digital PDF + CSV
++ manual entry, and use deterministic merchant normalization and rule-based
+categorization before adding optional local OCR or local ML. Product identity does
+not automatically promote every planned suite capability into one release.
+Delivery remains governed by the approved Epic > Feature > Story/Enabler > Test
+hierarchy, readiness checks, dependencies, and acceptance criteria.
 
 ## Steps
 
-1. Phase 1: Product and architecture foundation. Create a feature PRD for the desktop budget planner, an ADR selecting Electron + React + TypeScript + SQLite, and a domain glossary covering household, account, transaction, category, merchant, rule, budget, forecast, import job, and backup. This blocks all later implementation because it fixes the vocabulary and boundaries.
+1. Phase 1: Product and architecture foundation. Maintain a feature PRD for a
+   local-first household-finance suite whose primary workflow is budgeting; keep
+   the ADR for Electron + React + TypeScript + SQLite; record suite domain and
+   truth boundaries in a follow-up ADR; and maintain a domain glossary covering
+   household, ledger, budgeting, asset/liability, evidence, forecast, and backup
+   concepts. This blocks broad implementation because it fixes vocabulary,
+   ownership, and release boundaries.
 2. Phase 1: Repo guidance and LLM handoff scaffolding. Populate repo instructions, coding conventions, review prompts, and the docs structure under /docs/ways-of-work/plan so future implementation work has explicit acceptance criteria, file ownership expectations, and test strategy. This can run in parallel with the PRD once the architecture decision is stable.
 3. Phase 1: Model the core data domain. Define SQLite schema and repository contracts for households, accounts, transactions, categories, merchant aliases, category rules, monthly budgets, forecast assumptions, import jobs, and backup/export metadata. Include an audit trail for import provenance and category corrections. This depends on step 1.
 4. Phase 2: Implement the import pipeline. Build import flows for standalone text, CSV, binary digital PDFs, and manual transaction entry. Add local PDF extraction, parser adapters per source, duplicate detection, import review, and failure reporting. Keep scanned-image OCR out of the first milestone; design the importer so OCR can be added as a parser adapter later. This depends on step 3.
@@ -32,6 +50,7 @@ Build a Windows-first, local-first household budgeting desktop app using Electro
 - .github/instructions/style.instructions.md — define coding, testing, and documentation conventions.
 - [ADR-001: Stack and Runtime Boundaries](docs/ways-of-work/plan/budget-planner/adr-001-stack-and-runtime-boundaries.md) — architecture decision record for locked stack and runtime boundaries.
 - [ADR-002: Multi-Format Import and Review Boundaries](docs/ways-of-work/plan/budget-planner/adr-002-multi-format-import-and-review-boundaries.md) — proposed local extraction, adapter, and review boundaries for text, CSV, and PDF imports.
+- [ADR-003: Household Finance Suite And Truth Boundaries](docs/ways-of-work/plan/budget-planner/adr-003-household-finance-suite-boundaries.md) — accepted product scope, capability ownership, truth semantics, and release boundary.
 - [Budget Planner Domain Glossary](docs/ways-of-work/plan/budget-planner/domain-glossary.md) — canonical domain terms used across docs, code, tests, and issues.
 - [SIFO Reference Budget Implementation Handoff](docs/ways-of-work/plan/budget-planner/sifo-reference-budget-plan.md) — approved S4.3.11-S4.3.13 and Test owners, source caveats, dependencies, and two unapproved roadmap proposals. S4.3.11 still owns full plan/catalog synchronization before broad implementation.
 - docs/ways-of-work/plan/budget-planner/budget-planner.md — feature PRD.
@@ -51,7 +70,14 @@ Build a Windows-first, local-first household budgeting desktop app using Electro
 
 ## Decisions
 
-- Included scope: Windows-first desktop app, one local user managing a household across multiple accounts, standalone text + binary PDF + CSV + manual entry, local-only storage, backup/export, dashboard, budgeting, forecasting, search, and manual correction.
+- Product scope: Windows-first desktop suite for one local user managing a
+  household across multiple accounts, with budgeting as the core workflow and
+  explicitly bounded household ledger, asset/liability, mortgage-evidence,
+  planning, and data-safety capabilities.
+- Included core scope: standalone text + binary PDF + CSV + manual entry,
+  local-only storage, backup/export, dashboard, budgeting, forecasting, search,
+  and manual correction. Suite capabilities beyond this core remain governed by
+  their own Feature and Story readiness decisions.
 - Deliberately excluded from the first milestone: bank APIs, live bank sync, multi-device collaboration, cloud-hosted processing of transaction content, scanned-image OCR unless sample artifacts force it, and advanced envelope or goal planning as day-one requirements.
 - Recommended stack: Electron + React + TypeScript + better-sqlite3 or equivalent SQLite binding, shared schema validation, and Playwright/Vitest for testability. This is favored over Tauri or PySide because the repo is empty, the future developer is likely an LLM, and the Electron/TypeScript ecosystem gives the most predictable implementation path for a modern GUI app.
 - Stack comparison outcome: Tauri remains technically viable, but it is not the preferred choice because Rust plus a split frontend/backend stack raises delivery risk, slows iteration, and weakens LLM-driven implementation and testing compared with a unified TypeScript desktop architecture.
