@@ -14,6 +14,7 @@ import { useCategoryCatalog } from "../categories/CategoryCatalogContext.js";
 import { getCurrencyFormatter } from "../formatCurrencyAmount.js";
 
 const bookedDateFormatter = new Intl.DateTimeFormat("nb-NO", { dateStyle: "medium", timeZone: "UTC" });
+const unknownCurrencyFormatter = new Intl.NumberFormat("nb-NO", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 interface TransactionCategoryEditorProps {
   context: TransactionCategoryEditContext;
@@ -126,8 +127,10 @@ export function TransactionCategoryEditor({
   const { transaction, merchantAlias, merchantCategoryRule } = context;
   const { categories, loading, error: catalogError } = useCategoryCatalog();
   const hasMerchantAlias = merchantAlias.length > 0;
-  const currencyCode = transaction.currencyCode ?? "NOK";
-  const currencyFormatter = getCurrencyFormatter(currencyCode);
+  const currencyFormatter = transaction.currencyCode === undefined
+    ? unknownCurrencyFormatter : getCurrencyFormatter(transaction.currencyCode);
+  const formatAmount = (value: number | bigint): string =>
+    `${formatMinorUnits(value, currencyFormatter)}${transaction.currencyCode === undefined ? " (currency unknown)" : ""}`;
   const categoryLabel = (id: string): string => categories.find((category) => category.id === id)?.label ?? id;
   const contextMode = transaction.categoryAllocations?.length ? "split" : "single";
   const contextCategoryId = transaction.categoryId ?? transaction.categoryAllocations?.[0]?.categoryId ?? "";
@@ -398,9 +401,9 @@ export function TransactionCategoryEditor({
           splitDraft.ok ? "Ready to save" :
             getAllocationRoomGuidance(transaction.amountMinor, allocationTotalMinor, allocations) ??
               splitDraft.error.message.replace(/\.$/, ""),
-      `${totalLabel}: ${formatMinorUnits(allocationTotalMinor, currencyFormatter)}`,
+      `${totalLabel}: ${formatAmount(allocationTotalMinor)}`,
       ...(incompleteAllocationCount === 0 ? [] : [incompleteMessage]),
-      `${balanceLabel}: ${formatMinorUnits(balanceAmount, currencyFormatter)}`,
+      `${balanceLabel}: ${formatAmount(balanceAmount)}`,
     ];
     setAllocationStatusMessage(`${message.join(". ")}.`);
   }
@@ -442,7 +445,7 @@ export function TransactionCategoryEditor({
             </time>
           </p>
         </div>
-        <strong>{formatMinorUnits(transaction.amountMinor, currencyFormatter)}</strong>
+        <strong>{formatAmount(transaction.amountMinor)}</strong>
       </header>
 
       {mode === "split" && (
@@ -538,7 +541,7 @@ export function TransactionCategoryEditor({
             totalMinor={allocationTotalMinor}
             incompleteAllocationCount={incompleteAllocationCount}
             invalidAmountIndex={invalidAmountIndex}
-            currencyFormatter={currencyFormatter}
+            formatAmount={formatAmount}
             error={allocationError}
             isSaving={isSaving}
             isRefreshing={isRefreshing}
