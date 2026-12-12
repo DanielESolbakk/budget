@@ -484,7 +484,7 @@ export interface SameMerchantPropagationCandidate {
   merchantRaw: string;
   accountName: string;
   amountMinor: number;
-  currencyCode: CurrencyCode;
+  currencyCode: CurrencyCode | undefined;
   proposedCategoryId: string;
 }
 

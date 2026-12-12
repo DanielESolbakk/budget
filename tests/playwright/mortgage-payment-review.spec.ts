@@ -46,7 +46,15 @@ test(`reviews an imported statement payment with a different KID ${label}`, asyn
   }
   await csv.confirmImportButton.click();
   await expect(csv.successStatus).toContainText("Added 1 transaction");
-  if (currency === "") await expect(csv.reconciliationRegion).toContainText("Currency is unknown");
+  if (currency === "") {
+    await expect(csv.reconciliationRegion).toContainText("Currency is unknown");
+    await appShell.openWorkspace("Transactions");
+    const workspace = window.getByRole("region", { name: "Transactions workspace", exact: true });
+    await workspace.getByRole("button", { name: /^Review category decisions \(/ }).click();
+    const item = workspace.getByRole("region", { name: "Categorization Review" })
+      .getByRole("listitem").filter({ hasText: "SYNTETISK BANK" });
+    await expect(item).toContainText("currency unknown");
+  }
 
   await appShell.openWorkspace("Loans");
   const loans = new LoanRegistryPage(window);

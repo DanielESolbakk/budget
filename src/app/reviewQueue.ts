@@ -58,7 +58,7 @@ export function previewSameMerchantPropagation(
         merchantRaw: transaction.merchantRaw,
         accountName: account?.name ?? transaction.accountId,
         amountMinor: transaction.amountMinor,
-        currencyCode: transaction.currencyCode ?? account?.currencyCode ?? "NOK",
+        currencyCode: transaction.currencyCode,
         proposedCategoryId: sourceTransaction.categoryId!,
       };
     });

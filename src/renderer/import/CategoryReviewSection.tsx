@@ -6,7 +6,7 @@ import type {
 } from "../../domain/types.js";
 import { useCategoryCatalog } from "../categories/CategoryCatalogContext.js";
 import { CategoryManagementButton } from "../categories/CategoryManagementButton.js";
-import { formatCurrencyAmount as formatAmount } from "../formatCurrencyAmount.js";
+import { formatRecordedCurrencyAmount as formatAmount } from "../formatCurrencyAmount.js";
 
 function getCategorizationReviewReason(transaction: Transaction): string | undefined {
   const categorization = transaction.categorization;
@@ -336,7 +336,7 @@ export function CategoryReviewSection({
                     Normalized from description: {transaction.merchantAlias || "No name remains after normalization."}
                   </span>
                 )}
-                <span>{transaction.bookedAtIso.slice(0, 10)} · {formatAmount(transaction.amountMinor, transaction.currencyCode ?? "NOK")}</span>
+                <span>{transaction.bookedAtIso.slice(0, 10)} · {formatAmount(transaction.amountMinor, transaction.currencyCode)}</span>
                 {transaction.categorization !== undefined && (
                   <span>
                     Confidence: {Math.round(transaction.categorization.confidence * 100)}% ·{" "}
