@@ -642,11 +642,13 @@ export function createMortgageReconciliationService(
       const householdAccounts = database.getAccountsForHousehold(householdId);
       const account = householdAccounts.find((candidate) => candidate.id === accountId);
       if (account === undefined) throw new Error("Mortgage payment account is not in this household.");
-      const loanIds = new Set([
-        ...database.listLoanRecords(householdId).map((loan) => loan.id),
-        ...database.listSourceOnlyLoanRecords(householdId).map((loan) => loan.id),
-      ]);
-      if (!loanIds.has(loanId)) throw new Error("Mortgage loan is not in this household.");
+      const loans = [
+        ...database.listLoanRecords(householdId),
+        ...database.listSourceOnlyLoanRecords(householdId),
+      ];
+      const loanIds = new Set(loans.map((loan) => loan.id));
+      const loan = loans.find((candidate) => candidate.id === loanId);
+      if (loan === undefined) throw new Error("Mortgage loan is not in this household.");
       const paymentScope = service.getPaymentScope({ householdId, loanId });
       const coverageByAccount = new Map(householdAccounts.map((candidate) => [
         candidate.id,
@@ -1455,6 +1457,7 @@ export function createMortgageReconciliationService(
         return {
           householdId: obligation.householdId,
           loanId: obligation.loanId,
+          loanLabel: loan.label,
           loanPartId: obligation.loanPartId,
           periodStartIso: obligation.periodStartIso,
           periodEndExclusiveIso: obligation.periodEndExclusiveIso,

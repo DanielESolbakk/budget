@@ -14,6 +14,7 @@ export function MortgageCashEventsList({
       {events.map((event) => (
         <li key={event.obligationId}>
           <span>
+            {event.loanLabel} ·{" "}
             {showPeriod && `Bank period ${event.periodStartIso.slice(0, 7)} · `}
             {event.collectionDate.kind === "unknown"
               ? "Collection date unknown"

@@ -667,6 +667,28 @@ test.describe("PDF import renderer workflow", () => {
     await expect(reviewRow).toContainText("Needs review");
   });
 
+  test("explains unsupported statement currency before saving", async ({ pdfImport, databasePath }) => {
+    const transactionsBeforePreview = loadPersistedSnapshot(databasePath).transactions;
+    const statementPath = join(createTemporaryDirectory(), "synthetic-yen-statement.txt");
+    writeFileSync(statementPath, [
+      "ROGALAND SPAREBANK",
+      "Kontoopplysninger",
+      "Valuta: JPY",
+      "Dato         Beskrivelse                              Beløp          Saldo",
+      "29.01.2026   SYNTHETIC LENDER                        -100,00     10 000,00",
+    ].join("\n"), "utf8");
+
+    await pdfImport.enterFilePath(statementPath);
+    await pdfImport.importButton.click();
+
+    await expect(pdfImport.errorAlert.getByText(
+      "Statements in JPY cannot be imported yet. No transactions were saved.",
+      { exact: true }
+    ).first()).toBeVisible();
+    await expect(pdfImport.confirmImportButton).not.toBeVisible();
+    expect(loadPersistedSnapshot(databasePath).transactions).toEqual(transactionsBeforePreview);
+  });
+
   test("unsupported layouts retain the original source text for review", async ({ pdfImport, databasePath }) => {
     const transactionsBeforePreview = loadPersistedSnapshot(databasePath).transactions;
     await pdfImport.enterFilePath(writeUnsupportedFixture());

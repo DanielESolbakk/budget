@@ -110,6 +110,7 @@ export function PdfImportSection({
     (previewPage + 1) * PREVIEW_PAGE_SIZE
   ) ?? [];
   const validationErrors = importState.status === "validation" ? importState.errors.errors : [];
+  const unsupportedCurrencyError = validationErrors.find((error) => error.code === "UNSUPPORTED_CURRENCY");
   const unresolvedInput = importState.status === "validation" ? importState.errors.unresolvedInput : undefined;
   const validationReportPageCount = Math.max(1, Math.ceil(validationErrors.length / PREVIEW_PAGE_SIZE));
   const visibleValidationErrors = validationErrors.slice(
@@ -451,7 +452,14 @@ export function PdfImportSection({
         <div role="alert">
           <p>Import validation failed:</p>
           <p>{validationErrors.length} issue{validationErrors.length === 1 ? "" : "s"} found. No transactions were saved.</p>
-          <p>Open the validation report, correct the source, then preview again.</p>
+          {unsupportedCurrencyError === undefined ? (
+            <p>Open the validation report, correct the source, then preview again.</p>
+          ) : (
+            <>
+              <p>{unsupportedCurrencyError.message}</p>
+              <p>Choose a statement in a supported currency.</p>
+            </>
+          )}
           <details className="import-validation-report">
             <summary>{statementFormat} validation report ({importState.errors.errors.length} issue{importState.errors.errors.length === 1 ? "" : "s"})</summary>
             <ul>

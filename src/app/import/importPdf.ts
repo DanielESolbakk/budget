@@ -10,9 +10,11 @@ import { filterPreviouslyImportedTransactions } from "../../domain/import/filter
 import { classifyDuplicateCandidates, type DuplicateImportDecision, type DuplicateTransactionMatch } from "../../domain/import/filterPreviouslyImportedTransactions.js";
 import { buildPdfImportContentDigest } from "../../domain/import/pdfTextParser.js";
 import { categorizeTransaction } from "../../domain/categorization/categorizeTransaction.js";
-import type { ParserAdapterRegistry } from "../../domain/import/parserAdapterRegistry.js";
+import type { AdapterParseSuccess, ParserAdapterRegistry } from "../../domain/import/parserAdapterRegistry.js";
 import { createTextSourceDocument } from "../../domain/import/sourceDocument.js";
 import type { SourceDocument } from "../../domain/import/sourceDocument.js";
+import { getCurrencyMinorUnitScale } from "../../domain/money/currencyScales.js";
+import { isCurrencyCode } from "../../domain/types.js";
 import type {
   ImportJob,
   ImportJobStoryAnchor,
@@ -187,6 +189,26 @@ export function appendUniqueTransactions(
   }
 }
 
+function unsupportedPdfCurrency(result: AdapterParseSuccess): PdfImportFailure | undefined {
+  const rows = [
+    ...result.candidates,
+    ...(result.pendingObservations ?? []),
+    ...(result.sourceRows ?? []),
+    ...(result.excludedRows ?? []),
+  ];
+  const currencyCode = rows.map((row) => row.currencyCode).find((code) =>
+    code !== undefined && (!isCurrencyCode(code) || getCurrencyMinorUnitScale(code) !== 2)
+  );
+  if (currencyCode === undefined) return undefined;
+  return {
+    ok: false,
+    errors: [{
+      code: "UNSUPPORTED_CURRENCY",
+      message: `Statements in ${currencyCode} cannot be imported yet. No transactions were saved.`,
+    }],
+  };
+}
+
 function buildPdfImportTransactions(
   candidates: Transaction[],
   sourceScope: string
@@ -213,6 +235,9 @@ export function previewPdfImportWorkflow(
       sourceDocument,
     });
   }
+
+  const currencyFailure = unsupportedPdfCurrency(parseResult);
+  if (currencyFailure !== undefined) return currencyFailure;
 
   return {
     ok: true,
@@ -250,6 +275,9 @@ export async function previewPdfImportWorkflowInBatches(
     });
   }
 
+  const currencyFailure = unsupportedPdfCurrency(parseResult);
+  if (currencyFailure !== undefined) return currencyFailure;
+
   return {
     ok: true,
     adapterId: parseResult.adapterId,
@@ -285,6 +313,8 @@ export function runPdfImportWorkflow(
       sourceDocument,
     });
   }
+  const currencyFailure = unsupportedPdfCurrency(parseResult);
+  if (currencyFailure !== undefined) return currencyFailure;
   if (parseResult.sourceRows === undefined) {
     return {
       ok: false,

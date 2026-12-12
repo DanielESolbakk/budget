@@ -41,6 +41,7 @@ export interface MortgageObligationIdentity {
 
 export interface MortgageCashEvent extends MortgageObligationIdentity {
   readonly obligationId: string;
+  readonly loanLabel: string;
   readonly sourceVersionId: string;
   readonly sourceValidityRevision: string;
   readonly settlementRevision: string;

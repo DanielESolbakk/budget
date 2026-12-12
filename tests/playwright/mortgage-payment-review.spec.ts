@@ -497,6 +497,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
     exact: true,
   });
   const januaryObligation = januaryObligations.getByRole("listitem");
+  await expect(januaryObligation).toContainText("Payment review mortgage");
   await expect(januaryObligation).toContainText("Payment linked");
   await expect(januaryObligation).toContainText("Scheduled");
   await expect(januaryObligation).toContainText("Booked");

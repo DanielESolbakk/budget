@@ -144,6 +144,7 @@ describe("mortgage reconciliation", () => {
       });
       const dashboard = queryHouseholdDashboardView(database, context.householdId, "2026-01");
       if (dashboard.state === "loading") throw new Error("Expected a monthly dashboard.");
+      expect(dashboard.snapshot.mortgageCashEvents[0]?.loanLabel).toBe("Synthetic loan");
       expect(dashboard.snapshot.mortgageCashEvents[0]?.cashScope).toMatchObject({
         accountIds: [second.id], status: "partial",
       });

@@ -695,6 +695,7 @@ test.describe("Recovery and portability renderer workflows", () => {
             accountId: "sample-acc",
             bookedAtIso: "2026-05-20T10:00:00Z",
             amountMinor: -12345,
+            currencyCode: "NOK",
             merchantRaw: "Restored merchant",
             categoryId: "restored",
           },
