@@ -164,6 +164,7 @@ export interface MortgageManualPaymentDecisionRequest {
   readonly accountId: string;
   readonly proposal: MortgageManualMatchPreview;
   readonly manualPage?: number;
+  readonly showRejected?: boolean;
 }
 
 export interface MortgageHistoricalPaymentCandidate {

@@ -217,7 +217,9 @@ export interface MortgageImportApi {
     input: MortgageEvidencePeriodReconciliationRequest
   ) => Promise<MortgageEvidencePeriodReconciliationEvent>;
   previewUndo: (loanId: string) => Promise<MortgageEvidenceUndoPreview>;
-  previewPayments: (input: { loanId: string; accountId: string; manualPage?: number }) => Promise<MortgageReconciliationPreview>;
+  previewPayments: (input: {
+    loanId: string; accountId: string; manualPage?: number; showRejected?: boolean;
+  }) => Promise<MortgageReconciliationPreview>;
   previewHistoricalPayments: (input: MortgageHistoricalPaymentRequest) => Promise<MortgageHistoricalPaymentPreview>;
   confirmHistoricalPayment: (
     input: MortgageHistoricalPaymentRequest & { candidate: MortgageHistoricalPaymentCandidate }

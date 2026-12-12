@@ -247,6 +247,12 @@ function parseManualCandidatePage(value: unknown): number {
   return page;
 }
 
+function parseShowRejected(value: unknown): boolean {
+  if (value === undefined) return false;
+  if (typeof value !== "boolean") throw new Error("showRejected must be a boolean.");
+  return value;
+}
+
 function parseUndoPreviewIdInput(value: unknown): { previewId: string } {
   if (!isRecord(value)) throw new Error("Mortgage undo confirmation request must be an object.");
   return { previewId: parseNonEmptyString(value["previewId"], "previewId") };
@@ -396,10 +402,11 @@ export function registerMortgageImportChannels({
     const loanId = parseNonEmptyString(input["loanId"], "loanId");
     const accountId = parseNonEmptyString(input["accountId"], "accountId");
     const manualPage = parseManualCandidatePage(input["manualPage"]);
+    const showRejected = parseShowRejected(input["showRejected"]);
     const metadata = localLedgerDatabase.loadRuntimeMetadata();
     if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
     return mortgageReconciliationService.previewAutomaticMatches({
-      householdId: metadata.household.id, loanId, accountId, manualPage,
+      householdId: metadata.household.id, loanId, accountId, manualPage, showRejected,
     });
   });
 
@@ -470,11 +477,12 @@ export function registerMortgageImportChannels({
       const loanId = parseNonEmptyString(input["loanId"], "loanId");
       const accountId = parseNonEmptyString(input["accountId"], "accountId");
       const manualPage = parseManualCandidatePage(input["manualPage"]);
+      const showRejected = parseShowRejected(input["showRejected"]);
       const proposal = parseManualPaymentProposal(input["proposal"]);
       return ledgerOperationCoordinator.runExclusive(() => {
         const metadata = localLedgerDatabase.loadRuntimeMetadata();
         if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
-        const request = { householdId: metadata.household.id, loanId, accountId, proposal, manualPage };
+        const request = { householdId: metadata.household.id, loanId, accountId, proposal, manualPage, showRejected };
         const decision = action === "confirm"
           ? mortgageReconciliationService.confirmManualMatch(request)
           : mortgageReconciliationService.rejectManualMatch(request);

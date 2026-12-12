@@ -137,6 +137,8 @@ test("reviews a different mortgage payment without changing the booked transacti
   const candidate = review.getByRole("listitem").filter({ hasText: "Synthetic lender payment" });
   await expect(candidate).toContainText("Difference");
   await candidate.getByRole("button", { name: "Not this payment", exact: true }).click();
+  await expect(candidate).toHaveCount(0);
+  await review.getByRole("button", { name: "Show rejected payments", exact: true }).click();
   await expect(candidate).toContainText("previously rejected");
   await candidate.getByRole("button", { name: "Relink this payment", exact: true }).click();
   await expect(review).toContainText("bank plan may be outdated");
@@ -289,6 +291,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await review.getByRole("button", { name: "Reject payment proposal", exact: true }).click();
   await expect(review.getByRole("status")).toContainText("Payment proposal rejected.");
   await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
+  await review.getByRole("button", { name: "Show rejected payments", exact: true }).click();
   await expect(review).toContainText("You previously rejected or unlinked this payment.");
   const manualId = await window.evaluate(async () => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
@@ -327,6 +330,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(review).not.toContainText("needs review");
   await review.getByRole("button", { name: "Unlink payment", exact: true }).click();
   await expect(review).not.toContainText("Confirmed link");
+  await review.getByRole("button", { name: "Show rejected payments", exact: true }).click();
   await expect(manualCandidate).toContainText("You previously rejected or unlinked this payment.");
   await manualCandidate.getByRole("button", { name: "Relink this payment", exact: true }).click();
   await expect(review).toContainText("Confirmed link");
@@ -741,6 +745,7 @@ test("links an explicit mortgage reversal and preserves both booked transactions
   await correctionReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
   await correctionReview.getByRole("button", { name: "Unlink payment", exact: true }).click();
   await expect(correctionReview).toContainText("Payment link removed.");
+  await correctionReview.getByRole("button", { name: "Show rejected payments", exact: true }).click();
   await expect(correctionReview.getByRole("button", { name: "Relink this payment", exact: true })).toBeVisible();
   await correctionReview.getByRole("button", { name: "Relink this payment", exact: true }).click();
   await expect(correctionReview).toContainText("Confirmed link");

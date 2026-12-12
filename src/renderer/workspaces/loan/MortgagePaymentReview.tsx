@@ -38,6 +38,7 @@ export function MortgagePaymentReview({
   const [accountId, setAccountId] = React.useState("");
   const [preview, setPreview] = React.useState<MortgageReconciliationPreview | null>(null);
   const [manualPage, setManualPage] = React.useState(0);
+  const [showRejected, setShowRejected] = React.useState(false);
   const [historicalMonth, setHistoricalMonth] = React.useState("");
   const [historicalPage, setHistoricalPage] = React.useState(0);
   const [historical, setHistorical] = React.useState<MortgageHistoricalPaymentPreview | null>(null);
@@ -64,17 +65,20 @@ export function MortgagePaymentReview({
     }
   }
 
-  async function findProposals(page: number): Promise<void> {
+  async function findProposals(page: number, rejectedView = showRejected): Promise<void> {
     if (accountId === "") return;
     const request = ++generation.current;
     setIsWorking(true);
     setError(null);
     setStatus(null);
     try {
-      const result = await window.budgetApi.mortgageImport.previewPayments({ loanId, accountId, manualPage: page });
+      const result = await window.budgetApi.mortgageImport.previewPayments({
+        loanId, accountId, manualPage: page, showRejected: rejectedView,
+      });
       if (request === generation.current) {
         setPreview(result);
         setManualPage(page);
+        setShowRejected(rejectedView);
       }
     } catch (failure: unknown) {
       if (request === generation.current) {
@@ -100,9 +104,13 @@ export function MortgagePaymentReview({
       if (action === "unlink" && typeof value === "string") {
         await window.budgetApi.mortgageImport.unlinkPayment({ loanId, decisionId: value });
       } else if (action === "manual" && typeof value !== "string" && "previouslyRejected" in value) {
-        await window.budgetApi.mortgageImport.confirmManualPayment({ loanId, accountId, proposal: value, manualPage });
+        await window.budgetApi.mortgageImport.confirmManualPayment({
+          loanId, accountId, proposal: value, manualPage, showRejected,
+        });
       } else if (action === "manual-reject" && typeof value !== "string" && "previouslyRejected" in value) {
-        await window.budgetApi.mortgageImport.rejectManualPayment({ loanId, accountId, proposal: value, manualPage });
+        await window.budgetApi.mortgageImport.rejectManualPayment({
+          loanId, accountId, proposal: value, manualPage, showRejected,
+        });
       } else if (action === "manual-reconfirm" && typeof value !== "string" &&
                  "previouslyRejected" in value && decisionId !== undefined) {
         await window.budgetApi.mortgageImport.reconfirmManualPayment({ loanId, accountId, proposal: value, decisionId });
@@ -132,7 +140,9 @@ export function MortgagePaymentReview({
         action === "manual-reconfirm" ? "Payment link confirmed."
         : action === "reverse" ? "Explicit reversal linked; this payment needs review."
         : action === "reject" || action === "manual-reject" ? "Payment proposal rejected." : "Payment link removed.");
-      const result = await window.budgetApi.mortgageImport.previewPayments({ loanId, accountId, manualPage });
+      const result = await window.budgetApi.mortgageImport.previewPayments({
+        loanId, accountId, manualPage, showRejected,
+      });
       if (request === generation.current) setPreview(result);
     } catch (failure: unknown) {
       if (request === generation.current) {
@@ -228,6 +238,7 @@ export function MortgagePaymentReview({
           disabled={isWorking}
           onChange={(event) => {
             setAccountId(event.target.value);
+            setShowRejected(false);
             setPreview(null);
             setHistorical(null);
             setError(null);
@@ -238,7 +249,7 @@ export function MortgagePaymentReview({
           {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
         </select>
       </label>
-      <button type="button" disabled={isWorking || accountId === ""} onClick={() => void findProposals(0)}>
+      <button type="button" disabled={isWorking || accountId === ""} onClick={() => void findProposals(0, false)}>
         Find payment proposals
       </button>
       {status !== null && <p role="status">{status}</p>}
@@ -360,10 +371,13 @@ export function MortgagePaymentReview({
               <ul>{preview.reasons.map((reason) => <li key={reason}>{incompleteMessages[reason]}</li>)}</ul>
             </>
           )}
-          {preview.matches.length === 0 && preview.manualCandidates.length === 0 &&
-            preview.groupReviews.length === 0 &&
-            <p>No payment proposals are available.</p>}
-          {preview.groupReviews.length > 0 && (
+          <button type="button" disabled={isWorking} onClick={() => void findProposals(0, !showRejected)}>
+            {showRejected ? "Show possible payments" : "Show rejected payments"}
+          </button>
+          {showRejected && preview.manualCandidates.length === 0 && <p>No rejected payments are available.</p>}
+          {!showRejected && preview.matches.length === 0 && preview.manualCandidates.length === 0 &&
+            preview.groupReviews.length === 0 && <p>No payment proposals are available.</p>}
+          {!showRejected && preview.groupReviews.length > 0 && (
             <section role="region" aria-label="Grouped mortgage payments">
               <h6>Grouped mortgage payments</h6>
               <p>
@@ -401,7 +415,7 @@ export function MortgagePaymentReview({
               </ul>
             </section>
           )}
-          {preview.matches.length > 0 && (
+          {!showRejected && preview.matches.length > 0 && (
             <ul>
               {preview.matches.map((proposal) => (
                 <li key={`${proposal.obligationId}:${proposal.transactionId}`}>
@@ -422,7 +436,7 @@ export function MortgagePaymentReview({
           )}
           {preview.manualCandidates.length > 0 && (
             <>
-              <h6>Possible payments requiring your review</h6>
+              <h6>{showRejected ? "Previously rejected payments" : "Possible payments requiring your review"}</h6>
               <p>These are not automatic matches. Payments shown may be unrelated; check each one before linking.</p>
               <ul>
                 {preview.manualCandidates.map((candidate) => (
@@ -451,7 +465,9 @@ export function MortgagePaymentReview({
                             : "The bank plan reference cannot be compared."}
                       </p>
                     )}
-                    {candidate.previouslyRejected && <p>You previously rejected or unlinked this payment.</p>}
+                    {candidate.previouslyRejected && (
+                      <p>You previously rejected or unlinked this payment.{!showRejected && " Its evidence has changed."}</p>
+                    )}
                     <button type="button" disabled={isWorking} onClick={() => void changeLink("manual", candidate)}>
                       {candidate.previouslyRejected ? "Relink this payment" : "Link this payment"}
                     </button>

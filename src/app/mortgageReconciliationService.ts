@@ -57,6 +57,7 @@ interface ManualMortgageMatchDecisionInput {
   readonly accountId: string;
   readonly proposal: MortgageManualMatchPreview;
   readonly manualPage?: number;
+  readonly showRejected?: boolean;
 }
 
 interface HistoricalPaymentContext {
@@ -160,6 +161,7 @@ export interface MortgageReconciliationService {
     readonly loanId: string;
     readonly accountId: string;
     readonly manualPage?: number;
+    readonly showRejected?: boolean;
   }) => MortgageReconciliationPreview;
   confirmAutomaticMatch: (input: AutomaticMortgageMatchDecisionInput) => MortgagePaymentDecision;
   confirmManualMatch: (input: ManualMortgageMatchDecisionInput) => MortgagePaymentDecision;
@@ -227,7 +229,7 @@ export function createMortgageReconciliationService(
   }
 
   function recordManualProposal(
-    { householdId, loanId, accountId, proposal, manualPage = 0 }: ManualMortgageMatchDecisionInput,
+    { householdId, loanId, accountId, proposal, manualPage = 0, showRejected = false }: ManualMortgageMatchDecisionInput,
     action: "confirm" | "reject"
   ): MortgagePaymentDecision {
     return database.appendMortgagePaymentDecision({
@@ -247,7 +249,7 @@ export function createMortgageReconciliationService(
       matchMethod: "manual",
       recordedAtIso: new Date().toISOString(),
     }, () => {
-      const fresh = service.previewAutomaticMatches({ householdId, loanId, accountId, manualPage }).manualCandidates
+      const fresh = service.previewAutomaticMatches({ householdId, loanId, accountId, manualPage, showRejected }).manualCandidates
         .find((candidate) => candidate.obligationId === proposal.obligationId &&
           candidate.transactionId === proposal.transactionId);
       if (!sameProposal(fresh, proposal) || fresh?.previouslyRejected !== proposal.previouslyRejected ||
@@ -480,11 +482,12 @@ export function createMortgageReconciliationService(
         }
       });
     },
-    previewAutomaticMatches: ({ householdId, loanId, accountId, manualPage = 0 }) => {
+    previewAutomaticMatches: ({ householdId, loanId, accountId, manualPage = 0, showRejected = false }) => {
       if (!Number.isSafeInteger(manualPage) || manualPage < 0 ||
           manualPage > Math.floor(Number.MAX_SAFE_INTEGER / 50) - 1) {
         throw new Error("Mortgage payment candidate page is invalid.");
       }
+      if (typeof showRejected !== "boolean") throw new Error("Mortgage rejected-payment view is invalid.");
       const householdAccounts = database.getAccountsForHousehold(householdId);
       const account = householdAccounts.find((candidate) => candidate.id === accountId);
       if (account === undefined) throw new Error("Mortgage payment account is not in this household.");
@@ -954,6 +957,9 @@ export function createMortgageReconciliationService(
       const rejectedPairs = new Set(state.rejectedPairs.map((pair) =>
         JSON.stringify([pair.obligationId, pair.transactionId])
       ));
+      const rejectedEvidence = new Map(state.rejectedPairs.map((pair) =>
+        [JSON.stringify([pair.obligationId, pair.transactionId]), pair] as const
+      ));
       const unavailableObligations = new Set(state.unavailableObligationIds);
       const unavailableTransactions = new Set(state.unavailableTransactionIds);
       const active = getActiveMortgagePaymentDecisions(decisions)
@@ -974,6 +980,8 @@ export function createMortgageReconciliationService(
       }
       const manualCandidates: MortgageManualMatchPreview[] = [];
       const obligationsWithBookedCandidates = new Set(matches.map((match) => match.obligationId));
+      const activeCandidateObligations = new Set(matches.map((match) => match.obligationId));
+      const activeCandidateTransactions = new Set(matches.map((match) => match.transactionId));
       const manualReviewByPair = new Map<string, MortgageManualMatchPreview>();
       let manualCandidateHasNext = false;
       for (const obligation of obligations) {
@@ -1000,11 +1008,21 @@ export function createMortgageReconciliationService(
                 reference.keyId !== paymentReference.keyId
               ? "unknown" as const
               : reference.digest === paymentReference.digest ? "same" as const : "different" as const;
-            if (activeDecision === undefined && !rejectedPairs.has(pair) &&
+            const rejection = rejectedEvidence.get(pair);
+            const unchangedRejection = rejection !== undefined &&
+              rejection.obligationRevision === obligation.revision &&
+              rejection.transactionRevision === transaction.revision;
+            if (activeDecision === undefined && !unchangedRejection &&
                 (-transaction.amountMinor === obligation.amountMinor ||
                   referenceComparison === "same")) {
               obligationsWithBookedCandidates.add(obligation.obligationId);
             }
+            if (activeDecision === undefined && !unchangedRejection &&
+                -transaction.amountMinor === obligation.amountMinor) {
+              activeCandidateObligations.add(obligation.obligationId);
+              activeCandidateTransactions.add(transaction.transactionId);
+            }
+            if (activeDecision === undefined && unchangedRejection !== showRejected) continue;
             candidateCount += 1;
             if (candidateCount > 50) {
               reasons.add("too-many-candidates");
@@ -1128,16 +1146,6 @@ export function createMortgageReconciliationService(
       const activeGroupReviews = findMortgagePaymentGroupReviews(obligations, matchingTransactions, state);
       const activeGroupObligations = new Set(activeGroupReviews.flatMap((review) => review.obligationIds));
       const activeGroupTransactions = new Set(activeGroupReviews.flatMap((review) => review.transactionIds));
-      const activeCandidateObligations = new Set([
-        ...matches.map((match) => match.obligationId),
-        ...manualCandidates.filter((candidate) => -candidate.bookedAmountMinor === candidate.scheduledAmountMinor)
-          .map((candidate) => candidate.obligationId),
-      ]);
-      const activeCandidateTransactions = new Set([
-        ...matches.map((match) => match.transactionId),
-        ...manualCandidates.filter((candidate) => -candidate.bookedAmountMinor === candidate.scheduledAmountMinor)
-          .map((candidate) => candidate.transactionId),
-      ]);
       const hasCompetingActiveCandidate = (obligationIds: readonly string[], transactionIds: readonly string[]): boolean =>
         obligations.some((obligation) => {
           if (obligationIds.includes(obligation.obligationId) ||

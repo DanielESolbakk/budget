@@ -91,6 +91,135 @@ async function createContinuityFixture(directory: string, linked: boolean) {
 }
 
 describe("mortgage reconciliation", () => {
+  it("does not change group review when opening the rejected-payment list", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-rejected-group-"));
+    const { database, importer, service, context } = await createContinuityFixture(directory, false);
+    try {
+      database.appendTransactions([
+        {
+          id: "split-principal", householdId: context.householdId, accountId: context.accountId,
+          bookedAtIso: "2026-01-29", amountMinor: -109000, currencyCode: "NOK",
+          merchantRaw: "SYNTHETIC LENDER", sourceReference: "loan-123", sourceType: "manual",
+        },
+        {
+          id: "split-fee", householdId: context.householdId, accountId: context.accountId,
+          bookedAtIso: "2026-01-29", amountMinor: -1000, currencyCode: "NOK",
+          merchantRaw: "SYNTHETIC FEE", sourceReference: "loan-123", sourceType: "manual",
+        },
+      ]);
+      expect(service.previewAutomaticMatches(context).groupReviews).toHaveLength(1);
+      importer.confirmUndo(importer.previewUndo(context.loanId).previewId);
+      const path = join(directory, "synthetic-february.html");
+      writeFileSync(path, scheduleHtml.replace("15.01.2026", "01.02.2026")
+        .replace("Januar 2026", "Februar 2026")
+        .replace("29.01.2026", "01.02.2026")
+        .replace("1 000,00", "5,00").replace("90,00", "4,00")
+        .replace("10,00", "1,00").replace("1 100,00", "10,00")
+        .replace("99 000,00", "99 995,00"), "utf8");
+      const preview = await importer.previewFiles({
+        filePaths: [path], target: { kind: "existing", loanId: context.loanId }, attachmentConfirmed: true,
+      });
+      importer.acceptPreview(preview.previewId, true, false, { kind: "new-baseline" });
+      const proposal = service.previewAutomaticMatches(context).matches
+        .find((match) => match.transactionId === "split-fee");
+      if (proposal === undefined) throw new Error("Expected the later payment proposal.");
+      service.rejectAutomaticMatch({ ...context, proposal });
+      const raw = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        raw.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+          .run("CORRECTED SYNTHETIC FEE", "split-fee");
+      } finally {
+        raw.close();
+      }
+      const normal = service.previewAutomaticMatches(context);
+      expect(normal.manualCandidates).toEqual(expect.arrayContaining([
+        expect.objectContaining({ transactionId: "split-fee", previouslyRejected: true }),
+      ]));
+      expect(service.previewAutomaticMatches({ ...context, showRejected: true }).groupReviews)
+        .toEqual(normal.groupReviews);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps unchanged rejected payments separate and returns changed evidence for review", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-rejected-review-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      database.appendTransactions([{
+        id: "rejected-payment", householdId: context.householdId, accountId: context.accountId,
+        bookedAtIso: "2026-01-29", amountMinor: -105000, currencyCode: "NOK",
+        merchantRaw: "SYNTHETIC LENDER", sourceReference: "loan-123", sourceType: "manual",
+      }]);
+      const original = service.previewAutomaticMatches(context).manualCandidates
+        .find((candidate) => candidate.transactionId === "rejected-payment");
+      if (original === undefined) throw new Error("Expected a candidate.");
+      service.rejectManualMatch({ ...context, proposal: original });
+      expect(service.previewAutomaticMatches(context).manualCandidates).toEqual([]);
+      const rejected = service.previewAutomaticMatches({ ...context, showRejected: true }).manualCandidates[0];
+      expect(rejected).toMatchObject({ transactionId: "rejected-payment", previouslyRejected: true });
+      if (rejected === undefined) throw new Error("Expected rejected payment to be available separately.");
+      const raw = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        raw.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+          .run("CORRECTED SYNTHETIC LENDER", "rejected-payment");
+      } finally {
+        raw.close();
+      }
+      expect(() => service.confirmManualMatch({ ...context, showRejected: true, proposal: rejected }))
+        .toThrow(/changed/i);
+      const review = service.previewAutomaticMatches(context);
+      expect(review.matches).toEqual([]);
+      expect(review.manualCandidates).toMatchObject([{
+        transactionId: "rejected-payment", previouslyRejected: true, merchantRaw: "CORRECTED SYNTHETIC LENDER",
+      }]);
+      expect(service.previewAutomaticMatches({ ...context, showRejected: true }).manualCandidates).toEqual([]);
+      const changed = review.manualCandidates[0];
+      if (changed === undefined) throw new Error("Expected updated evidence to be reviewable.");
+      expect(service.confirmManualMatch({ ...context, proposal: changed })).toMatchObject({
+        action: "confirm", matchMethod: "manual", transactionId: "rejected-payment",
+      });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("paginates rejected payments separately so they cannot crowd out new candidates", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-rejected-pages-"));
+    const { database, service, context } = await createContinuityFixture(directory, false);
+    try {
+      database.appendTransactions(Array.from({ length: 52 }, (_, index) => ({
+        id: `payment-${String(index).padStart(2, "0")}`, householdId: context.householdId,
+        accountId: context.accountId, bookedAtIso: "2026-01-29", amountMinor: -(1000 + index),
+        currencyCode: "NOK" as const, merchantRaw: "SYNTHETIC PURCHASE", sourceType: "manual" as const,
+      })));
+      for (let index = 0; index < 51; index++) {
+        const candidate = service.previewAutomaticMatches(context).manualCandidates[0];
+        if (candidate === undefined) throw new Error("Expected an unrejected candidate.");
+        service.rejectManualMatch({ ...context, proposal: candidate });
+      }
+      const normal = service.previewAutomaticMatches(context);
+      expect(normal.manualCandidates).toHaveLength(1);
+      expect(normal.manualCandidateHasNext).toBe(false);
+      const first = service.previewAutomaticMatches({ ...context, showRejected: true });
+      expect(first.manualCandidates).toHaveLength(50);
+      expect(first.manualCandidateHasNext).toBe(true);
+      const second = service.previewAutomaticMatches({ ...context, showRejected: true, manualPage: 1 });
+      expect(second.manualCandidates).toHaveLength(1);
+      expect(second.manualCandidateHasNext).toBe(false);
+      const candidate = second.manualCandidates[0];
+      if (candidate === undefined) throw new Error("Expected the last rejected candidate.");
+      expect(service.confirmManualMatch({
+        ...context, showRejected: true, manualPage: 1, proposal: candidate,
+      })).toMatchObject({ transactionId: candidate.transactionId, action: "confirm" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("offers a different CSV KID for manual review without automatically matching it", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-csv-reference-"));
     const fixture = await createContinuityFixture(directory, false);
@@ -516,6 +645,10 @@ describe("mortgage reconciliation", () => {
       const competed = createMortgageReconciliationService(restored);
       expect.soft(competed.previewAutomaticMatches(context(first.loanId)).groupReviews).toEqual([]);
       expect.soft(competed.previewAutomaticMatches(context(competing.loanId)).groupReviews).toEqual([]);
+      expect.soft(competed.previewAutomaticMatches({ ...context(first.loanId), showRejected: true }).groupReviews)
+        .toEqual([]);
+      expect.soft(competed.previewAutomaticMatches({ ...context(competing.loanId), showRejected: true }).groupReviews)
+        .toEqual([]);
       restored.replaceLedgerSnapshotData({ ...snapshot, transactions: snapshot.transactions.slice(1) });
       expect(createMortgageReconciliationService(restored).previewAutomaticMatches(context(first.loanId)).groupReviews)
         .toEqual([]);
@@ -1492,11 +1625,11 @@ describe("mortgage reconciliation", () => {
       expect(() => service.confirmManualMatch({ ...context, proposal: result.manualCandidates[0]! }))
         .toThrow(/review/i);
       service.unlinkPayment({ householdId: context.householdId, loanId: context.loanId, decisionId: decision.id });
-      const relinkCandidate = service.previewAutomaticMatches(context).manualCandidates
+      const relinkCandidate = service.previewAutomaticMatches({ ...context, showRejected: true }).manualCandidates
         .find((entry) => entry.transactionId === "payment-b");
       expect(relinkCandidate).toMatchObject({ transactionId: "payment-b", previouslyRejected: true });
       if (relinkCandidate === undefined) throw new Error("Expected an explicitly marked relink candidate.");
-      const relinked = service.confirmManualMatch({ ...context, proposal: relinkCandidate });
+      const relinked = service.confirmManualMatch({ ...context, showRejected: true, proposal: relinkCandidate });
       expect(relinked).toMatchObject({ action: "confirm", matchMethod: "manual", transactionId: "payment-b" });
       const refreshPath = join(directory, "refreshed-schedule.html");
       writeFileSync(refreshPath, scheduleHtml.replace("29.01.2026", "30.01.2026")
@@ -1664,11 +1797,11 @@ describe("mortgage reconciliation", () => {
         ...context, proposal: { ...candidate, bookedAmountMinor: amountMinor - 1 },
       })).toThrow(/evidence changed/i);
       service.rejectManualMatch({ ...context, proposal: candidate });
-      const rejected = service.previewAutomaticMatches(context).manualCandidates
+      const rejected = service.previewAutomaticMatches({ ...context, showRejected: true }).manualCandidates
         .find((entry) => entry.transactionId === "payment-a");
       expect(rejected?.previouslyRejected).toBe(true);
       if (rejected === undefined) throw new Error("Expected the rejected candidate to remain available.");
-      service.confirmManualMatch({ ...context, proposal: rejected });
+      service.confirmManualMatch({ ...context, showRejected: true, proposal: rejected });
       expect(service.listCashEvents(context)[0]).toMatchObject({
         amountMinor: 110000,
         settlement: {
@@ -2555,9 +2688,10 @@ describe("mortgage reconciliation", () => {
       expect(database.listMortgagePaymentDecisions("household-a")).toEqual([confirmation, reversalDecision, unlink]);
       expect(database.getTransactionById("payment-a")).toEqual(originalPayment);
       expect(database.getTransactionById("refund-a")).toEqual(reversalPayment);
-      const manual = afterUnlink.manualCandidates.find((candidate) => candidate.transactionId === "payment-a");
+      const manual = restoredService.previewAutomaticMatches({ ...context, showRejected: true }).manualCandidates
+        .find((candidate) => candidate.transactionId === "payment-a");
       if (manual === undefined) throw new Error("Expected an explicitly reviewable original payment.");
-      restoredService.confirmManualMatch({ ...context, proposal: manual });
+      restoredService.confirmManualMatch({ ...context, showRejected: true, proposal: manual });
       expect(restoredService.previewAutomaticMatches(context).cashEvents[0]?.settlement).toMatchObject({
         status: "booked",
         reversals: [{ decisionId: reversalDecision.id, isCurrentAssociation: false }],

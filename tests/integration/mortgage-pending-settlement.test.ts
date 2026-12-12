@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
@@ -171,6 +172,16 @@ describe("mortgage pending settlement read model", () => {
       const after = reconciliation.listCashEvents(fixture.context)[0];
       expect(after?.settlement.status).toBe("pending");
       expect(after?.settlementRevision).not.toBe(before?.settlementRevision);
+      const raw = new DatabaseSync(join(fixture.directory, "ledger.sqlite"));
+      try {
+        raw.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+          .run("CORRECTED SYNTHETIC DEBIT", "unrelated-booked");
+      } finally {
+        raw.close();
+      }
+      const changed = reconciliation.listCashEvents(fixture.context)[0];
+      expect(changed?.settlement.status).toBe("unmatched");
+      expect(changed?.settlementRevision).not.toBe(after?.settlementRevision);
     } finally {
       fixture.cleanup();
     }
