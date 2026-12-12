@@ -132,8 +132,8 @@ export function insertLedgerSnapshot(
   const insertSourceOnlyLoanRecord = db.prepare(`
     INSERT INTO source_only_loan_records (
       id, household_id, label, currency_code, property_id,
-      created_at_iso, responsibility_share_basis_points
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      created_at_iso, responsibility_share_basis_points, reviewed_terms_json
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   for (const loan of snapshot.sourceOnlyLoanRecords ?? []) {
     insertSourceOnlyLoanRecord.run(
@@ -143,7 +143,8 @@ export function insertLedgerSnapshot(
       loan.currencyCode,
       loan.propertyId ?? null,
       loan.createdAtIso,
-      defaultHouseholdShare(loan.responsibilityShareBasisPoints, "Loan responsibility share")
+      defaultHouseholdShare(loan.responsibilityShareBasisPoints, "Loan responsibility share"),
+      loan.reviewedTerms === undefined ? null : JSON.stringify(loan.reviewedTerms)
     );
   }
 

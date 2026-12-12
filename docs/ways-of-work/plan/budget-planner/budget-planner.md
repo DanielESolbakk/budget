@@ -156,6 +156,7 @@ defines the capability and record-authority rules used by this PRD.
 - Imported schedules remain projected bank evidence, never transactions or actual debt checkpoints. Unknown actual balances, source dates, and loan terms remain unknown.
 - Existing manual corrections and user-owned loan associations are preserved. Conflicts show both values and provenance and do not overwrite disputed fields.
 - Import preview distinguishes source-as-of dates from import time and shows coverage, limitations, and source-linked checkpoints before revision-checked acceptance.
+- Story #654 extends this workflow to a text-based Rogaland loan-details PDF and one-at-a-time selection of two files. After review, the user may explicitly save supported, unambiguous original-principal and nominal-rate values to empty fields on an incomplete loan, with source provenance. Existing values remain unchanged; missing terms remain unknown.
 
 ### Truth And Lifecycle Boundaries
 
@@ -259,4 +260,5 @@ defines the capability and record-authority rules used by this PRD.
 | AC9 backup and export | Export serializer and backup manifest logic | Backup restore integrity | Export and restore user workflow |
 | AC10 no-network behavior | Verification helpers and allowlist checks | App-process verification in packaged and dev modes | Confirm critical flows operate without outbound transaction traffic |
 | AC12 mortgage evidence import (#539 AC-1–AC-4) | Semantic HTML roles, exact schedule validation, and source evidence | Atomic loan import, immutable versions, household snapshot backup/restore, and transaction-CSV compatibility | Existing/source-only loan import, review, and non-destructive recovery |
+| Reviewed partial mortgage terms (#654 AC-1–AC-4) | PDF and HTML parsing, ambiguity, signed amounts, and non-overwrite (#655) | Partial-term persistence, stale requests, provenance, restart, backup and restore (#656) | One-at-a-time review, explicit selection, keyboard and saved/missing states (#657) |
 | AC13 native currency precision (F1.3) | Exact parsing, formatting, currency scales, conversion and rounding | New-format persistence and backup, incompatible-format rejection, imports and duplicate identity | Synthetic entry, review, error and recovery journeys across supported scales |

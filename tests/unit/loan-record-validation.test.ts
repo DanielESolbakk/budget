@@ -4,7 +4,9 @@ import {
   validateLoanBalanceInput,
   validateLoanRecordInput,
   validateSourceOnlyLoanRecordInput,
+  selectReviewedMortgageTerms,
 } from "../../src/domain/loanRecordValidation.js";
+import type { MortgageDetailFieldEvidence } from "../../src/shared/mortgageBankEvidence.js";
 
 const MORTGAGE = {
   label: "Home mortgage",
@@ -16,6 +18,34 @@ const MORTGAGE = {
   currencyCode: "NOK",
   propertyId: "property-home",
 };
+
+describe("reviewed mortgage terms", () => {
+  const fields: MortgageDetailFieldEvidence[] = [
+    { field: "originalPrincipalMinor", amountMinor: -10_000_000,
+      sourceLabel: "Opprinnelig lånebeløp", sourceValue: "-100 000,00" },
+    { field: "nominalAnnualRateBasisPoints", valueBasisPoints: 525,
+      sourceLabel: "Nominell rente", sourceValue: "5,25 %" },
+  ];
+
+  it("uses only explicitly selected, unambiguous fields and preserves their source", () => {
+    expect(selectReviewedMortgageTerms(fields, "version-1", ["originalPrincipalMinor"])).toEqual({
+      originalPrincipalMinor: { value: 10_000_000, sourceVersionId: "version-1" },
+    });
+  });
+
+  it("rejects duplicate, unreadable and out-of-range values", () => {
+    expect(() => selectReviewedMortgageTerms([...fields, fields[1]!], "version-1",
+      ["nominalAnnualRateBasisPoints"])).toThrow(/ambiguous/i);
+    expect(() => selectReviewedMortgageTerms([{
+      field: "nominalAnnualRateBasisPoints", valueBasisPoints: null,
+      sourceLabel: "Nominell rente", sourceValue: "ukjent",
+    }], "version-1", ["nominalAnnualRateBasisPoints"])).toThrow(/unavailable/i);
+    expect(() => selectReviewedMortgageTerms([{
+      field: "nominalAnnualRateBasisPoints", valueBasisPoints: 10_001,
+      sourceLabel: "Nominell rente", sourceValue: "100,01 %",
+    }], "version-1", ["nominalAnnualRateBasisPoints"])).toThrow(/unavailable/i);
+  });
+});
 
 function fieldErrorFor(action: () => unknown): LoanRecordValidationError {
   try {

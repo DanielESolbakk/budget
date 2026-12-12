@@ -212,7 +212,7 @@ export function MortgagePaymentReview({
   }
 
   if (!isOpen) {
-    return <button type="button" onClick={() => void openReview()}>Review mortgage payments</button>;
+    return <button className="action-secondary" type="button" onClick={() => void openReview()}>Review mortgage payments</button>;
   }
 
   return (

@@ -63,7 +63,8 @@ function defaultLocalDatabasePath(): string {
 }
 
 const LEDGER_APPLICATION_ID = 0x42554447;
-const LEDGER_GENERATION = 1;
+const LEDGER_GENERATION = 3;
+const PREVIOUS_LEDGER_GENERATIONS = [1, 2];
 const INCOMPATIBLE_LEDGER_MESSAGE =
   "Incompatible or unsupported ledger database format. The existing file was not modified. " +
   "To start fresh, choose a different database path or move the existing file yourself.";
@@ -84,7 +85,8 @@ function assertCompatibleLedger(db: DatabaseSync): void {
   const formatTable = db.prepare(
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'ledger_format'"
   ).get();
-  if (applicationId !== LEDGER_APPLICATION_ID || generation !== LEDGER_GENERATION ||
+  if (applicationId !== LEDGER_APPLICATION_ID ||
+      (generation !== LEDGER_GENERATION && !PREVIOUS_LEDGER_GENERATIONS.includes(Number(generation))) ||
       formatTable === undefined) {
     throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
   }
@@ -429,6 +431,25 @@ export function createLocalLedgerDatabase(
     if (!isNewLedger) {
       assertCompatibleLedger(db);
       assertExistingSnapshot(db, mortgageIdentityFingerprinter, options.assertExistingSnapshot);
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        assertCompatibleLedger(db);
+        const columns = db.prepare("PRAGMA table_info(source_only_loan_records)").all();
+        const generation = db.prepare("PRAGMA user_version").get()?.user_version;
+        const hasReviewedTerms = columns.some((column) => column.name === "reviewed_terms_json");
+        if (generation !== 1 && !hasReviewedTerms) {
+          throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
+        }
+        if (!hasReviewedTerms) {
+          db.exec("ALTER TABLE source_only_loan_records ADD COLUMN reviewed_terms_json TEXT");
+          db.prepare("UPDATE ledger_format SET schema_hash = ?").run(ledgerSchemaHash(db));
+        }
+        db.exec(`PRAGMA user_version = ${LEDGER_GENERATION}`);
+        db.exec("COMMIT");
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
     }
     ensureSchema(db, mortgageIdentityFingerprinter);
     if (isNewLedger) {
@@ -530,6 +551,7 @@ export function createLocalLedgerDatabase(
     createLoanRecord,
     createSourceOnlyLoanRecord,
     listSourceOnlyLoanRecords,
+    saveReviewedMortgageTerms,
     updateLoanResponsibilityShare,
     listLoanRecords,
     appendLoanBalanceSnapshot,
@@ -876,6 +898,7 @@ export function createLocalLedgerDatabase(
     createLoanRecord,
     createSourceOnlyLoanRecord,
     listSourceOnlyLoanRecords,
+    saveReviewedMortgageTerms,
     updateLoanResponsibilityShare,
     listLoanRecords,
     appendLoanBalanceSnapshot,

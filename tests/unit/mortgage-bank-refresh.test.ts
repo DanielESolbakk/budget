@@ -57,6 +57,27 @@ function snapshot(
 }
 
 describe("mortgage bank refresh comparison", () => {
+  it("reports changed bank-stated payment and debit day without interpreting them as paid transactions", () => {
+    const previous: MortgageBankRefreshSnapshot = {
+      ...snapshot("2028-01-01", [monthlyRow(2028, 1)]),
+      detailsFields: [
+        { field: "paymentAmountMinor", sourceLabel: "Terminbeløp", sourceValue: "1 000,00 kr", amountMinor: 100_000 },
+        { field: "paymentDayOfMonth", sourceLabel: "Trekkdato", sourceValue: "Den 15. hver måned", dayOfMonth: 15 },
+      ],
+    };
+    const candidate: MortgageBankRefreshSnapshot = {
+      ...snapshot("2028-02-01", [monthlyRow(2028, 1)]),
+      detailsFields: [
+        { field: "paymentAmountMinor", sourceLabel: "Terminbeløp", sourceValue: "1 100,00 kr", amountMinor: 110_000 },
+        { field: "paymentDayOfMonth", sourceLabel: "Trekkdato", sourceValue: "Den 20. hver måned", dayOfMonth: 20 },
+      ],
+    };
+    expect(compareMortgageBankRefreshSnapshots(previous, candidate).detailChanges).toEqual(expect.arrayContaining([
+      { field: "paymentAmountMinor", previous: 100_000, current: 110_000 },
+      { field: "paymentDayOfMonth", previous: 15, current: 20 },
+    ]));
+  });
+
   it("does not collapse evidence produced by a different parser interpretation", () => {
     const parsedDocument = parseRogalandMortgageHtml(
       "<h1>Lånedetaljer</h1><dl><dt>Restgjeld</dt><dd>99 000,00</dd></dl>",

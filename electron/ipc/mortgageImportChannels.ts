@@ -3,6 +3,7 @@ import type {
   MortgageEvidencePeriodReconciliationRequest,
   MortgageImportTarget,
   MortgageImportPreviewTarget,
+  SaveReviewedMortgageTermsRequest,
 } from "../../src/shared/mortgageBankEvidence.js";
 import { isIsoCalendarDate } from "../../src/domain/date/calendarDate.js";
 import { isCurrencyCode } from "../../src/domain/types.js";
@@ -120,6 +121,28 @@ function parseContinuityDecision(value: unknown): MortgageEvidenceContinuityDeci
 function parseLoanIdInput(value: unknown): { loanId: string } {
   if (!isRecord(value)) throw new Error("Mortgage undo preview request must be an object.");
   return { loanId: parseNonEmptyString(value["loanId"], "loanId") };
+}
+
+function parseReviewedTermsInput(value: unknown): SaveReviewedMortgageTermsRequest {
+  if (!isRecord(value) || !Array.isArray(value["fields"]) || value["fields"].length === 0 ||
+      value["fields"].some((field: unknown) =>
+        field !== "originalPrincipalMinor" && field !== "nominalAnnualRateBasisPoints")) {
+    throw new Error("Choose supported loan details to save.");
+  }
+  const fields: ("originalPrincipalMinor" | "nominalAnnualRateBasisPoints")[] = [];
+  for (const field of value["fields"]) {
+    if (field !== "originalPrincipalMinor" && field !== "nominalAnnualRateBasisPoints") {
+      throw new Error("Choose supported loan details to save.");
+    }
+    if (fields.includes(field)) throw new Error("Choose each loan detail only once.");
+    fields.push(field);
+  }
+  return {
+    loanId: parseNonEmptyString(value["loanId"], "loanId"),
+    sourceVersionId: parseNonEmptyString(value["sourceVersionId"], "sourceVersionId"),
+    expectedReviewRevision: parseNonEmptyString(value["expectedReviewRevision"], "expectedReviewRevision"),
+    fields,
+  };
 }
 
 function parsePeriodReconciliationInput(value: unknown): MortgageEvidencePeriodReconciliationRequest {
@@ -312,7 +335,7 @@ export function registerMortgageImportChannels({
     try {
       const result = await mortgageHtmlImportDialog({
         properties: ["openFile", "multiSelections"],
-        filters: [{ name: "Mortgage HTML documents", extensions: ["html", "htm"] }],
+        filters: [{ name: "Mortgage documents", extensions: ["html", "htm", "pdf"] }],
       });
       if (result.canceled || result.filePaths.length === 0) return null;
       return await mortgageBankImportService.previewFiles({
@@ -323,6 +346,31 @@ export function registerMortgageImportChannels({
       });
     } finally {
       mortgageBankImportService.finishPreviewRequest(request.requestId);
+    }
+  });
+
+  ipcMain.handle("mortgageImport:addFile", async (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    if (!isRecord(input) || Object.hasOwn(input, "filePath") || Object.hasOwn(input, "filePaths")) {
+      throw new Error("Mortgage files must be chosen by the desktop dialog.");
+    }
+    const requestId = parseNonEmptyString(input["requestId"], "requestId");
+    const previewId = parseNonEmptyString(input["previewId"], "previewId");
+    mortgageBankImportService.beginPreviewRequest(requestId);
+    try {
+      const result = await mortgageHtmlImportDialog({
+        properties: ["openFile"],
+        filters: [{ name: "Mortgage documents", extensions: ["html", "htm", "pdf"] }],
+      });
+      if (result.canceled || result.filePaths.length === 0) return null;
+      if (result.filePaths.length !== 1) throw new Error("Choose one additional mortgage file.");
+      return await mortgageBankImportService.addFile({
+        previewId,
+        requestId,
+        filePath: result.filePaths[0]!,
+      });
+    } finally {
+      mortgageBankImportService.finishPreviewRequest(requestId);
     }
   });
 
@@ -379,6 +427,15 @@ export function registerMortgageImportChannels({
         throw new Error("Mortgage evidence was saved but its summary could not be loaded.");
       }
       return summary;
+    });
+  });
+
+  ipcMain.handle("mortgageImport:saveReviewedTerms", async (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    const request = parseReviewedTermsInput(input);
+    await ledgerOperationCoordinator.runExclusive(() => {
+      mortgageBankImportService.saveReviewedTerms(request);
+      runtimeState.ledgerGeneration += 1;
     });
   });
 

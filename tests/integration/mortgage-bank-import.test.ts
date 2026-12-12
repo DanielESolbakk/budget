@@ -6,8 +6,10 @@ import { describe, expect, it, vi } from "vitest";
 import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
+import { validateBackupSnapshot } from "../../src/app/backup/validateBackupSnapshot.js";
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import { exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
+import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
 import { SNAPSHOT_VERSION } from "../../src/domain/backup/snapshotContract.js";
 import {
   createMortgageEvidenceAcceptanceSummary,
@@ -20,6 +22,7 @@ import {
   getMortgageScheduleDueDate,
   parseRogalandMortgageHtml,
 } from "../../src/domain/import/rogalandMortgageHtml.js";
+import { createSyntheticPdfWithText } from "../helpers/createSyntheticPdf.js";
 
 const VALID_DETAILS_HTML = `
   <h1>Lånedetaljer</h1>
@@ -88,6 +91,239 @@ function getRecord(value: unknown, name: string): Record<string, unknown> {
 }
 
 describe("bounded mortgage HTML file reads", () => {
+  it("retains bank-stated payment evidence through restart, backup and restore without recording payments", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-stated-payment-"));
+    const detailsPath = join(directory, "details.html");
+    const databasePath = join(directory, "ledger.sqlite");
+    const backupPath = join(directory, "backup.json");
+    writeFileSync(detailsPath, `
+      <title>Lånedetaljer - Rogaland Sparebank</title>
+      <div class="loan-details-interest">
+        <span>Nominell rente</span><span>5.25 %</span>
+        <span class="loan-details-interest__label--small">Effektiv rente 5.75 %
+          <button>Eksempel 9.99 %</button>
+        </span>
+      </div>
+      <dl>
+        <dt>Lånevaluta</dt><dd>NOK</dd>
+        <dt>Trekkdato</dt><dd>Den 15. hver måned<button>Endre trekkdato</button></dd>
+        <dt>Terminbeløp</dt><dd>12 345,67 kr</dd>
+      </dl>
+    `, "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      const service = createMortgageBankImportService(database);
+      const preview = await service.previewFiles({
+        filePaths: [detailsPath],
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: false,
+      });
+      service.confirmAttachmentPreview(preview.previewId);
+      await service.revalidatePreview(preview.previewId);
+      const accepted = service.acceptPreview(preview.previewId, true);
+      const expected = expect.arrayContaining([
+        expect.objectContaining({ field: "effectiveAnnualRateBasisPoints", valueBasisPoints: 575 }),
+        expect.objectContaining({ field: "paymentAmountMinor", amountMinor: 1_234_567 }),
+        expect.objectContaining({ field: "paymentDayOfMonth", dayOfMonth: 15 }),
+      ]);
+      expect(service.listEvidenceSummaries()[0]?.documents[0]?.parsedDocument.detailsFields).toEqual(expected);
+      expect(database.listLoanBalanceSnapshots(accepted.loanId)).toHaveLength(0);
+      expect(database.loadLedgerSnapshotData().transactions).toHaveLength(0);
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: backupPath });
+      const falselyLegacy = JSON.parse(readFileSync(backupPath, "utf8"));
+      falselyLegacy.metadata.version = "28";
+      expect(() => validateBackupSnapshot(falselyLegacy, backupPath)).toThrow(/mortgage evidence/i);
+      const restored = restoreBackupSnapshot({ snapshotPath: backupPath });
+      expect(restored.mortgageEvidenceVersions?.[0]?.documents[0]?.parsedDocument.detailsFields).toEqual(expected);
+      expect(restored.loanBalanceSnapshots).toHaveLength(0);
+      expect(restored.transactions).toHaveLength(0);
+      const reopened = createLocalLedgerDatabase({ dbPath: databasePath });
+      try {
+        expect(createMortgageBankImportService(reopened).listEvidenceSummaries()[0]
+          ?.documents[0]?.parsedDocument.detailsFields).toEqual(expected);
+      } finally {
+        reopened.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("reviews and saves loan-details PDF together with a repayment-plan HTML without guessing missing terms", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-pdf-pair-"));
+    const detailsPath = join(directory, "details.pdf");
+    const schedulePath = join(directory, "schedule.html");
+    writeFileSync(detailsPath, createSyntheticPdfWithText([
+      "Rogaland Sparebank",
+      "Lånedetaljer",
+      "Nominell rente",
+      "5,25 %",
+      "Opprinnelig lånebeløp -100 000,00",
+      "Nedbetalt dato August 2051",
+      "Kontonummer PRIVATE-SYNTHETIC-REFERENCE",
+    ].join("\n")));
+    writeFileSync(schedulePath, VALID_SCHEDULE_HTML, "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      const service = createMortgageBankImportService(database);
+      const preview = await service.previewFiles({
+        filePaths: [detailsPath, schedulePath],
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: false,
+      });
+      expect(preview.documents.map((document) => document.role)).toEqual(["details", "schedule"]);
+      expect(preview.documents[0]?.parsedDocument.detailsFields).toEqual(expect.arrayContaining([
+        expect.objectContaining({ field: "nominalAnnualRateBasisPoints", valueBasisPoints: 525 }),
+        expect.objectContaining({ field: "originalPrincipalMinor", amountMinor: -10_000_000 }),
+        expect.objectContaining({ field: "payoffDate", dateIso: null, sourceValue: "August 2051" }),
+      ]));
+      const confirmed = service.confirmAttachmentPreview(preview.previewId);
+      expect(confirmed.reviewState).toBe("review-required");
+      await service.revalidatePreview(preview.previewId);
+      const accepted = service.acceptPreview(preview.previewId, true);
+      expect(accepted.documents.map((document) => document.role)).toEqual(["details", "schedule"]);
+      expect(service).toHaveProperty("saveReviewedTerms");
+      const initialReviewRevision = service.listEvidenceSummaries()[0]?.reviewedTermsRevision;
+      expect(initialReviewRevision).toEqual(expect.any(String));
+      service.saveReviewedTerms({
+        loanId: accepted.loanId,
+        sourceVersionId: accepted.id,
+        expectedReviewRevision: initialReviewRevision!,
+        fields: ["originalPrincipalMinor"],
+      });
+      expect(() => service.saveReviewedTerms({
+        loanId: accepted.loanId,
+        sourceVersionId: accepted.id,
+        expectedReviewRevision: initialReviewRevision!,
+        fields: ["nominalAnnualRateBasisPoints"],
+      })).toThrow(/changed/i);
+      const nextReviewRevision = service.listEvidenceSummaries()[0]!.reviewedTermsRevision!;
+      expect(() => service.saveReviewedTerms({
+        loanId: accepted.loanId,
+        sourceVersionId: accepted.id,
+        expectedReviewRevision: nextReviewRevision,
+        fields: ["originalPrincipalMinor", "nominalAnnualRateBasisPoints"],
+      })).toThrow(/already populated/i);
+      expect(database.listSourceOnlyLoanRecords(accepted.householdId)[0]?.reviewedTerms).toEqual({
+        originalPrincipalMinor: { value: 10_000_000, sourceVersionId: accepted.id },
+      });
+      expect(() => service.saveReviewedTerms({
+        loanId: accepted.loanId,
+        sourceVersionId: "other-version",
+        expectedReviewRevision: nextReviewRevision,
+        fields: ["nominalAnnualRateBasisPoints"],
+      })).toThrow(/changed/i);
+      service.saveReviewedTerms({
+        loanId: accepted.loanId,
+        sourceVersionId: accepted.id,
+        expectedReviewRevision: nextReviewRevision,
+        fields: ["nominalAnnualRateBasisPoints"],
+      });
+      expect(database.listSourceOnlyLoanRecords(accepted.householdId)[0]?.reviewedTerms).toEqual({
+        originalPrincipalMinor: { value: 10_000_000, sourceVersionId: accepted.id },
+        nominalAnnualRateBasisPoints: { value: 525, sourceVersionId: accepted.id },
+      });
+      const reopened = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+      try {
+        expect(reopened.listSourceOnlyLoanRecords(accepted.householdId)[0]?.reviewedTerms).toEqual({
+          originalPrincipalMinor: { value: 10_000_000, sourceVersionId: accepted.id },
+          nominalAnnualRateBasisPoints: { value: 525, sourceVersionId: accepted.id },
+        });
+      } finally {
+        reopened.close();
+      }
+      const exportPath = join(directory, "loan-history.json");
+      exportLoanHistoryToFile(database, exportPath);
+      const exported = JSON.parse(readFileSync(exportPath, "utf8"));
+      expect(exported.sourceOnlyLoanRecords[0].reviewedTerms).toEqual({
+        originalPrincipalMinor: { value: 10_000_000, sourceVersionId: accepted.id },
+        nominalAnnualRateBasisPoints: { value: 525, sourceVersionId: accepted.id },
+      });
+      expect(readFileSync(exportPath, "utf8")).not.toContain("PRIVATE-SYNTHETIC-REFERENCE");
+      expect(service.listEvidenceSummaries()[0]?.documents[0]?.parsedDocument.detailsFields)
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ field: "nominalAnnualRateBasisPoints", valueBasisPoints: 525 }),
+        ]));
+      const undo = service.previewUndo(accepted.loanId);
+      service.confirmUndo(undo.previewId);
+      expect(database.listSourceOnlyLoanRecords(accepted.householdId)[0]?.reviewedTerms).toEqual({
+        originalPrincipalMinor: { value: 10_000_000, sourceVersionId: accepted.id },
+        nominalAnnualRateBasisPoints: { value: 525, sourceVersionId: accepted.id },
+      });
+      expect(database.listMortgageEvidenceVersions(accepted.householdId, accepted.loanId)[0]?.id).toBe(accepted.id);
+      const snapshotPath = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      expect(readFileSync(snapshotPath, "utf8")).not.toContain("PRIVATE-SYNTHETIC-REFERENCE");
+      const altered = JSON.parse(readFileSync(snapshotPath, "utf8"));
+      altered.sourceOnlyLoanRecords[0].reviewedTerms.originalPrincipalMinor.value = 42;
+      expect(() => validateBackupSnapshot(altered, snapshotPath)).toThrow(/reviewed mortgage term source/i);
+      const version28 = JSON.parse(readFileSync(snapshotPath, "utf8"));
+      version28.metadata.version = "28";
+      const version28Path = join(directory, "backup-v28.json");
+      writeFileSync(version28Path, JSON.stringify(version28), "utf8");
+      const restored28 = restoreBackupSnapshot({ snapshotPath: version28Path });
+      expect(restored28.sourceOnlyLoanRecords?.[0]?.reviewedTerms).toEqual({
+        originalPrincipalMinor: { value: 10_000_000, sourceVersionId: accepted.id },
+        nominalAnnualRateBasisPoints: { value: 525, sourceVersionId: accepted.id },
+      });
+      expect(restored28.categories).toEqual(version28.categories);
+      expect(restored28.recoveryHistory).toEqual(version28.recoveryHistory);
+      const oldSnapshot = JSON.parse(readFileSync(snapshotPath, "utf8"));
+      oldSnapshot.metadata.version = "27";
+      delete oldSnapshot.sourceOnlyLoanRecords[0].reviewedTerms;
+      expect(validateBackupSnapshot(oldSnapshot, snapshotPath).metadata.version).toBe("27");
+      database.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect(database.listSourceOnlyLoanRecords(accepted.householdId)[0]?.reviewedTerms).toEqual({
+        originalPrincipalMinor: { value: 10_000_000, sourceVersionId: accepted.id },
+        nominalAnnualRateBasisPoints: { value: 525, sourceVersionId: accepted.id },
+      });
+      expect(service.listEvidenceSummaries()[0]?.documents[0]?.parsedDocument.detailsFields)
+        .toEqual(expect.arrayContaining([
+          expect.objectContaining({ field: "nominalAnnualRateBasisPoints", valueBasisPoints: 525 }),
+        ]));
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the first preview usable when an added PDF is malformed", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-add-invalid-"));
+    const detailsPath = join(directory, "details.html");
+    const invalidPath = join(directory, "invalid.pdf");
+    writeFileSync(detailsPath, VALID_DETAILS_HTML, "utf8");
+    writeFileSync(invalidPath, "not a PDF", "utf8");
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      const service = createMortgageBankImportService(database);
+      const preview = await service.previewFiles({
+        filePaths: [detailsPath],
+        target: { kind: "new-source-only", label: "Synthetic mortgage", currencyCode: "NOK" },
+        attachmentConfirmed: false,
+      });
+      const requestId = "add-invalid-pdf";
+      service.beginPreviewRequest(requestId);
+      await expect(service.addFile({ previewId: preview.previewId, requestId, filePath: invalidPath }))
+        .rejects.toThrow(/valid PDF signature/);
+      service.confirmAttachmentPreview(preview.previewId);
+      await service.revalidatePreview(preview.previewId);
+      expect(service.acceptPreview(preview.previewId, true).documents).toHaveLength(1);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("accepts verified monthly periods from a paired annual-summary bank layout without guessing missing facts", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-grouped-pair-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
@@ -125,8 +361,24 @@ describe("bounded mortgage HTML file reads", () => {
       expect(accepted.sourceAsOfDateIso).toBeNull();
       expect(accepted.documents.map((document) =>
         document.parsedDocument.identityEvidence.currencyCode)).toEqual([null, null]);
-      expect(createMortgageEvidenceAcceptanceSummary(accepted).monthlyObligationIdentities)
+      const summary = createMortgageEvidenceAcceptanceSummary(accepted);
+      expect(summary.monthlyObligationIdentities)
         .toEqual([{ loanId: accepted.loanId, year: 2026, month: 12 }]);
+      expect(summary).toMatchObject({
+        documents: [
+          {
+            role: "details",
+            parsedDocument: {
+              detailsFields: expect.arrayContaining([expect.objectContaining({
+                field: "nominalAnnualRateBasisPoints",
+                valueBasisPoints: 525,
+              })]),
+            },
+          },
+          { role: "schedule" },
+        ],
+        excludedSchedulePeriodKeys: ["2026", "2026-11"],
+      });
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

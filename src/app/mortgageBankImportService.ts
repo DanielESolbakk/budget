@@ -2,9 +2,10 @@ import { constants as bufferConstants } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { TextDecoder } from "node:util";
+import { extname } from "node:path";
 import { DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS } from "../domain/householdShareValidation.js";
 import { getEffectiveLoanChangeRecords } from "../domain/loanChangeEvents.js";
-import { validateSourceOnlyLoanRecordInput } from "../domain/loanRecordValidation.js";
+import { selectReviewedMortgageTerms, validateSourceOnlyLoanRecordInput } from "../domain/loanRecordValidation.js";
 import { getActiveMortgagePaymentDecisions } from "../domain/import/mortgagePaymentDecisions.js";
 import {
   compareMortgageBankRefreshSnapshots,
@@ -52,6 +53,7 @@ import type {
   MortgageScheduleHeaderMapping,
   MortgageScheduleValidationResult,
   MortgageTermComparison,
+  SaveReviewedMortgageTermsRequest,
 } from "../shared/mortgageBankEvidence.js";
 import {
   getActiveMortgageReplacementEffectiveDates,
@@ -67,7 +69,12 @@ import {
   PROVISIONAL_MORTGAGE_HTML_MAX_BYTES,
   PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
 } from "../shared/mortgageBankEvidence.js";
-import type { SourceOnlyLoanRecord, SourceOnlyLoanRecordInput } from "../domain/types.js";
+import type {
+  SourceOnlyLoanRecord,
+  SourceOnlyLoanRecordInput,
+} from "../domain/types.js";
+import { parseRogalandMortgageDetailsPdfText } from "../domain/import/rogalandMortgageDetailsPdf.js";
+import { extractSourceDocumentFromBuffer } from "./import/extractPdfText.js";
 
 const READ_CHUNK_BYTES = 64 * 1024;
 
@@ -126,6 +133,11 @@ export interface MortgageBankImportService {
     readonly target: MortgageImportPreviewTarget;
     readonly attachmentConfirmed: boolean;
   }) => Promise<MortgageBankImportPreview>;
+  addFile: (input: {
+    readonly previewId: string;
+    readonly requestId: string;
+    readonly filePath: string;
+  }) => Promise<MortgageBankImportPreview>;
   assignTarget: (input: {
     readonly previewId: string;
     readonly target: MortgageImportTarget;
@@ -149,6 +161,7 @@ export interface MortgageBankImportService {
   confirmUndo: (previewId: string) => MortgageEvidenceUndoEvent;
   cancelUndoPreview: (previewId: string) => boolean;
   listEvidenceSummaries: () => MortgageEvidenceAcceptanceSummary[];
+  saveReviewedTerms: (input: SaveReviewedMortgageTermsRequest) => void;
   applyScheduleMapping: (input: {
     readonly previewId: string;
     readonly sourceIndex: number;
@@ -265,10 +278,8 @@ export function createMortgageEvidenceAcceptanceSummary(
   retiredSchedulePeriodKeys: readonly string[] = []
 ): MortgageEvidenceAcceptanceSummary {
   const invalidatedPeriodKeys = new Set([...invalidatedSchedulePeriodKeys, ...retiredSchedulePeriodKeys]);
-  const acceptedSchedulePeriodKeys = new Set(
-    getMortgageScheduleAcceptanceScope(version.documents, version.scheduleValidation)
-      .acceptedSchedulePeriodKeys
-  );
+  const scheduleScope = getMortgageScheduleAcceptanceScope(version.documents, version.scheduleValidation);
+  const acceptedSchedulePeriodKeys = new Set(scheduleScope.acceptedSchedulePeriodKeys);
   const monthlyObligationIdentities: MortgageEvidenceAcceptanceSummary["monthlyObligationIdentities"][number][] = [];
   const seenPeriods = new Set<string>();
   for (const document of version.documents) {
@@ -300,6 +311,11 @@ export function createMortgageEvidenceAcceptanceSummary(
     sourceAsOfDateIso: version.sourceAsOfDateIso,
     importedAtIso: version.importedAtIso,
     documentRoles: version.documents.map((document) => document.role),
+    documents: version.documents.map((document) => ({
+      role: document.role,
+      parsedDocument: toMortgageSchedulePreviewDocument(document.parsedDocument),
+    })),
+    excludedSchedulePeriodKeys: scheduleScope.excludedSchedulePeriodKeys,
     attachment: version.attachment,
     termDifferenceCount: version.termComparisons.filter((comparison) =>
       comparison.status === "differs"
@@ -374,11 +390,11 @@ function toMortgageSchedulePreviewDocument(
   };
 }
 
-export async function readBoundedMortgageHtmlFile(
+async function readBoundedMortgageBytes(
   filePath: string,
   maxBytes: number,
   signal?: AbortSignal
-): Promise<string> {
+): Promise<Buffer> {
   if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0 || maxBytes >= bufferConstants.MAX_LENGTH) {
     throw new RangeError("Mortgage HTML byte limit must be a positive safe integer.");
   }
@@ -413,10 +429,38 @@ export async function readBoundedMortgageHtmlFile(
       throw new RangeError("Mortgage HTML file changed while being read.");
     }
 
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, totalBytesRead));
+    return bytes.subarray(0, totalBytesRead);
   } finally {
     await file.close();
   }
+}
+
+export async function readBoundedMortgageHtmlFile(
+  filePath: string,
+  maxBytes: number,
+  signal?: AbortSignal
+): Promise<string> {
+  return new TextDecoder("utf-8", { fatal: true }).decode(
+    await readBoundedMortgageBytes(filePath, maxBytes, signal)
+  );
+}
+
+async function readBoundedMortgageSourceFile(
+  filePath: string,
+  maxBytes: number,
+  signal?: AbortSignal
+): Promise<string> {
+  const bytes = await readBoundedMortgageBytes(filePath, maxBytes, signal);
+  const isPdf = bytes.subarray(0, 5).toString("ascii") === "%PDF-";
+  if (extname(filePath).toLowerCase() === ".pdf" && !isPdf) {
+    throw new Error("The selected PDF does not have a valid PDF signature.");
+  }
+  if (isPdf) return bytes.toString("latin1");
+  return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+}
+
+function mortgageSourceHash(source: string): string {
+  return createHash("sha256").update(source, source.startsWith("%PDF-") ? "latin1" : "utf8").digest("hex");
 }
 
 export async function previewMortgageScheduleFile(
@@ -1210,48 +1254,63 @@ export function createMortgageBankImportService(
     try {
       cancellation.signal.throwIfAborted();
       sources = await Promise.all(input.filePaths.map((filePath) =>
-        readBoundedMortgageHtmlFile(filePath, maxBytesPerFile, cancellation.signal)
+        readBoundedMortgageSourceFile(filePath, maxBytesPerFile, cancellation.signal)
       ));
       cancellation.signal.throwIfAborted();
     } catch (error) {
       activePreviewRequests.delete(previewId);
       throw error;
     }
-    activePreviewRequests.delete(previewId);
-    if (mappingApplication !== undefined) {
-      if (mappingApplication.expectedSourceHashes.length !== sources.length ||
-          sources.some((source, index) =>
-            createHash("sha256").update(source, "utf8").digest("hex") !==
-              mappingApplication.expectedSourceHashes[index]
-          )) {
-        throw new Error("Mortgage source files changed after the mapping preview.");
-      }
-    }
-    const savedMappings = database.listMortgageBankLayoutMappings(metadata.household.id);
     let autoAppliedMapping: MortgageBankLayoutMapping | undefined;
-    const parsedDocuments = sources.map((source, sourceIndex) => {
-      const explicitMapping = mappingApplication?.sourceIndex === sourceIndex
-        ? mappingApplication.mapping
-        : undefined;
-      if (explicitMapping !== undefined) {
-        return parseRogalandMortgageHtml(source, parserLimits, explicitMapping);
+    let parsedDocuments: MortgageHtmlParseResult[];
+    try {
+      if (mappingApplication !== undefined) {
+        if (mappingApplication.expectedSourceHashes.length !== sources.length ||
+            sources.some((source, index) =>
+              mortgageSourceHash(source) !== mappingApplication.expectedSourceHashes[index]
+            )) {
+          throw new Error("Mortgage source files changed after the mapping preview.");
+        }
       }
-      const matchingMappings = savedMappings.flatMap((mapping) => {
-        const parsed = parseRogalandMortgageHtml(source, parserLimits, mapping);
-        return parsed.role === "schedule" && parsed.scheduleRows.length > 0
-          ? [{ mapping, parsed }]
-          : [];
-      });
-      if (matchingMappings.length === 1) {
-        autoAppliedMapping ??= matchingMappings[0]?.mapping;
-        return matchingMappings[0]!.parsed;
-      }
-      return parseRogalandMortgageHtml(source, parserLimits);
-    });
+      const savedMappings = database.listMortgageBankLayoutMappings(metadata.household.id);
+      parsedDocuments = await Promise.all(sources.map(async (source, sourceIndex) => {
+        if (source.startsWith("%PDF-")) {
+          cancellation.signal.throwIfAborted();
+          const document = await extractSourceDocumentFromBuffer(
+            Buffer.from(source, "latin1"),
+            "pdf",
+            { maxPages: 20, maxTextCharacters: parserLimits.maxSourceCharacters }
+          );
+          cancellation.signal.throwIfAborted();
+          return parseRogalandMortgageDetailsPdfText(document.text, parserLimits);
+        }
+        const explicitMapping = mappingApplication?.sourceIndex === sourceIndex
+          ? mappingApplication.mapping
+          : undefined;
+        if (explicitMapping !== undefined) {
+          return parseRogalandMortgageHtml(source, parserLimits, explicitMapping);
+        }
+        const matchingMappings = savedMappings.flatMap((mapping) => {
+          const parsed = parseRogalandMortgageHtml(source, parserLimits, mapping);
+          return parsed.role === "schedule" && parsed.scheduleRows.length > 0
+            ? [{ mapping, parsed }]
+            : [];
+        });
+        if (matchingMappings.length === 1) {
+          autoAppliedMapping ??= matchingMappings[0]?.mapping;
+          return matchingMappings[0]!.parsed;
+        }
+        return parseRogalandMortgageHtml(source, parserLimits);
+      }));
+      cancellation.signal.throwIfAborted();
+    } finally {
+      activePreviewRequests.delete(previewId);
+    }
     const targetIdentity = input.target.kind === "existing"
       ? currentLoanIdentity(database, metadata.household.id, input.target.loanId)
       : null;
     const mappingCandidates: MortgageImportMappingCandidate[] = sources.flatMap((source, sourceIndex) => {
+      if (source.startsWith("%PDF-")) return [];
       const parsed = parsedDocuments[sourceIndex];
       if (parsed?.role !== "unknown" &&
           !(parsed?.role === "schedule" && parsed.parseStatus === "unsupported")) {
@@ -1643,9 +1702,7 @@ export function createMortgageBankImportService(
       createdAtIso: timestamp,
       updatedAtIso: timestamp,
     };
-    const expectedSourceHashes = stored.sourceHtml.map((source) =>
-      createHash("sha256").update(source, "utf8").digest("hex")
-    );
+    const expectedSourceHashes = stored.sourceHtml.map(mortgageSourceHash);
     previews.delete(input.previewId);
     beginPreviewRequest(input.previewId);
     try {
@@ -1687,6 +1744,36 @@ export function createMortgageBankImportService(
     }
   }
 
+  async function addFile(input: {
+    readonly previewId: string;
+    readonly requestId: string;
+    readonly filePath: string;
+  }): Promise<MortgageBankImportPreview> {
+    await revalidatePreview(input.previewId);
+    const stored = previews.get(input.previewId);
+    if (stored === undefined || stored.filePaths.length !== 1) {
+      throw new Error("Add a second file only to a preview containing one file.");
+    }
+    let next: MortgageBankImportPreview | undefined;
+    try {
+      next = await previewFiles({
+        requestId: input.requestId,
+        filePaths: [stored.filePaths[0]!, input.filePath],
+        target: stored.preview.target,
+        attachmentConfirmed: false,
+      });
+      await revalidatePreview(input.previewId);
+      if (previews.get(input.previewId) !== stored || !previews.has(next.previewId)) {
+        throw new Error("Mortgage import context changed while adding the file.");
+      }
+      previews.delete(input.previewId);
+      return next;
+    } catch (error) {
+      if (next !== undefined) previews.delete(next.previewId);
+      throw error;
+    }
+  }
+
   async function revalidatePreview(previewId: string): Promise<void> {
     const currentTime = now().getTime();
     removeExpiredPreviews(currentTime);
@@ -1704,15 +1791,14 @@ export function createMortgageBankImportService(
     let currentSources: string[];
     try {
       currentSources = await Promise.all(stored.filePaths.map((filePath) =>
-        readBoundedMortgageHtmlFile(filePath, maxBytesPerFile)
+        readBoundedMortgageSourceFile(filePath, maxBytesPerFile)
       ));
     } catch (error) {
       previews.delete(previewId);
       throw error;
     }
     if (currentSources.some((source, index) =>
-      createHash("sha256").update(source, "utf8").digest("hex") !==
-        createHash("sha256").update(stored.sourceHtml[index] ?? "", "utf8").digest("hex")
+      mortgageSourceHash(source) !== mortgageSourceHash(stored.sourceHtml[index] ?? "")
     )) {
       previews.delete(previewId);
       throw new Error("Mortgage source file changed after preview.");
@@ -2066,8 +2152,10 @@ export function createMortgageBankImportService(
       importedAtIso,
       documents: stored.sourceDocuments.map(({ role, sourceHtml, parsedDocument }) => ({
         role,
-        sourceHashSha256: createHash("sha256").update(sourceHtml, "utf8").digest("hex"),
-        parserVersion: ROGALAND_MORTGAGE_PARSER_VERSION,
+        sourceHashSha256: mortgageSourceHash(sourceHtml),
+        parserVersion: sourceHtml.startsWith("%PDF-")
+          ? "rogaland-mortgage-details-pdf-1"
+          : ROGALAND_MORTGAGE_PARSER_VERSION,
         parserLimits: stored.parserLimits,
         parsedDocument,
       })),
@@ -2421,11 +2509,53 @@ export function createMortgageBankImportService(
     );
   }
 
+  function reviewedTermsRevision(loanRevision: string, version: MortgageEvidenceVersion): string {
+    return createHash("sha256").update(JSON.stringify({ loanRevision, version })).digest("hex");
+  }
+
+  function saveReviewedTerms(input: SaveReviewedMortgageTermsRequest): void {
+    const metadata = database.loadRuntimeMetadata();
+    if (metadata === null) throw new Error("Local household is not available for mortgage import.");
+    if (!Array.isArray(input.fields) || input.fields.some((field) =>
+      field !== "originalPrincipalMinor" && field !== "nominalAnnualRateBasisPoints"
+    )) throw new Error("Select supported mortgage fields.");
+    const householdId = metadata.household.id;
+    const revision = database.getMortgageEvidenceRevision(input.loanId, householdId);
+    const loan = database.listSourceOnlyLoanRecords(householdId).find((candidate) => candidate.id === input.loanId);
+    const history = database.listMortgageEvidenceLifecycleEvents(householdId, input.loanId);
+    if (revision === null || loan === undefined ||
+        getMortgageEvidenceLifecycleState(history, input.loanId).selectedVersionId !== input.sourceVersionId) {
+      throw new Error("Loan or selected mortgage source changed; review it again.");
+    }
+    const version = database.listMortgageEvidenceVersions(householdId, input.loanId)
+      .find((candidate) => candidate.id === input.sourceVersionId);
+    if (version === undefined || reviewedTermsRevision(revision, version) !== input.expectedReviewRevision) {
+      throw new Error("Loan evidence changed; review the source again.");
+    }
+    const details = version?.documents.filter((document) => document.role === "details") ?? [];
+    if (details.length !== 1 || details[0]?.parsedDocument.parseStatus === "unsupported" ||
+        details[0]?.parsedDocument.identityEvidence.conflicts.length !== 0 ||
+        (details[0]?.parsedDocument.identityEvidence.currencyCode != null &&
+          details[0].parsedDocument.identityEvidence.currencyCode !== loan.currencyCode)) {
+      throw new Error("The loan details source is unavailable or conflicts with this loan.");
+    }
+    const terms = selectReviewedMortgageTerms(details[0]!.parsedDocument.detailsFields, version.id, input.fields);
+    database.saveReviewedMortgageTerms(householdId, input.loanId, revision, terms, () => {
+      const currentVersion = database.listMortgageEvidenceVersions(householdId, input.loanId)
+        .find((candidate) => candidate.id === input.sourceVersionId);
+      if (currentVersion === undefined ||
+          reviewedTermsRevision(revision, currentVersion) !== input.expectedReviewRevision) {
+        throw new Error("Loan evidence changed; review the source again.");
+      }
+    });
+  }
+
   function listEvidenceSummaries(): MortgageEvidenceAcceptanceSummary[] {
     const metadata = database.loadRuntimeMetadata();
     if (metadata === null) throw new Error("Local household is not available for mortgage import.");
     const householdId = metadata.household.id;
     const versions = database.listMortgageEvidenceVersions(householdId);
+    const sourceOnlyLoanIds = new Set(database.listSourceOnlyLoanRecords(householdId).map((loan) => loan.id));
     const householdLifecycleEvents =
       database.listMortgageEvidenceLifecycleEvents(householdId);
     const acceptanceEventsByLoan = new Map<string, MortgageEvidenceAcceptanceEvent[]>();
@@ -2507,13 +2637,17 @@ export function createMortgageBankImportService(
         : getRetiredMortgageSchedulePeriodKeys(
             version, acceptance, effectiveChanges, replacementEffectiveDateIsos
           );
-      return createMortgageEvidenceAcceptanceSummary(
+      const summary = createMortgageEvidenceAcceptanceSummary(
         version,
         invalidatedSchedulePeriodKeys,
         lifecycleState.selectedVersionId === version.id,
         reconciliationCandidates,
         retiredSchedulePeriodKeys
       );
+      if (!summary.isActive || !sourceOnlyLoanIds.has(version.loanId)) return summary;
+      const revision = database.getMortgageEvidenceRevision(version.loanId, householdId);
+      if (revision === null) throw new Error("Mortgage evidence loan was not found.");
+      return { ...summary, reviewedTermsRevision: reviewedTermsRevision(revision, version) };
     });
   }
 
@@ -2521,6 +2655,7 @@ export function createMortgageBankImportService(
     beginPreviewRequest,
     finishPreviewRequest,
     previewFiles,
+    addFile,
     assignTarget,
     revealAttachmentIdentity,
     confirmAttachmentPreview,
@@ -2531,6 +2666,7 @@ export function createMortgageBankImportService(
     confirmUndo,
     cancelUndoPreview,
     listEvidenceSummaries,
+    saveReviewedTerms,
     applyScheduleMapping,
     revalidatePreview,
   };

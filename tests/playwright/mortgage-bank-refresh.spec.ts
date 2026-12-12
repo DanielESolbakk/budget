@@ -30,7 +30,7 @@ test("loan closure retires later bank periods and a correction restores their va
   await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
   await window.getByRole("region", {
     name: "Mortgage evidence import for Closure mortgage", exact: true,
-  }).getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  }).getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   const preview = window.getByRole("region", {
     name: "Mortgage evidence preview for Closure mortgage", exact: true,
   });
@@ -133,7 +133,7 @@ test("refresh preview compares changed periods and requires an explicit continui
       exact: true,
     });
     await panel.getByRole("button", {
-      name: "Choose mortgage HTML files",
+      name: "Choose mortgage files",
       exact: true,
     }).click();
     return window.getByRole("region", {
@@ -252,7 +252,7 @@ test("annual refresh shows unknown coverage instead of a monetary change", async
     exact: true,
   });
   await selectFiles(baseline);
-  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await importPanel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   await preview.getByRole("button", {
     name: "Confirm attachment to Annual coverage mortgage",
     exact: true,
@@ -261,7 +261,7 @@ test("annual refresh shows unknown coverage instead of a monetary change", async
   await expect(preview).toBeHidden();
 
   await selectFiles(updated);
-  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await importPanel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   const comparison = preview.getByRole("region", { name: "Mortgage refresh comparison", exact: true });
   await expect(comparison).toContainText("Annual coverage unknown");
   await expect(comparison).toContainText("annual amounts cannot be compared");
@@ -293,7 +293,7 @@ test("a source-only loan change survives reload and exports with its evidence", 
     name: "Import loan from file",
     exact: true,
   });
-  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await importPanel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   await importPanel.getByLabel("Loan label", { exact: true }).fill("Source-only mortgage");
   await importPanel.getByLabel("Currency code", { exact: true }).fill("NOK");
   await importPanel.getByRole("button", { name: "Review imported loan", exact: true }).click();
@@ -333,7 +333,7 @@ test("a source-only loan change survives reload and exports with its evidence", 
   await relatedLoan.getByRole("region", {
     name: "Mortgage evidence import for Related mortgage",
     exact: true,
-  }).getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  }).getByRole("button", { name: "Choose mortgage files", exact: true }).click();
   const relatedPreview = window.getByRole("region", {
     name: "Mortgage evidence preview for Related mortgage",
     exact: true,
@@ -449,7 +449,7 @@ test("refresh blocks a different loan part without allowing a same-loan decision
   });
   await selectFiles([detailsPartA, schedulePartA]);
   await panel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   let preview = window.getByRole("region", {
@@ -471,7 +471,7 @@ test("refresh blocks a different loan part without allowing a same-loan decision
 
   await selectFiles([detailsPartB, schedulePartB]);
   await panel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   preview = window.getByRole("region", {
@@ -522,7 +522,7 @@ test("accepting evidence for another loan keeps the first loan's evidence active
       name: `Mortgage evidence import for ${label}`,
       exact: true,
     });
-    await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+    await panel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
     const preview = window.getByRole("region", {
       name: `Mortgage evidence preview for ${label}`,
       exact: true,
@@ -544,7 +544,7 @@ test("accepting evidence for another loan keeps the first loan's evidence active
   }
   await loans.selectLoan("First mortgage");
   await expect(loans.loan("First mortgage").getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   })).toBeVisible();
 });
@@ -581,7 +581,7 @@ test("older evidence remains separate from the active dated plan", async ({
       process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
       process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
     }, path);
-    await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+    await panel.getByRole("button", { name: "Choose mortgage files", exact: true }).click();
     const preview = window.getByRole("region", {
       name: "Mortgage evidence preview for Dated mortgage",
       exact: true,
@@ -614,7 +614,7 @@ test("older evidence remains separate from the active dated plan", async ({
   }
   await expect(panel).toContainText("Evidence was already accepted. No new version was created.");
   const evidence = loan.getByRole("region", { name: "Mortgage evidence for Dated mortgage" });
-  await evidence.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  await evidence.getByRole("button", { name: "Review undoing bank import", exact: true }).click();
   await expect(evidence.getByRole("region", { name: "Mortgage evidence undo review" }))
     .toContainText("Evidence version 1 will no longer be selected.");
 });
@@ -674,7 +674,7 @@ test("contradictory paired source dates cannot replace accepted evidence", async
   });
   await setFiles([detailsPath, schedulePath]);
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   let preview = window.getByRole("region", {
@@ -693,7 +693,7 @@ test("contradictory paired source dates cannot replace accepted evidence", async
 
   await setFiles([detailsPath, conflictingSchedulePath]);
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   preview = window.getByRole("region", {
@@ -753,7 +753,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const preview = window.getByRole("region", {
@@ -812,7 +812,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
     "A newer download alone does not verify a recorded loan change."
   );
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const repeatPreview = window.getByRole("region", {
@@ -899,7 +899,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
   })).toContainText("Rate change 5.25% effective 2026-12-01");
   await expect(reloadedLoan).toContainText("Review needed for periods: 2026-12");
   await reloadedLoan.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   }).click();
   const undoReview = reloadedLoan.getByRole("region", { name: "Mortgage evidence undo review" });
@@ -935,7 +935,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
   }
   await expect(reloadedLoan).not.toContainText("Review needed for periods:");
   await reloadedLoan.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   }).click();
   const refreshedUndo = reloadedLoan.getByRole("region", {
@@ -1005,7 +1005,7 @@ test("the loan workspace records every supported effective-dated change type and
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const preview = window.getByRole("region", {
@@ -1133,7 +1133,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
     exact: true,
   });
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   const preview = window.getByRole("region", {
@@ -1188,7 +1188,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   });
 
   await loan.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   }).click();
   const undoReview = loan.getByRole("region", {
@@ -1213,7 +1213,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   }).click();
 
   await loan.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   }).click();
   const refreshedUndoReview = loan.getByRole("region", {
@@ -1285,7 +1285,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   }).click();
   await expect(refreshedUndoReview.getByRole("alert")).toContainText("changed after undo preview");
   await refreshedUndoReview.getByRole("button", { name: "Cancel undo review", exact: true }).click();
-  await loan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  await loan.getByRole("button", { name: "Review undoing bank import", exact: true }).click();
   const linkedUndoReview = loan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
   await expect(linkedUndoReview.getByRole("region", {
     name: "Undo outcome summary",
@@ -1366,7 +1366,7 @@ test("undoing a source-only first import preserves the loan and later protected 
     exact: true,
   }).click();
   await importPanel.getByRole("button", {
-    name: "Choose mortgage HTML files",
+    name: "Choose mortgage files",
     exact: true,
   }).click();
   await importPanel.getByLabel("Loan label", { exact: true })
@@ -1429,7 +1429,7 @@ test("undoing a source-only first import preserves the loan and later protected 
     exact: true,
   });
   const reviewUndo = evidencePanel.getByRole("button", {
-    name: "Review mortgage evidence undo",
+    name: "Review undoing bank import",
     exact: true,
   });
   await reviewUndo.focus();

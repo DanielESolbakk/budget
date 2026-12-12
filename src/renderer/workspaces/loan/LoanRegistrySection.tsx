@@ -236,6 +236,16 @@ export function LoanRegistrySection({
       setMortgageEvidenceSummaries(summaries);
   }
 
+  async function refreshReviewedLoanTerms(): Promise<void> {
+    const [refreshedLoans, refreshedEvidence] = await Promise.all([
+      window.budgetApi.loanRegistry.listSourceOnly(),
+      window.budgetApi.mortgageImport.listEvidenceSummaries(),
+    ]);
+    setSourceOnlyLoans(refreshedLoans);
+    setMortgageEvidenceSummaries(refreshedEvidence);
+    onMortgageDataChanged();
+  }
+
   function cancelLoanForm(): void {
     if (isSaving) return;
     const hasDraft =
@@ -864,9 +874,9 @@ export function LoanRegistrySection({
         <div
           role="region"
           className="loan-source-only-records"
-          aria-label="Source-only loan records"
+          aria-label="Imported loans needing details"
         >
-          <h3>Source-only loans</h3>
+          <h3>Imported loans needing details</h3>
           <ul className="loan-source-only-list">
             {sourceOnlyLoans.map((loan) => {
               const linkedProperty = loan.propertyId === undefined
@@ -876,9 +886,9 @@ export function LoanRegistrySection({
                 <li className="loan-source-only-record" key={loan.id}>
                   <div className="loan-source-only-heading">
                     <h4>{loan.label}</h4>
-                    <span>Source-only</span>
+                    <span>Incomplete</span>
                   </div>
-                  <dl className="loan-terms">
+                  <dl className="loan-terms loan-source-only-meta">
                     <div>
                       <dt>Currency</dt>
                       <dd>{loan.currencyCode}</dd>
@@ -889,32 +899,34 @@ export function LoanRegistrySection({
                     </div>
                   </dl>
                   <p>No actual balance or complete loan terms are recorded.</p>
-                  {mortgageEvidenceSummaries.some((version) => version.loanId === loan.id) && (
-                    <ul className="loan-mortgage-evidence-history">
-                      {mortgageEvidenceSummaries
-                        .filter((version) => version.loanId === loan.id)
-                        .map((version) => {
-                          const differenceSummary = mortgageTermDifferenceSummary(version);
-                          const invalidatedSummary = mortgageInvalidatedPeriodSummary(version);
-                          return (
-                            <li key={version.id}>
-                              Evidence version {version.versionNumber} ·{" "}
-                              {version.sourceAsOfDateIso ?? "Source date not identified"} · imported{" "}
-                              {version.importedAtIso} ·{" "}
-                              {version.attachment.status === "confirmed"
-                                ? "Attachment confirmed by user"
-                                : "Attachment verified by identifiers"}
-                              {differenceSummary === null ? "" : ` · ${differenceSummary}`}
-                              {invalidatedSummary === null ? "" : ` · ${invalidatedSummary}`}
-                            </li>
-                          );
-                        })}
-                    </ul>
-                  )}
+                  <section aria-label={`Saved loan details for ${loan.label}`} className="loan-saved-details">
+                    <h5>Saved loan details</h5>
+                    <p>Original loan amount: {loan.reviewedTerms?.originalPrincipalMinor === undefined
+                      ? "Not saved"
+                      : `${formatAmount(loan.reviewedTerms.originalPrincipalMinor.value, loan.currencyCode)} · bank evidence version ${
+                        mortgageEvidenceSummaries.find((version) =>
+                          version.id === loan.reviewedTerms?.originalPrincipalMinor?.sourceVersionId
+                        )?.versionNumber ?? "unavailable"
+                      }`}</p>
+                    <p>Nominal interest rate: {loan.reviewedTerms?.nominalAnnualRateBasisPoints === undefined
+                      ? "Not saved"
+                      : `${new Intl.NumberFormat("nb-NO", {
+                        minimumFractionDigits: 2, maximumFractionDigits: 2,
+                      }).format(loan.reviewedTerms.nominalAnnualRateBasisPoints.value / 100)} % · bank evidence version ${
+                        mortgageEvidenceSummaries.find((version) =>
+                          version.id === loan.reviewedTerms?.nominalAnnualRateBasisPoints?.sourceVersionId
+                        )?.versionNumber ?? "unavailable"
+                      }`}</p>
+                    {loan.reviewedTerms?.nominalAnnualRateBasisPoints !== undefined && (
+                      <p>The stated rate is not necessarily the original rate.</p>
+                    )}
+                  </section>
                   <LoanMortgageImportPanel
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
+                    sourceOnlyLoan={loan}
+                    onReviewedTermsSaved={refreshReviewedLoanTerms}
                     relatedLoans={[...loans, ...sourceOnlyLoans]}
                     properties={properties}
                     evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
@@ -925,6 +937,31 @@ export function LoanRegistrySection({
                     onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
                     onMortgageDataChanged={onMortgageDataChanged}
                   />
+                  {mortgageEvidenceSummaries.some((version) => version.loanId === loan.id) && (
+                    <details className="loan-mortgage-evidence-history">
+                      <summary>Import history and source dates</summary>
+                      <ul>
+                        {mortgageEvidenceSummaries
+                          .filter((version) => version.loanId === loan.id)
+                          .map((version) => {
+                            const differenceSummary = mortgageTermDifferenceSummary(version);
+                            const invalidatedSummary = mortgageInvalidatedPeriodSummary(version);
+                            return (
+                              <li key={version.id}>
+                                Evidence version {version.versionNumber} ·{" "}
+                                {version.sourceAsOfDateIso ?? "Source date not identified"} · imported{" "}
+                                {version.importedAtIso} ·{" "}
+                                {version.attachment.status === "confirmed"
+                                  ? "Attachment confirmed by user"
+                                  : "Attachment verified by identifiers"}
+                                {differenceSummary === null ? "" : ` · ${differenceSummary}`}
+                                {invalidatedSummary === null ? "" : ` · ${invalidatedSummary}`}
+                              </li>
+                            );
+                          })}
+                      </ul>
+                    </details>
+                  )}
                   <LoanChangeHistoryPanel
                     loanId={loan.id}
                     loanLabel={loan.label}

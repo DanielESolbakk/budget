@@ -1551,6 +1551,62 @@ describe("Rogaland mortgage HTML parsing", () => {
     expect(result.parseStatus).toBe("partial");
   });
 
+  it("reads stated effective rate, payment amount and monthly debit day from a bank details page", () => {
+    const result = parseRogalandMortgageHtml(`
+      <title>Lånedetaljer - Rogaland Sparebank</title>
+      <div class="loan-details-interest">
+        <span>Nominell rente</span><span>5.25 %</span>
+        <span class="loan-details-interest__label--small">Effektiv rente 5.75 %
+          <button>Hvordan beregnes effektiv rente? Eksempel 9.99 %</button>
+        </span>
+      </div>
+      <dl>
+        <div><dt>Trekkdato</dt><dd>Den 15. hver måned<button>Endre trekkdato</button></dd></div>
+        <div><dt>Terminbeløp</dt><dd>12 345,67 k‍r</dd></div>
+      </dl>
+    `, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS);
+
+    expect(result.detailsFields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "nominalAnnualRateBasisPoints", valueBasisPoints: 525 }),
+      expect.objectContaining({ field: "effectiveAnnualRateBasisPoints", valueBasisPoints: 575 }),
+      expect.objectContaining({ field: "paymentAmountMinor", amountMinor: 1_234_567 }),
+      expect.objectContaining({ field: "paymentDayOfMonth", dayOfMonth: 15 }),
+    ]));
+  });
+
+  it("does not interpret an example rate or ambiguous debit timing as a loan term", () => {
+    const result = parseRogalandMortgageHtml(`
+      <h1>Lånedetaljer</h1>
+      <div><span>Nominell rente</span><span>5.25 %</span>
+        <button>Eksempel: Effektiv rente 8.00 %</button></div>
+      <dl><dt>Trekkdato</dt><dd>Den 15. eller 16. hver måned</dd></dl>
+    `, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS);
+
+    expect(result.detailsFields).not.toContainEqual(
+      expect.objectContaining({ field: "effectiveAnnualRateBasisPoints" })
+    );
+    expect(result.detailsFields).toContainEqual(
+      expect.objectContaining({ field: "paymentDayOfMonth", dayOfMonth: null })
+    );
+    expect(result.parseStatus).toBe("partial");
+  });
+
+  it("keeps an unreadable bank-stated payment and impossible debit day as partial evidence", () => {
+    const result = parseRogalandMortgageHtml(`
+      <h1>Lånedetaljer</h1>
+      <dl>
+        <dt>Terminbeløp</dt><dd>12 345 eller 13 000 kr</dd>
+        <dt>Trekkdato</dt><dd>Den 32. hver måned</dd>
+      </dl>
+    `, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS);
+
+    expect(result.parseStatus).toBe("partial");
+    expect(result.detailsFields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "paymentAmountMinor", amountMinor: null }),
+      expect.objectContaining({ field: "paymentDayOfMonth", dayOfMonth: null }),
+    ]));
+  });
+
   it.each(["5.250 %", "5.25 % or 6.00 %"])(
     "keeps an ambiguous rate-card value %s unknown",
     (value) => {

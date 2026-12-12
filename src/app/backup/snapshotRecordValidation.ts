@@ -42,7 +42,9 @@ import {
   validateLoanChangeInput,
 } from "../../domain/loanChangeEvents.js";
 import { isIsoCalendarDate } from "../../domain/date/calendarDate.js";
+import { selectReviewedMortgageTerms } from "../../domain/loanRecordValidation.js";
 import {
+  parseRogalandMortgagePaymentDay,
   parseRogalandMortgageSourceDate,
   validateMortgageScheduleHeaderMapping,
 } from "../../domain/import/rogalandMortgageHtml.js";
@@ -206,7 +208,8 @@ function isMortgageTermComparison(value: unknown): boolean {
 function isMortgageHtmlParseResult(
   value: unknown,
   role: unknown,
-  limits: MortgageHtmlParseLimits
+  limits: MortgageHtmlParseLimits,
+  supportsPaymentEvidence: boolean
 ): value is MortgageHtmlParseResult {
   if (
     (role !== "details" && role !== "schedule") ||
@@ -264,7 +267,9 @@ function isMortgageHtmlParseResult(
     ) {
       return false;
     }
-    if (field.field === "originalPrincipalMinor" || field.field === "remainingPrincipalMinor") {
+    if (field.field === "originalPrincipalMinor" || field.field === "remainingPrincipalMinor" ||
+        field.field === "paymentAmountMinor") {
+      if (field.field === "paymentAmountMinor" && !supportsPaymentEvidence) return false;
       return isNullableSafeInteger(field.amountMinor);
     }
     if (
@@ -275,6 +280,10 @@ function isMortgageHtmlParseResult(
     }
     if (field.field === "payoffDate") {
       return field.dateIso === parseRogalandMortgageSourceDate(field.sourceValue);
+    }
+    if (field.field === "paymentDayOfMonth") {
+      return supportsPaymentEvidence &&
+        field.dayOfMonth === parseRogalandMortgagePaymentDay(field.sourceValue);
     }
     if (field.field === "unsupportedProductType") return true;
     return false;
@@ -931,11 +940,52 @@ export function validateSourceOnlyLoanRecords(
   }
 }
 
+export function validateReviewedMortgageTermSources(
+  loans: readonly SourceOnlyLoanRecord[],
+  versions: readonly MortgageEvidenceVersion[],
+  snapshotPath: string,
+  supportsReviewedTerms: boolean
+): void {
+  for (const loan of loans) {
+    const terms: unknown = loan.reviewedTerms;
+    if (terms === undefined) continue;
+    if (!supportsReviewedTerms || !isRecord(terms) || Object.keys(terms).length === 0) {
+      invalidSnapshot(snapshotPath, "reviewed mortgage terms");
+    }
+    for (const [field, term] of Object.entries(terms)) {
+      if ((field !== "originalPrincipalMinor" && field !== "nominalAnnualRateBasisPoints") ||
+          !isRecord(term) || Object.keys(term).length !== 2 ||
+          !isNonEmptyString(term.sourceVersionId) || typeof term.value !== "number") {
+        invalidSnapshot(snapshotPath, "reviewed mortgage terms");
+      }
+      const source = versions.find((version) =>
+        version.id === term.sourceVersionId && version.loanId === loan.id && version.householdId === loan.householdId
+      );
+      const details = source?.documents.filter((document) => document.role === "details") ?? [];
+      if (details.length !== 1 || details[0]?.parsedDocument.parseStatus === "unsupported" ||
+          details[0]?.parsedDocument.identityEvidence.conflicts.length !== 0 ||
+          (details[0]?.parsedDocument.identityEvidence.currencyCode != null &&
+            details[0].parsedDocument.identityEvidence.currencyCode !== loan.currencyCode)) {
+        invalidSnapshot(snapshotPath, "reviewed mortgage term source");
+      }
+      try {
+        const selected = selectReviewedMortgageTerms(
+          details[0]!.parsedDocument.detailsFields, term.sourceVersionId, [field]
+        );
+        if (selected[field]?.value !== term.value) throw new Error("Source value does not match.");
+      } catch (error) {
+        throw new Error(`Invalid snapshot reviewed mortgage term source: ${snapshotPath}`, { cause: error });
+      }
+    }
+  }
+}
+
 export function validateMortgageEvidenceVersions(
   value: unknown[],
   householdId: string,
   loanIds: Set<string>,
-  snapshotPath: string
+  snapshotPath: string,
+  supportsPaymentEvidence = true
 ): asserts value is MortgageEvidenceVersion[] {
   const versionIds = new Set<string>();
   const lastVersionByLoan = new Map<string, number>();
@@ -1005,7 +1055,7 @@ export function validateMortgageEvidenceVersions(
           document.identityFingerprint,
           parserLimits.maxElements + 1
         ) ||
-        !isMortgageHtmlParseResult(document.parsedDocument, document.role, parserLimits)
+        !isMortgageHtmlParseResult(document.parsedDocument, document.role, parserLimits, supportsPaymentEvidence)
       ) {
         invalidSnapshot(snapshotPath, "mortgage evidence documents");
       }

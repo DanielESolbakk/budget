@@ -92,7 +92,7 @@ interface MortgageDetailFieldEvidenceBase {
 
 export type MortgageDetailFieldEvidence =
   | (MortgageDetailFieldEvidenceBase & {
-      readonly field: "originalPrincipalMinor" | "remainingPrincipalMinor";
+      readonly field: "originalPrincipalMinor" | "remainingPrincipalMinor" | "paymentAmountMinor";
       readonly amountMinor: number | null;
     })
   | (MortgageDetailFieldEvidenceBase & {
@@ -102,6 +102,10 @@ export type MortgageDetailFieldEvidence =
   | (MortgageDetailFieldEvidenceBase & {
       readonly field: "payoffDate";
       readonly dateIso: string | null;
+    })
+  | (MortgageDetailFieldEvidenceBase & {
+      readonly field: "paymentDayOfMonth";
+      readonly dayOfMonth: number | null;
     })
   | (MortgageDetailFieldEvidenceBase & {
       readonly field: "unsupportedProductType";
@@ -195,6 +199,13 @@ export interface MortgageEvidenceDocumentVersion {
   readonly parserLimits: MortgageHtmlParseLimits;
   readonly parsedDocument: MortgageHtmlParseResult;
   readonly identityFingerprint?: MortgageEvidenceIdentityFingerprint;
+}
+
+export interface SaveReviewedMortgageTermsRequest {
+  readonly loanId: string;
+  readonly sourceVersionId: string;
+  readonly expectedReviewRevision: string;
+  readonly fields: readonly ("originalPrincipalMinor" | "nominalAnnualRateBasisPoints")[];
 }
 
 export interface MortgageEvidenceVersion {
@@ -346,6 +357,11 @@ export interface MortgageBankRefreshComparison {
         readonly current: number | null;
       }
     | {
+        readonly field: "paymentAmountMinor" | "paymentDayOfMonth";
+        readonly previous: number | null;
+        readonly current: number | null;
+      }
+    | {
         readonly field: "payoffDate";
         readonly previous: string | null;
         readonly current: string | null;
@@ -464,6 +480,7 @@ export interface MortgageEvidenceAcceptanceSummary {
   readonly loanId: string;
   readonly versionNumber: number;
   readonly isActive: boolean;
+  readonly reviewedTermsRevision?: string;
   /** Source-period identities, not evidence that an obligation is payable or settled. */
   readonly monthlyObligationIdentities: readonly {
     readonly loanId: string;
@@ -473,6 +490,8 @@ export interface MortgageEvidenceAcceptanceSummary {
   readonly sourceAsOfDateIso: string | null;
   readonly importedAtIso: string;
   readonly documentRoles: readonly Exclude<MortgageSourceRole, "unknown">[];
+  readonly documents: readonly MortgageBankImportPreviewDocument[];
+  readonly excludedSchedulePeriodKeys: readonly string[];
   readonly attachment: MortgageDocumentPairingResult;
   readonly termDifferenceCount: number;
   readonly termDifferencesAcknowledged: boolean;

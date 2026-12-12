@@ -386,6 +386,7 @@ export function LoanChangeHistoryPanel({
       aria-label={`Real-world loan changes for ${loanLabel}`}
     >
       <h5>Real-world loan changes</h5>
+      <p>Optionally record a rate change, extra repayment, refinancing, or early payoff.</p>
       {isLoading ? (
         <p role="status">Loading real-world loan changes...</p>
       ) : history.length === 0 ? (
@@ -421,6 +422,7 @@ export function LoanChangeHistoryPanel({
       )}
       {!isNewFormOpen && correctionTarget === null && (
         <button
+          className="action-secondary"
           disabled={isLoading || isSaving}
           onClick={() => {
             setIsNewFormOpen(true);

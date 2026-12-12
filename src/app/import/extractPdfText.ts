@@ -271,7 +271,8 @@ function createPdfSourcePage(
 
 export async function extractSourceDocumentFromBuffer(
   data: Buffer,
-  expectedFormat?: SourceDocumentFormat
+  expectedFormat?: SourceDocumentFormat,
+  limits?: { readonly maxPages: number; readonly maxTextCharacters: number }
 ): Promise<SourceDocument> {
   const isBinaryPdf = data.subarray(0, 5).toString("ascii") === "%PDF-";
   if (expectedFormat === "pdf" && !isBinaryPdf) {
@@ -290,14 +291,24 @@ export async function extractSourceDocumentFromBuffer(
   const document = await getDocument({ data: new Uint8Array(data), standardFontDataUrl }).promise;
 
   try {
+    if (limits !== undefined && document.numPages > limits.maxPages) {
+      throw new RangeError("PDF exceeds the configured page limit.");
+    }
     const pages: SourceDocumentPage[] = [];
     let hasRogalandSource = false;
+    let textCharacters = 0;
 
     for (let pageNumber = 1; pageNumber <= document.numPages; pageNumber += 1) {
       const page = await document.getPage(pageNumber);
       try {
         const viewport = page.getViewport({ scale: 1 });
         const content = await page.getTextContent();
+        textCharacters += content.items.reduce(
+          (total, item) => total + (isTextItem(item) ? item.str.length : 0), 0
+        );
+        if (limits !== undefined && textCharacters > limits.maxTextCharacters) {
+          throw new RangeError("PDF exceeds the configured text limit.");
+        }
         const positionedItems = content.items.flatMap((item): PositionedTextItem[] => {
           if (!isTextItem(item) || item.str.trim().length === 0) return [];
           const [x, y] = viewport.convertToViewportPoint(item.transform[4] ?? 0, item.transform[5] ?? 0);

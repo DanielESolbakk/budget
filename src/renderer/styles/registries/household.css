@@ -90,6 +90,19 @@
   margin: 0 0 0.4rem;
 }
 
+.loan-import-file-content {
+  display: grid;
+  gap: 0.55rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.loan-import-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+
 .loan-import-selected-files ul {
   display: flex;
   flex-wrap: wrap;
@@ -105,6 +118,59 @@
   border: 0;
   padding: 0;
   background: transparent;
+}
+
+.loan-saved-details,
+.loan-reviewed-terms {
+  margin-block: 1.25rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 1rem;
+}
+
+.loan-import-overview .loan-reviewed-terms {
+  margin: 0 0 1.5rem;
+  border: 0;
+  padding: 0 0 1.25rem;
+  border-bottom: 1px solid var(--household-border);
+}
+
+.loan-reviewed-terms fieldset {
+  margin: 0;
+  border: 0;
+  padding: 0;
+}
+
+.loan-reviewed-terms legend {
+  font-weight: 700;
+}
+
+.loan-reviewed-term-choice {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 0.75rem;
+  margin-block: 0.75rem;
+  border: 1px solid var(--household-border);
+  border-radius: 6px;
+  padding: 0.8rem;
+  cursor: pointer;
+}
+
+.loan-reviewed-term-choice input[type="checkbox"] {
+  width: 1.15rem;
+  height: 1.15rem;
+  min-height: 0;
+  margin: 0.15rem 0 0;
+}
+
+.loan-reviewed-term-content {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
 }
 
 .loan-import-overview-figures {
@@ -403,9 +469,67 @@
   margin: 0.6rem 0 0;
 }
 
+.loan-source-only-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+}
+
+.loan-source-only-meta > div {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+}
+
+.household-workspace .loan-source-only-meta dd {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.household-workspace .loan-saved-details {
+  margin: 1rem 0 0;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.household-workspace .loan-saved-details p {
+  margin: 0.35rem 0 0;
+}
+
 .loan-mortgage-import {
   min-width: 0;
   margin-top: 0.85rem;
+}
+
+.loan-mortgage-follow-up {
+  display: grid;
+  gap: 1rem;
+  min-width: 0;
+  margin-top: 1.25rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 1rem;
+}
+
+.loan-mortgage-follow-up > h5,
+.loan-mortgage-follow-up > p,
+.loan-mortgage-action > p {
+  margin: 0;
+}
+
+.loan-mortgage-action {
+  display: grid;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.loan-mortgage-action > button {
+  justify-self: start;
+}
+
+.loan-mortgage-action > * {
+  max-width: 100%;
 }
 
 .loan-mortgage-import-panel {
@@ -777,13 +901,13 @@
   margin-top: 0.75rem;
 }
 
-.loan-mortgage-evidence-history > li {
+.loan-mortgage-evidence-history li {
   margin-top: 0.45rem;
   overflow-wrap: anywhere;
 }
 
 .loan-mortgage-evidence-undo {
-  margin-top: 0.75rem;
+  margin-top: 0;
 }
 
 .loan-mortgage-evidence-undo-review {
@@ -1022,6 +1146,7 @@
 
 @media (max-width: 680px) {
   .loan-import-overview-figures {
+    grid-template-columns: minmax(0, 1fr);
     gap: 1rem;
   }
 

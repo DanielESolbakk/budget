@@ -240,7 +240,8 @@ export function ensureSchema(
       property_id TEXT,
       created_at_iso TEXT NOT NULL,
       responsibility_share_basis_points INTEGER NOT NULL DEFAULT 10000
-        CHECK (typeof(responsibility_share_basis_points) = 'integer' AND responsibility_share_basis_points BETWEEN 0 AND 10000)
+        CHECK (typeof(responsibility_share_basis_points) = 'integer' AND responsibility_share_basis_points BETWEEN 0 AND 10000),
+      reviewed_terms_json TEXT
     );
 
     CREATE INDEX IF NOT EXISTS source_only_loans_by_household_label

@@ -280,6 +280,8 @@ export function resolveRendererBudgetApi(
     },
     mortgageImport: {
       previewFiles: desktopOnlyAction,
+      addFile: desktopOnlyAction,
+      saveReviewedTerms: desktopOnlyAction,
       assignTarget: desktopOnlyAction,
       applyScheduleMapping: desktopOnlyAction,
       revealAttachmentIdentity: desktopOnlyAction,

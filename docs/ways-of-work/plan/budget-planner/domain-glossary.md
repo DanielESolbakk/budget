@@ -40,7 +40,7 @@ Use these terms consistently in planning docs, code, tests, and issue templates.
 | bank-plan version | An immutable interpretation of a lender-supplied repayment plan. | It is projected bank evidence, not an actual balance history or a booked transaction. |
 | mortgage schedule period | A source-defined monthly or annual interval with lender-supplied payment and balance evidence. | Monthly installments and annual summaries have distinct coverage and are never added as duplicate payments. |
 | mortgage obligation | A stable identity for a projected payment occurrence across bank-plan versions. | It is not a ledger transaction; a newer plan version does not create another payable copy. |
-| source-only loan | An explicitly incomplete loan record that can retain valid bank evidence while actual balance or other terms remain unknown. | Missing actuals are not replaced with zero, projected debt, or import time. |
+| source-only loan | An explicitly incomplete loan record that can retain valid bank evidence and explicitly reviewed partial terms while actual balance or other terms remain unknown. | Missing actuals are not replaced with zero, projected debt, or import time; reviewed fields retain source provenance. |
 | source-as-of date | The date a source document describes, when known. | Kept separate from import time, rate-effective date, planned-payment date, and transaction booking date. |
 
 ## Truth Semantics

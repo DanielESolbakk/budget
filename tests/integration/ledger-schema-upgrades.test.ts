@@ -2,11 +2,69 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import type { CategorizationDecision } from "../../src/domain/types.js";
 
 describe("incomplete ledger schema boundary", () => {
+  it.each([1, 2])("migrates a generation %i ledger atomically and preserves source-only loans through reopen", (generation) => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-reviewed-terms-migration-"));
+    const dbPath = join(directory, "ledger.sqlite");
+    let ledger: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    let raw: DatabaseSync | undefined;
+    try {
+      ledger = createLocalLedgerDatabase({ dbPath, seedData: {
+        household: { id: "hh", name: "Synthetic", createdAtIso: "2026-01-01T00:00:00Z" },
+        accounts: [{ id: "acc", householdId: "hh", name: "Current", currencyCode: "NOK" }],
+        transactions: [], importJobs: [], monthlyCategoryTargets: [],
+      } });
+      ledger.createSourceOnlyLoanRecord({
+        id: "loan", householdId: "hh", label: "Mortgage", currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00Z", responsibilityShareBasisPoints: 10000,
+        recordStatus: "source-only",
+      });
+      ledger.close();
+      ledger = undefined;
+      raw = new DatabaseSync(dbPath);
+      if (generation === 1) raw.exec("ALTER TABLE source_only_loan_records DROP COLUMN reviewed_terms_json;");
+      raw.exec(`PRAGMA user_version = ${generation};`);
+      const schema = raw.prepare(`
+        SELECT type, name, tbl_name, sql FROM sqlite_schema
+        WHERE type IN ('table', 'index', 'view')
+          AND name NOT LIKE 'sqlite_%' AND name != 'ledger_format'
+        ORDER BY type, name
+      `).all();
+      raw.prepare("UPDATE ledger_format SET schema_hash = ?")
+        .run(createHash("sha256").update(JSON.stringify(schema)).digest("hex"));
+      raw.close();
+      raw = undefined;
+
+      const preflight: string[] = [];
+      ledger = createLocalLedgerDatabase({
+        dbPath,
+        assertExistingSnapshot: (snapshot) => {
+          preflight.push(snapshot.sourceOnlyLoanRecords?.[0]?.label ?? "missing");
+        },
+      });
+      expect(preflight).toEqual(["Mortgage", "Mortgage"]);
+      expect(ledger.listSourceOnlyLoanRecords("hh")[0]).toMatchObject({ id: "loan", label: "Mortgage" });
+      ledger.close();
+      ledger = undefined;
+      raw = new DatabaseSync(dbPath, { readOnly: true });
+      expect(raw.prepare("PRAGMA user_version").get()?.user_version).toBe(3);
+      expect(raw.prepare("PRAGMA integrity_check").get()).toMatchObject({ integrity_check: "ok" });
+      raw.close();
+      raw = undefined;
+      ledger = createLocalLedgerDatabase({ dbPath });
+      expect(ledger.listSourceOnlyLoanRecords("hh")[0]).not.toHaveProperty("reviewedTerms");
+    } finally {
+      raw?.close();
+      ledger?.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("rejects a database missing account archive state without modifying it", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-account-archive-schema-"));
     const dbPath = join(directory, "ledger.sqlite");

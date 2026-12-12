@@ -22,6 +22,7 @@ import type {
   LoanChangeHistoryEntry,
   LoanRecord,
   SourceOnlyLoanRecord,
+  ReviewedMortgageTerms,
   MerchantCorrectionProvenance,
   MerchantCategoryRule,
   MonthlyCategoryTarget,
@@ -127,6 +128,13 @@ export interface LocalLedgerDatabase {
   createLoanRecord: (loan: LoanRecord) => void;
   createSourceOnlyLoanRecord: (loan: SourceOnlyLoanRecord) => void;
   listSourceOnlyLoanRecords: (householdId: string) => SourceOnlyLoanRecord[];
+  saveReviewedMortgageTerms: (
+    householdId: string,
+    loanId: string,
+    expectedRevision: string,
+    terms: ReviewedMortgageTerms,
+    validateCurrent: () => void
+  ) => void;
   updateLoanResponsibilityShare: (loanId: string, basisPoints: number) => void;
   listLoanRecords: (householdId: string) => LoanRecord[];
   appendLoanBalanceSnapshot: (balance: LoanBalanceSnapshot) => void;
