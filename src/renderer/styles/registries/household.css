@@ -57,6 +57,144 @@
   color: var(--paper);
 }
 
+.household-workspace .loan-manual-entry {
+  margin-top: 1.25rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 1rem;
+}
+
+.household-workspace .loan-import-introduction {
+  max-width: 65ch;
+  margin: 0.35rem 0 1rem;
+}
+
+.household-workspace .loan-import-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+  margin-top: 1rem;
+}
+
+.loan-import-selected-files {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  padding-block: 0.85rem;
+  border-bottom: 1px solid var(--household-border);
+}
+
+.loan-import-selected-files p {
+  max-width: 65ch;
+  margin: 0 0 0.4rem;
+}
+
+.loan-import-selected-files ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 1.5rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--household-muted);
+}
+
+.loan-import-overview {
+  margin-block: 1.25rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.loan-import-overview-figures {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.25rem 2rem;
+  margin: 0 0 1.25rem;
+}
+
+.loan-import-overview-figures > div {
+  min-width: 0;
+}
+
+.loan-import-overview-figures dt,
+.loan-import-figure-context {
+  color: var(--household-muted);
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+
+.loan-import-overview-figures dd {
+  margin: 0.3rem 0 0;
+  overflow-wrap: anywhere;
+  font-size: 1.125rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-import-overview-figures dd.loan-import-figure-context {
+  font-size: 0.875rem;
+  font-weight: 400;
+}
+
+.loan-import-usable-scope,
+.loan-import-review-warning,
+.loan-import-decision > p {
+  max-width: 70ch;
+  line-height: 1.5;
+}
+
+.loan-import-review-warning {
+  margin-block: 0.85rem;
+}
+
+.loan-import-decision {
+  display: grid;
+  justify-items: start;
+  gap: 0.75rem;
+  padding-block: 1.25rem;
+  border-block: 1px solid var(--household-border);
+}
+
+.loan-import-decision > p,
+.household-workspace .loan-import-decision > h6 {
+  margin: 0;
+}
+
+.loan-import-decision .loan-mortgage-import-partial {
+  margin: 0;
+}
+
+.loan-mortgage-source-review {
+  margin-block: 1rem;
+}
+
+.loan-mortgage-source-review > summary {
+  padding-block: 0.5rem;
+  color: var(--household-oxblood);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.loan-mortgage-source-review > summary:focus-visible,
+.loan-import-decision [tabindex="-1"]:focus,
+.loan-mortgage-import-preview > h5:focus {
+  outline: 2px solid var(--household-focus);
+  outline-offset: 3px;
+}
+
+.loan-mortgage-import-preview.is-new-loan {
+  margin-top: 0;
+  border-top: 0;
+  padding-top: 0;
+}
+
+.household-workspace .loan-mortgage-import-preview.is-new-loan > h5 {
+  font-size: 1.25rem;
+  line-height: 1.3;
+}
+
 .household-workspace .property-registry-empty,
 .household-workspace .holding-local-note,
 .household-workspace .holding-registry-empty,
@@ -297,6 +435,50 @@
   font-size: 0.9rem;
 }
 
+.loan-mortgage-review-summary {
+  display: grid;
+  gap: 0.45rem;
+  margin: 0.6rem 0 0.85rem;
+  border-block: 1px solid var(--household-border);
+  padding: 0.7rem 0;
+}
+
+.household-workspace .loan-mortgage-review-summary h6 {
+  margin: 0;
+  color: var(--household-ink);
+  font-size: 0.95rem;
+}
+
+.loan-mortgage-review-summary > p {
+  margin: 0;
+}
+
+.loan-mortgage-review-counts {
+  color: var(--household-ink);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-mortgage-review-next-step {
+  color: var(--household-ink);
+  font-weight: 600;
+}
+
+.loan-mortgage-import-metadata {
+  color: var(--household-muted);
+  font-size: 0.875rem;
+}
+
+.loan-mortgage-import-metadata > summary,
+.loan-mortgage-unchanged-periods > summary {
+  cursor: pointer;
+  padding: 0.35rem 0;
+}
+
+.loan-mortgage-import-metadata > p {
+  margin: 0.4rem 0 0;
+}
+
 .loan-mortgage-layout-mapping {
   display: grid;
   min-width: 0;
@@ -441,6 +623,12 @@
 
 .loan-mortgage-refresh-table-wrap tbody tr:last-child > * {
   border-bottom: 0;
+}
+
+.loan-mortgage-unchanged-periods {
+  margin-top: 0.65rem;
+  border-top: 1px solid var(--household-border);
+  padding-top: 0.35rem;
 }
 
 .loan-mortgage-continuity-decision {
@@ -607,6 +795,19 @@
 .household-workspace .loan-mortgage-evidence-undo-review h5 {
   margin: 0 0 0.5rem;
   color: var(--household-ink);
+}
+
+.loan-mortgage-evidence-undo-summary {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.65rem 0;
+  border: 1px solid var(--household-border);
+  border-radius: 6px;
+  padding: 0.7rem;
+}
+
+.loan-mortgage-evidence-undo-summary p {
+  margin: 0;
 }
 
 .loan-mortgage-evidence-undo-actions {
@@ -820,6 +1021,10 @@
 }
 
 @media (max-width: 680px) {
+  .loan-import-overview-figures {
+    gap: 1rem;
+  }
+
   .workspace-subnavigation[aria-label="Household tools"] {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

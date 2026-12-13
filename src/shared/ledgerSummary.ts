@@ -3,11 +3,20 @@ import { LARGE_TRANSACTION_THRESHOLD_MINOR } from "../domain/ledger/filterTransa
 import type { Account, ExchangeRate, Transaction } from "../domain/types.js";
 import { buildNokReportTransactions, buildNokTransactionReport, type NokCurrencySubtotals } from "./dashboard.js";
 
-export interface LedgerSummary extends Pick<NokCurrencySubtotals, "nativeSubtotals" | "incompleteCurrencies"> {
+interface LedgerNokTotals {
   incomeMinor: number;
   expenseMinor: number;
   netMinor: number;
 }
+
+export type LedgerSummary = Pick<NokCurrencySubtotals, "nativeSubtotals"> & (
+  | { state: "complete"; totals: LedgerNokTotals }
+  | {
+    state: "partial";
+    knownTotals: LedgerNokTotals;
+    incompleteCurrencies: NokCurrencySubtotals["incompleteCurrencies"];
+  }
+);
 
 export interface LedgerQueryResult extends TransactionPage {
   accounts: Account[];
@@ -63,13 +72,11 @@ export function buildLedgerSummary(
       throw new RangeError("Ledger NOK totals exceed the safe integer range.");
     }
   }
-  return {
-    incomeMinor,
-    expenseMinor,
-    netMinor: incomeMinor - expenseMinor,
-    nativeSubtotals: report.nativeSubtotals,
-    incompleteCurrencies: report.incompleteCurrencies,
-  };
+  const totals = { incomeMinor, expenseMinor, netMinor: incomeMinor - expenseMinor };
+  const { nativeSubtotals, incompleteCurrencies } = report;
+  return incompleteCurrencies.length === 0
+    ? { state: "complete", totals, nativeSubtotals }
+    : { state: "partial", knownTotals: totals, incompleteCurrencies, nativeSubtotals };
 }
 
 const filterFields = [

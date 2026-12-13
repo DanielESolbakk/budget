@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -16,6 +16,22 @@ import { buildBackupSnapshot, createBackupSnapshot } from "../../src/app/backup/
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import type { TransactionCategoryEditContext } from "../../src/shared/transactionCategoryEdit.js";
 
+const reconciliationFault = vi.hoisted(() => ({ armed: false }));
+
+vi.mock("../../src/domain/import/importReconciliation.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/domain/import/importReconciliation.js")>();
+  return {
+    ...actual,
+    reconcileImportJob: (...args: Parameters<typeof actual.reconcileImportJob>) => {
+      if (reconciliationFault.armed) {
+        reconciliationFault.armed = false;
+        throw new Error("Injected reconciliation failure");
+      }
+      return actual.reconcileImportJob(...args);
+    },
+  };
+});
+
 const harness = vi.hoisted(() => {
   const handlers = new Map<string, (event: object, ...args: unknown[]) => unknown>();
   const ready: Array<() => Promise<void>> = [];
@@ -23,7 +39,41 @@ const harness = vi.hoisted(() => {
   const windows: Array<{ webContents: { mainFrame: { url: string }; send: ReturnType<typeof vi.fn> } }> = [];
   const userDataPath: { value: string } = { value: "" };
   const readGate: { filePath: string; wait?: Promise<void>; onEnter?: () => void } = { filePath: "" };
-  return { handlers, ready, appEvents, windows, userDataPath, readGate, dialogs: vi.fn() };
+  const restoreFault: { mode?: "refresh" | "rehydrate"; committed: boolean } = { committed: false };
+  return { handlers, ready, appEvents, windows, userDataPath, readGate, restoreFault, dialogs: vi.fn() };
+});
+
+vi.mock("../../src/app/backup/localLedgerSqlite.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../src/app/backup/localLedgerSqlite.js")>();
+  return {
+    ...actual,
+    createLocalLedgerDatabase: (...args: Parameters<typeof actual.createLocalLedgerDatabase>) => {
+      const database = actual.createLocalLedgerDatabase(...args);
+      return {
+        ...database,
+        replaceLedgerSnapshotData: (snapshot: Parameters<typeof database.replaceLedgerSnapshotData>[0]) => {
+          database.replaceLedgerSnapshotData(snapshot);
+          if (harness.restoreFault.mode === undefined) return;
+          harness.restoreFault.committed = true;
+          const accounts = snapshot.accounts;
+          let failed = false;
+          Object.defineProperty(snapshot, "accounts", {
+            get: () => {
+              if (failed) return accounts;
+              failed = true;
+              throw new Error("Injected runtime refresh failure");
+            },
+          });
+        },
+        loadRuntimeMetadata: () => {
+          if (harness.restoreFault.committed && harness.restoreFault.mode === "rehydrate") {
+            throw new Error("Injected runtime rehydration failure");
+          }
+          return database.loadRuntimeMetadata();
+        },
+      };
+    },
+  };
 });
 
 vi.mock("node:fs/promises", async (importOriginal) => {
@@ -139,6 +189,8 @@ describe("Electron channel registration and live ledger wiring", () => {
     harness.readGate.filePath = "";
     delete harness.readGate.wait;
     delete harness.readGate.onEnter;
+    delete harness.restoreFault.mode;
+    harness.restoreFault.committed = false;
     directory = mkdtempSync(join(tmpdir(), "budget-channel-boundary-"));
     harness.userDataPath.value = directory;
     dbPath = join(directory, "ledger.sqlite");
@@ -154,6 +206,7 @@ describe("Electron channel registration and live ledger wiring", () => {
   });
 
   afterEach(() => {
+    reconciliationFault.armed = false;
     harness.appEvents.get("window-all-closed")?.();
     rmSync(directory, { recursive: true, force: true });
   });
@@ -373,6 +426,43 @@ describe("Electron channel registration and live ledger wiring", () => {
     expect(invoke("exchangeRate:list")).toEqual([]);
   });
 
+  it("uses the same forecast completeness in both IPC reads after restore and local rate backfill", async () => {
+    createHousehold();
+    expect(invoke("forecast:getResult")).toMatchObject({ state: "available", usedFallback: true });
+
+    const snapshotPath = join(directory, "forecast-replacement.json");
+    createBackupSnapshot({
+      outputPath: snapshotPath,
+      household: { id: "forecast-household", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+      accounts: [{ id: "forecast-eur", householdId: "forecast-household", name: "Euro account", currencyCode: "EUR" }],
+      transactions: [{
+        id: "forecast-payment", householdId: "forecast-household", accountId: "forecast-eur",
+        bookedAtIso: "2026-05-25", amountMinor: -10000, merchantRaw: "Synthetic euro merchant", sourceType: "manual",
+      }],
+      importJobs: [],
+      monthlyCategoryTargets: [],
+    });
+    await invoke("backup:restore", { snapshotPath });
+    const incompleteForecast = { state: "incomplete", missingRateMonths: ["2026-05"] };
+    expect(invoke("forecast:getResult")).toEqual(incompleteForecast);
+    expect(getRecord(invoke("dashboard:getData"), "dashboard data").forecast).toEqual(incompleteForecast);
+
+    await invoke("exchangeRate:record", {
+      id: "forecast-rate", currencyCode: "EUR", rateNokPerUnit: "11.50",
+      effectiveDate: "2026-05-25", kind: "dated", source: "Synthetic", provenance: "manual",
+    });
+    const forecast = invoke("forecast:getResult");
+    expect(forecast).toMatchObject({
+      state: "available", usedFallback: false,
+      entries: [
+        { yearMonth: "2026-06", projectedMinor: -115000 },
+        { yearMonth: "2026-07", projectedMinor: -115000 },
+        { yearMonth: "2026-08", projectedMinor: -115000 },
+      ],
+    });
+    expect(getRecord(invoke("dashboard:getData"), "dashboard data").forecast).toEqual(forecast);
+  });
+
   it("blocks changed-scale forecast assumptions before calculation", () => {
     createHousehold();
     expect(() => invoke("cashflowScenario:evaluate", {
@@ -385,6 +475,91 @@ describe("Electron channel registration and live ledger wiring", () => {
         occurrenceDateIso: "2026-05-15",
       }],
     })).toThrow(/currency.*unavailable/i);
+  });
+
+  const statementPath = (format: "csv" | "pdf") =>
+    join(process.cwd(), "tests", "fixtures", "synthetic",
+      format === "csv" ? "rogaland-2026-05-synthetic.csv" : "rogaland-2026-05-statement.txt");
+
+  it.each([
+    ["csv", true],
+    ["pdf", true],
+    ["pdf", false],
+  ] as const)("consumes a committed %s confirmation even when reconciliation throws (Keep: %s)", async (format, keep) => {
+    createHousehold();
+    const filePath = statementPath(format);
+    const preview = () => invoke(`import:${format}Preview`, { filePath });
+    const firstPreview = await preview();
+    let request = { filePath, previewId: previewId(firstPreview) };
+    const reader = new DatabaseSync(dbPath, { readOnly: true });
+    const readState = () => ({
+      rows: reader.prepare("SELECT * FROM transactions ORDER BY id").all(),
+      jobs: reader.prepare("SELECT * FROM import_jobs ORDER BY id").all(),
+    });
+
+    try {
+      let duplicateDecisions: Array<{ rowIndex: number; action: "import" | "skip" }> | undefined;
+      if (keep) {
+        await invoke(`import:${format}`, request);
+        const duplicatePreview = await preview();
+        const record = getRecord(duplicatePreview, "duplicate preview");
+        const rows: unknown = format === "csv" ? record.rows : record.duplicateCandidates;
+        if (!Array.isArray(rows)) throw new Error("Expected duplicate preview rows.");
+        const duplicates = rows.map((row) => getRecord(row, "duplicate preview row"))
+          .filter((row) => row.duplicateMatch !== undefined);
+        duplicateDecisions = duplicates.map(({ rowIndex }, index) => {
+          if (typeof rowIndex !== "number") throw new Error("Expected duplicate row index.");
+          return { rowIndex, action: index === 0 ? "import" : "skip" };
+        });
+        request = { filePath, previewId: previewId(duplicatePreview) };
+      }
+
+      expect(duplicateDecisions?.length ?? 0).toBeGreaterThan(keep ? 1 : -1);
+      const before = readState();
+      expect(before.jobs).toHaveLength(keep ? 1 : 0);
+      const confirmation = { ...request, duplicateDecisions };
+      reconciliationFault.armed = true;
+      const failure = await Promise.resolve(invoke(`import:${format}`, confirmation)).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(Error);
+      const committed = readState();
+      expect(committed.jobs).toHaveLength(before.jobs.length + 1);
+      expect(committed.rows).toHaveLength(keep ? before.rows.length + 1 : 10);
+
+      const replay = await invoke(`import:${format}`, confirmation);
+      expect(readState()).toEqual(committed);
+      expect(replay).toMatchObject({ ok: false });
+      expect(String(failure)).toMatch(/saved.*check import history/i);
+
+      const newDecisions = duplicateDecisions ?? Array.from({ length: 10 }, (_, rowIndex) => ({
+        rowIndex, action: "skip",
+      }));
+      expect(await invoke(`import:${format}`, {
+        filePath, previewId: previewId(await preview()), duplicateDecisions: newDecisions,
+      })).toMatchObject({ ok: true, transactionCount: keep ? 1 : 0 });
+      expect(readState().rows).toHaveLength(committed.rows.length + (keep ? 1 : 0));
+    } finally {
+      reader.close();
+    }
+  });
+
+  it.each(["csv", "pdf"] as const)("allows retry of the same %s confirmation after a SQLite rollback", async (format) => {
+    createHousehold();
+    const filePath = statementPath(format);
+    const request = { filePath, previewId: previewId(await invoke(`import:${format}Preview`, { filePath })) };
+    const database = new DatabaseSync(dbPath);
+    try {
+      database.exec(`CREATE TRIGGER reject_test_transaction BEFORE INSERT ON transactions
+        BEGIN SELECT RAISE(ABORT, 'Injected write failure'); END`);
+      await expect(invoke(`import:${format}`, request)).rejects.toThrow("Injected write failure");
+      expect(database.prepare("SELECT id FROM import_jobs").all()).toEqual([]);
+      expect(database.prepare("SELECT id FROM transactions").all()).toEqual([]);
+      database.exec("DROP TRIGGER reject_test_transaction");
+      expect(await invoke(`import:${format}`, request)).toMatchObject({
+        ok: true, transactionCount: format === "csv" ? 14 : 10,
+      });
+    } finally {
+      database.close();
+    }
   });
 
   it("blocks changed-scale CSV rows before exposing an import preview", async () => {
@@ -1234,6 +1409,68 @@ describe("Electron channel registration and live ledger wiring", () => {
     }
   });
 
+  it("rejects a loan history overwrite approved before restoring the same household ID", async () => {
+    createHousehold();
+    const householdId = getRecord(invoke("account:getCurrent"), "account context").householdId;
+    if (typeof householdId !== "string") throw new Error("Expected a household ID.");
+    const outputPath = join(directory, "loans.json");
+    const originalFile = "Existing user-selected file";
+    writeFileSync(outputPath, originalFile);
+    const confirmation = getRecord(await invoke("export:writeLoanHistoryJson", outputPath), "overwrite confirmation");
+    expect(confirmation).toMatchObject({ destinationExists: true, fileIdentity: expect.any(String) });
+
+    const snapshotPath = join(directory, "same-household-restore.json");
+    createBackupSnapshot({
+      outputPath: snapshotPath,
+      household: { id: householdId, name: "Restored home", createdAtIso: "2026-01-01T00:00:00Z" },
+      accounts: [{ id: "restored-account", householdId, name: "Restored account", currencyCode: "NOK" }],
+      transactions: [], importJobs: [], monthlyCategoryTargets: [],
+      loanRecords: [{
+        id: "restored-loan", householdId, label: "Restored synthetic mortgage", principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 450, termMonths: 240, paymentAmountMinor: 60_000,
+        paymentFrequency: "monthly", currencyCode: "NOK", createdAtIso: "2026-01-01T00:00:00Z",
+        responsibilityShareBasisPoints: 10_000,
+      }],
+    });
+    await invoke("backup:restore", { snapshotPath });
+    const [stale] = await Promise.allSettled([invoke("export:writeLoanHistoryJson", outputPath, confirmation.fileIdentity)]);
+    expect(readFileSync(outputPath, "utf8")).toBe(originalFile);
+    expect(stale).toMatchObject({ status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed.*start.*export again/i) }) });
+
+    const fresh = getRecord(await invoke("export:writeLoanHistoryJson", outputPath), "fresh confirmation");
+    expect(fresh).toMatchObject({ destinationExists: true, fileIdentity: expect.any(String) });
+    await expect(invoke("export:writeLoanHistoryJson", outputPath, fresh.fileIdentity)).resolves.toMatchObject({ loanCount: 1 });
+    expect(JSON.parse(readFileSync(outputPath, "utf8"))).toMatchObject({
+      loanRecords: [{ id: "restored-loan", householdId }],
+    });
+  });
+
+  it.each([
+    ["export:writeLedgerCsv", "csv", /restored-transaction/],
+    ["export:writeLoanHistoryJson", "json", /"format": "budget-loan-history"/],
+  ] as const)("rejects an in-flight %s when restore replaces the ledger", async (channel, extension, marker) => {
+    createHousehold();
+    const outputPath = join(directory, `export.${extension}`);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      vi.stubEnv("BUDGET_TEST_RECOVERY_OPERATION_DELAY_MS", "1000");
+      const pending = Promise.allSettled([invoke(channel, outputPath)]);
+      vi.stubEnv("BUDGET_TEST_RECOVERY_OPERATION_DELAY_MS", "0");
+      expect(vi.getTimerCount()).toBe(1);
+      await invoke("backup:restore", { snapshotPath: writeReplacementSnapshot() });
+      await vi.advanceTimersByTimeAsync(1000);
+      const [stale] = await pending;
+      expect(existsSync(outputPath)).toBe(false);
+      expect(stale).toMatchObject({ status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed/i) }) });
+
+      await invoke(channel, outputPath);
+      expect(readFileSync(outputPath, "utf8")).toMatch(marker);
+    } finally {
+      vi.useRealTimers();
+      delete process.env.BUDGET_TEST_RECOVERY_OPERATION_DELAY_MS;
+    }
+  });
+
   it("uses restored household/accounts/targets across channel groups and invalidates both preview formats", async () => {
     createHousehold();
     const csvFile = join(process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-05-synthetic.csv");
@@ -1355,6 +1592,70 @@ describe("Electron channel registration and live ledger wiring", () => {
     }
   });
 
+  async function prepareRestoreRetry() {
+    createHousehold();
+    const snapshotPath = writeReplacementSnapshot();
+    await invoke("backup:restore", { snapshotPath });
+    const context = getRecord(await invoke(
+      "transaction:categoryEditContext", "restored-transaction"
+    ), "category edit context");
+    const snapshot = restoreBackupSnapshot({ snapshotPath });
+    writeFileSync(snapshotPath, JSON.stringify(buildBackupSnapshot({
+      ...snapshot,
+      household: { ...snapshot.household, name: "Synthetic restored replacement" },
+    })), "utf8");
+    return {
+      snapshotPath,
+      staleEdit: {
+        transactionId: "restored-transaction",
+        expectedState: context.expectedState,
+        mode: "single",
+        categoryId: "housing",
+        rememberForMerchant: false,
+      },
+    };
+  }
+
+  it("rehydrates from the committed snapshot after a partial runtime refresh fails", async () => {
+    const { snapshotPath, staleEdit } = await prepareRestoreRetry();
+    harness.restoreFault.mode = "refresh";
+
+    await expect(invoke("backup:restore", { snapshotPath }))
+      .resolves.toMatchObject({ transactionCount: 1, recoverySnapshot: { householdName: "Restored home" } });
+    expect(invoke("account:getCurrent")).toMatchObject({
+      householdName: "Synthetic restored replacement",
+      accounts: [{ id: "restored-account" }],
+    });
+    expect(await invoke("transaction:editCategory", staleEdit)).toMatchObject({ ok: false, code: "STALE_EDIT" });
+    expect(await invoke("transaction:list")).toMatchObject({
+      transactions: [{ id: "restored-transaction", categoryId: "groceries" }],
+    });
+  });
+
+  it("blocks queued writes and new ledger requests when the committed snapshot cannot be rehydrated", async () => {
+    const { snapshotPath, staleEdit } = await prepareRestoreRetry();
+    harness.restoreFault.mode = "rehydrate";
+
+    const restore = invoke("backup:restore", { snapshotPath });
+    const queuedEdit = invoke("transaction:editCategory", staleEdit);
+    await Promise.all([
+      expect(restore).rejects.toThrow(/written to disk.*quit and reopen/i),
+      expect(queuedEdit).rejects.toThrow(/quit and reopen/i),
+    ]);
+    expect(() => invoke("account:getCurrent")).toThrow(/quit and reopen/i);
+    expect(() => invoke("backup:restore", { snapshotPath })).toThrow(/quit and reopen/i);
+
+    const database = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      expect(database.prepare("SELECT name FROM households").get())
+        .toEqual({ name: "Synthetic restored replacement" });
+      expect(database.prepare("SELECT category_id FROM transactions").get())
+        .toEqual({ category_id: "groceries" });
+    } finally {
+      database.close();
+    }
+  });
+
   it("serializes writes from different groups with recovery on the same coordinator", async () => {
     createHousehold();
     const outputPath = join(directory, "before-target.json");
@@ -1370,34 +1671,85 @@ describe("Electron channel registration and live ledger wiring", () => {
     ]);
   });
 
-  it("serializes account creation with restore and applies it to the restored household", async () => {
+  it("rejects a queued recurring confirmation after restore replaces a same-ID commitment", async () => {
+    createHousehold();
+    const commitment = getRecord(await invoke("recurringCommitment:create", {
+      description: "Synthetic original bill", amountMinor: 500, isVariable: false, currencyCode: "NOK",
+      cadence: "monthly", firstDueDateIso: "2026-05-01", activeFromIso: "2026-05-01",
+    }), "commitment");
+    const database = createLocalLedgerDatabase({ dbPath });
+    try {
+      const source = database.loadLedgerSnapshotData();
+      const snapshotPath = join(directory, "replacement-commitment.json");
+      writeFileSync(snapshotPath, JSON.stringify(buildBackupSnapshot({
+        ...source,
+        recurringCommitments: source.recurringCommitments?.map(record => ({
+          ...record, description: "Synthetic restored bill", amountMinor: 7500,
+        })) ?? [],
+      })), "utf8");
+      const restore = invoke("backup:restore", { snapshotPath });
+      const [restored, confirmation] = await Promise.allSettled([
+        restore,
+        invoke("recurringCommitment:confirm", commitment.id),
+      ]);
+      expect(restored).toMatchObject({ status: "fulfilled" });
+      expect(database.loadLedgerSnapshotData().recurringCommitments).toEqual([
+        expect.objectContaining({ id: commitment.id, description: "Synthetic restored bill", amountMinor: 7500, status: "suggested" }),
+      ]);
+      expect(confirmation).toMatchObject({
+        status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed.*confirm.*again/i) }),
+      });
+      await expect(invoke("recurringCommitment:confirm", commitment.id)).resolves.toMatchObject({
+        amountMinor: 7500, status: "active",
+      });
+    } finally {
+      database.close();
+    }
+  });
+
+  it("rejects an exchange-rate file import whose read spans restore", async () => {
+    createHousehold();
+    const filePath = join(directory, "rates.csv");
+    writeFileSync(filePath, "currencyCode,rateNokPerUnit,effectiveDate,kind\nEUR,11.50,2026-05-01,dated\n", "utf8");
+    vi.stubEnv("BUDGET_TEST_EXCHANGE_RATE_IMPORT_PATH", filePath);
+    let release!: () => void;
+    const reading = new Promise<void>((resolve) => { harness.readGate.onEnter = resolve; });
+    harness.readGate.filePath = filePath;
+    harness.readGate.wait = new Promise<void>((resolve) => { release = resolve; });
+    const settled = Promise.allSettled([invoke("exchangeRate:importFromFile")]);
+    try {
+      await reading;
+      await invoke("backup:restore", { snapshotPath: writeReplacementSnapshot() });
+      expect(invoke("exchangeRate:list", "EUR")).toEqual([]);
+    } finally {
+      release();
+    }
+    const [importResult] = await settled;
+    expect(invoke("exchangeRate:list", "EUR")).toEqual([]);
+    expect(importResult).toMatchObject({
+      status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed.*import.*again/i) }),
+    });
+    await expect(invoke("exchangeRate:importFromFile")).resolves.toEqual([
+      expect.objectContaining({ currencyCode: "EUR", rateNokPerUnit: "11.50", provenance: "local-file" }),
+    ]);
+  });
+
+  it("rejects queued account creation after restore instead of retargeting it", async () => {
     createHousehold();
     const snapshotPath = writeReplacementSnapshot();
-    const recoveryDelayVariable = "BUDGET_TEST_RECOVERY_OPERATION_DELAY_MS";
-    const originalRecoveryDelay = process.env[recoveryDelayVariable];
-    vi.stubEnv(recoveryDelayVariable, "100");
-    const restore = Promise.resolve(invoke("backup:restore", { snapshotPath }));
-    await Promise.resolve();
-
-    let accountCreated = false;
-    const createAccount = Promise.resolve(invoke("account:create", {
-      accountName: "Savings",
-      currencyCode: "SEK",
-    })).then((account) => {
-      accountCreated = true;
-      return account;
+    const [restored, result] = await Promise.allSettled([
+      invoke("backup:restore", { snapshotPath }),
+      invoke("account:create", { accountName: "Savings", currencyCode: "SEK" }),
+    ]);
+    expect(restored).toMatchObject({ status: "fulfilled" });
+    expect(invoke("account:getCurrent")).toMatchObject({
+      householdId: "restored-household",
+      accounts: [expect.objectContaining({ id: "restored-account" })],
     });
-
-    await Promise.resolve();
-    const createdBeforeRestore = accountCreated;
-    try {
-      await restore;
-    } finally {
-      if (originalRecoveryDelay === undefined) delete process.env[recoveryDelayVariable];
-      else process.env[recoveryDelayVariable] = originalRecoveryDelay;
-    }
-    expect(createdBeforeRestore).toBe(false);
-    await expect(createAccount).resolves.toMatchObject({
+    expect(result).toMatchObject({
+      status: "rejected", reason: expect.objectContaining({ message: expect.stringMatching(/ledger changed.*add.*again/i) }),
+    });
+    await expect(invoke("account:create", { accountName: "Savings", currencyCode: "SEK" })).resolves.toMatchObject({
       householdId: "restored-household",
       name: "Savings",
       currencyCode: "SEK",

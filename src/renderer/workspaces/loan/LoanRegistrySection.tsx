@@ -485,16 +485,6 @@ export function LoanRegistrySection({
   return (
     <section className={`property-registry-section loan-registry-section${isRegistryEmpty ? " registry-empty-state" : ""}`} aria-label="Loan registry">
       {isRegistryEmpty && <p className="property-registry-empty">No loans have been recorded.</p>}
-      {!isLoanFormOpen && (
-        <button
-          ref={addLoanButtonRef}
-          type="button"
-          disabled={isLoading || isSaving || loadError !== null}
-          onClick={openLoanForm}
-        >
-          Add loan
-        </button>
-      )}
       {!isLoanFormOpen && !isLoading && loadError === null && (
         <LoanMortgageImportPanel
           relatedLoans={[...loans, ...sourceOnlyLoans]}
@@ -505,6 +495,20 @@ export function LoanRegistrySection({
           onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
           onMortgageDataChanged={onMortgageDataChanged}
         />
+      )}
+      {!isLoanFormOpen && (
+        <div className="loan-manual-entry">
+          <p className="loan-required-note">No supported file? Add a loan by entering its terms manually.</p>
+          <button
+            className="action-secondary"
+            ref={addLoanButtonRef}
+            type="button"
+            disabled={isLoading || isSaving || loadError !== null}
+            onClick={openLoanForm}
+          >
+            Enter loan manually
+          </button>
+        </div>
       )}
       {isLoanFormOpen && (
         <LoanCreateForm

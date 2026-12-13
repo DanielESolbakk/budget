@@ -212,7 +212,14 @@ test.describe("Keyboard accessibility smoke", () => {
     await expect(householdTools.getByRole("button", { name: "Data safety" })).toBeFocused();
     const loans = new LoanRegistryPage(window);
     await expect(loans.addLoanButton).toBeEnabled();
-    await window.keyboard.press("Tab");
+    for (let tabCount = 0; tabCount < 20; tabCount += 1) {
+      await window.keyboard.press("Tab");
+      if (await loans.addLoanButton.evaluate((button) =>
+        button === document.activeElement
+      )) {
+        break;
+      }
+    }
     await expect(loans.addLoanButton).toBeFocused();
     await window.keyboard.press("Enter");
     await expect(loans.labelInput).toBeFocused();

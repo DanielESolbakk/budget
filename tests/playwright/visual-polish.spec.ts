@@ -113,15 +113,15 @@ for (const width of [1440, 390]) {
     test("empty household registries group their message with the existing creation action", async ({
       appShell, window,
     }) => {
-      for (const [name, message, action] of [
-        ["Properties", "No properties have been recorded.", "Add property"],
-        ["Loans", "No loans have been recorded.", "Add loan"],
+      for (const [name, message, action, formName] of [
+        ["Properties", "No properties have been recorded.", "Add property", "Add property"],
+        ["Loans", "No loans have been recorded.", "Enter loan manually", "Add loan"],
       ] as const) {
         await appShell.openWorkspace(name);
         const setup = appShell.workspace(name).locator(".registry-empty-state");
         await expect(setup.getByText(message, { exact: true })).toBeVisible();
         await setup.getByRole("button", { name: action, exact: true }).click();
-        const form = window.getByRole("form", { name: action, exact: true });
+        const form = window.getByRole("form", { name: formName, exact: true });
         await expect(form).toBeVisible();
         await form.getByRole("button", { name: "Cancel", exact: true }).click();
         await expect(setup.getByRole("button", { name: action, exact: true })).toBeFocused();

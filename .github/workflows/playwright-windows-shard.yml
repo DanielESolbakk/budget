@@ -1,0 +1,59 @@
+name: Playwright Windows shard
+
+on:
+  workflow_call:
+    inputs:
+      shard:
+        description: Index of this shard (1 or 2)
+        required: true
+        type: number
+
+permissions:
+  contents: read
+
+jobs:
+  runtime:
+    name: Runtime
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Setup Node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        env:
+          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
+      - name: Install Electron runtime
+        run: node node_modules/electron/install.js
+
+      - name: Build application
+        run: npm run build
+
+      - name: Playwright runtime tests
+        env:
+          PLAYWRIGHT_OUTPUT_DIR: test-results/windows
+          PLAYWRIGHT_REPORT_DIR: playwright-report/windows
+          PLAYWRIGHT_SHARD: ${{ inputs.shard }}/2
+        # Exclude @visual-only layout checks; this required lane is functional-only.
+        run: npm run test:e2e:playwright:ci -- --workers=2 --grep-invert '@visual' --shard $env:PLAYWRIGHT_SHARD
+
+      - name: Upload Playwright Windows artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: playwright-windows-artifacts-shard-${{ inputs.shard }}
+          path: |
+            playwright-report/windows
+            test-results/windows
+          if-no-files-found: warn

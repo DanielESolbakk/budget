@@ -56,8 +56,7 @@ describe("filtered ledger summaries", () => {
     const before = structuredClone(transactions);
     for (const input of [transactions, [...transactions].reverse()]) {
       expect(buildLedgerSummary(input, accounts, rates)).toMatchObject({
-        incomeMinor: 300000, expenseMinor: 165000, netMinor: 135000,
-        incompleteCurrencies: [],
+        state: "complete", totals: { incomeMinor: 300000, expenseMinor: 165000, netMinor: 135000 },
         nativeSubtotals: [
           { currencyCode: "EUR", totalMinor: -10000 },
           { currencyCode: "NOK", totalMinor: 250000 },
@@ -72,12 +71,12 @@ describe("filtered ledger summaries", () => {
       ...transactions,
       { ...transactions[2]!, id: "sek", currencyCode: "SEK" },
     ], accounts, rates)).toMatchObject({
-      incomeMinor: 300000, expenseMinor: 165000, netMinor: 135000,
+      state: "partial", knownTotals: { incomeMinor: 300000, expenseMinor: 165000, netMinor: 135000 },
       incompleteCurrencies: ["SEK"],
       nativeSubtotals: expect.arrayContaining([{ currencyCode: "SEK", totalMinor: -10000 }]),
     });
     expect(buildLedgerSummary([], accounts, rates)).toMatchObject({
-      incomeMinor: 0, expenseMinor: 0, netMinor: 0, incompleteCurrencies: [],
+      state: "complete", totals: { incomeMinor: 0, expenseMinor: 0, netMinor: 0 },
     });
   });
 
@@ -85,9 +84,10 @@ describe("filtered ledger summaries", () => {
     expect(buildLedgerSummary([
       { ...transactions[2]!, amountMinor: -1 },
       { ...transactions[2]!, id: "second", amountMinor: -1 },
-    ], accounts, rates)).toMatchObject({ incomeMinor: 0, expenseMinor: 24, netMinor: -24 });
+    ], accounts, rates)).toMatchObject({ state: "complete", totals: { incomeMinor: 0, expenseMinor: 24, netMinor: -24 } });
     expect(buildLedgerSummary(transactions, accounts, [rates[1]!])).toMatchObject({
-      incomeMinor: 300000, expenseMinor: 50000, netMinor: 250000, incompleteCurrencies: ["EUR"],
+      state: "partial", knownTotals: { incomeMinor: 300000, expenseMinor: 50000, netMinor: 250000 },
+      incompleteCurrencies: ["EUR"],
     });
   });
 

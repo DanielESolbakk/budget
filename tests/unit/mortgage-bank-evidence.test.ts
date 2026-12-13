@@ -597,6 +597,31 @@ describe("Rogaland mortgage HTML parsing", () => {
     expect(schedule.identityEvidence.currencyCode).toBeNull();
   });
 
+  it("validates monthly installments separately from their bank annual summaries", () => {
+    const source = readFileSync(join(
+      process.cwd(), "tests", "fixtures", "synthetic",
+      "rogaland-2026-11-mortgage-schedule-bank-layout.html"
+    ), "utf8");
+
+    expect(validateRogalandMortgageSchedule(parseSchedule(source))).toEqual({
+      status: "partial",
+      issues: [
+        { code: "opening-balance-unknown", rowIndex: 0 },
+        { code: "opening-balance-unknown", rowIndex: 1 },
+      ],
+    });
+    expect(validateRogalandMortgageSchedule(parseSchedule(
+      source.replace("1 099,00", "1 098,00")
+    ))).toEqual({
+      status: "invalid",
+      issues: [
+        { code: "opening-balance-unknown", rowIndex: 0 },
+        { code: "opening-balance-unknown", rowIndex: 1 },
+        { code: "payment-total-mismatch", rowIndex: 2 },
+      ],
+    });
+  });
+
   it("calculates exact monthly sums only for a complete Jan-Dec year", () => {
     const schedule = parseSchedule(buildGroupedMonthlySchedule([2026]));
 
@@ -1503,6 +1528,46 @@ describe("Rogaland mortgage HTML parsing", () => {
     expect(result.parseStatus).toBe("partial");
     expect(result.detailsFields.filter((field) => field.field === "payoffDate")).toHaveLength(2);
   });
+
+  it("reads a saved bank rate card without taking the tooltip rate or inventing a payoff day", () => {
+    const source = readFileSync(join(
+      process.cwd(), "tests", "fixtures", "synthetic",
+      "rogaland-2026-11-mortgage-details-rate-card.html"
+    ), "utf8");
+    const result = parseRogalandMortgageHtml(source, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS);
+
+    expect(result.detailsFields).toContainEqual({
+      field: "nominalAnnualRateBasisPoints",
+      valueBasisPoints: 525,
+      sourceLabel: "Nominell rente",
+      sourceValue: "5.25 %",
+    });
+    expect(result.detailsFields).toContainEqual({
+      field: "payoffDate",
+      dateIso: null,
+      sourceLabel: "Nedbetalt dato",
+      sourceValue: "desember 2050",
+    });
+    expect(result.parseStatus).toBe("partial");
+  });
+
+  it.each(["5.250 %", "5.25 % or 6.00 %"])(
+    "keeps an ambiguous rate-card value %s unknown",
+    (value) => {
+      const result = parseRogalandMortgageHtml(`
+        <h1>Lånedetaljer</h1>
+        <div><span>Nominell rente</span><span>${value}</span></div>
+      `, PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS);
+
+      expect(result.parseStatus).toBe("partial");
+      expect(result.detailsFields).toEqual([{
+        field: "nominalAnnualRateBasisPoints",
+        valueBasisPoints: null,
+        sourceLabel: "Nominell rente",
+        sourceValue: value,
+      }]);
+    }
+  );
 
   it("preserves nominal and effective rates as separate source fields", () => {
     const result = parseRogalandMortgageHtml(`

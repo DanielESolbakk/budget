@@ -153,7 +153,7 @@ export function resolveRendererBudgetApi(
       rename: desktopOnlyAction,
     },
     forecast: {
-      getEntries: desktopOnlyAction,
+      getResult: desktopOnlyAction,
     },
     spendableCash: {
       getEstimate: desktopOnlyAction,
@@ -280,6 +280,7 @@ export function resolveRendererBudgetApi(
     },
     mortgageImport: {
       previewFiles: desktopOnlyAction,
+      assignTarget: desktopOnlyAction,
       applyScheduleMapping: desktopOnlyAction,
       revealAttachmentIdentity: desktopOnlyAction,
       confirmAttachment: desktopOnlyAction,

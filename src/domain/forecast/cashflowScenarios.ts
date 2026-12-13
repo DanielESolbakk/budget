@@ -317,8 +317,8 @@ function compareIncompleteReasons(
     left.message.localeCompare(right.message);
 }
 
-function createIncompleteResult(
-  input: CashflowScenarioCalculationInput,
+export function createIncompleteCashflowScenarioResult(
+  input: Pick<CashflowScenarioCalculationInput, "evaluatedAtIso" | "useLatestRateScenario">,
   reasons: readonly CashflowScenarioIncompleteReason[],
   baseline: CashflowScenarioPlan | null = null,
   appliedAssumptions: CashflowScenarioAppliedAssumption[] = []
@@ -438,6 +438,18 @@ function scenarioAssumptionDates(
   return dates;
 }
 
+export function getCashflowScenarioHorizonProblem(
+  firstYearMonth: string,
+  evaluatedAtIso: string
+): CashflowScenarioIncompleteReason | null {
+  return firstYearMonth < evaluatedAtIso.slice(0, 7)
+    ? {
+      code: "forecast-horizon-not-current",
+      message: "The baseline forecast starts before the current month.",
+    }
+    : null;
+}
+
 export function calculateCashflowScenario(
   input: CashflowScenarioCalculationInput
 ): CashflowScenarioResult {
@@ -483,14 +495,12 @@ export function calculateCashflowScenario(
 
   const baselineIncompleteReasons = input.baselineIncompleteReasons ?? [];
   if (baselineIncompleteReasons.length > 0) {
-    return createIncompleteResult(input, baselineIncompleteReasons);
+    return createIncompleteCashflowScenarioResult(input, baselineIncompleteReasons);
   }
 
-  if (firstYearMonth < input.evaluatedAtIso.slice(0, 7)) {
-    return createIncompleteResult(input, [{
-      code: "forecast-horizon-not-current",
-      message: "The baseline forecast does not cover the current or a future month.",
-    }]);
+  const horizonProblem = getCashflowScenarioHorizonProblem(firstYearMonth, input.evaluatedAtIso);
+  if (horizonProblem !== null) {
+    return createIncompleteCashflowScenarioResult(input, [horizonProblem]);
   }
 
   const baselinePlan = buildPlan(
@@ -570,7 +580,7 @@ export function calculateCashflowScenario(
     left.id.localeCompare(right.id)
   );
   if (incompleteReasons.length > 0) {
-    return createIncompleteResult(
+    return createIncompleteCashflowScenarioResult(
       input,
       incompleteReasons,
       baselinePlan,

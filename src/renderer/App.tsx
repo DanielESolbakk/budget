@@ -101,6 +101,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
   const [reviewQueueFocusRequest, setReviewQueueFocusRequest] = React.useState(0);
   const [ledgerFilterRequest, setLedgerFilterRequest] = React.useState<ReportLedgerFilterRequest | null>(null);
   const [refreshCounter, setRefreshCounter] = React.useState(0);
+  const [ledgerReplacementRevision, setLedgerReplacementRevision] = React.useState(0);
   const [mortgageRevision, setMortgageRevision] = React.useState(0);
   const [propertyRegistryRevision, setPropertyRegistryRevision] = React.useState(0);
   const [requestedPropertyId, setRequestedPropertyId] = React.useState<string | null>(null);
@@ -544,6 +545,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
             isChangingMonth={isChangingMonth}
             isRefreshing={isRefreshing}
             refreshKey={refreshCounter}
+            ledgerReplacementRevision={ledgerReplacementRevision}
             monthChangeError={monthChangeError}
             refreshError={refreshError}
             onMonthChange={handleMonthChange}
@@ -607,7 +609,10 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
           {visitedWorkspaces.has("data-safety") && (
             <DataSafetyWorkspace
               isActive={activeWorkspace === "data-safety"}
-              onRestoreSuccess={() => setRefreshCounter((counter) => counter + 1)}
+              onRestoreSuccess={() => {
+                setLedgerReplacementRevision((revision) => revision + 1);
+                setRefreshCounter((counter) => counter + 1);
+              }}
             />
           )}
           {visitedWorkspaces.has("properties") && (
@@ -624,6 +629,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
                 </p>
               </div>
               <PropertyRegistrySection
+                key={ledgerReplacementRevision}
                 isActive={activeWorkspace === "properties"}
                 refreshRevision={refreshCounter}
                 requestedPropertyId={requestedPropertyId}
@@ -647,6 +653,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
                 </p>
               </div>
               <LoanRegistrySection
+                key={ledgerReplacementRevision}
                 isActive={activeWorkspace === "loans"}
                 refreshRevision={refreshCounter + propertyRegistryRevision}
                 onViewProperty={openPropertyRecord}
@@ -669,6 +676,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
                 </p>
               </div>
               <HoldingRegistrySection
+                key={ledgerReplacementRevision}
                 isActive={activeWorkspace === "investments"}
                 refreshRevision={refreshCounter}
               />
@@ -692,7 +700,10 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
                     <p>Record local rates for NOK comparison and valuation reports.</p>
                   </div>
                 </div>
-                <ExchangeRatesSection onRatesChanged={() => setRefreshCounter((counter) => counter + 1)} />
+                <ExchangeRatesSection
+                  key={ledgerReplacementRevision}
+                  onRatesChanged={() => setRefreshCounter((counter) => counter + 1)}
+                />
               </section>
             </section>
           )}

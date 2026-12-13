@@ -324,6 +324,7 @@ test("explains household-context loading failure and retries against the real le
   await expect(appShell.workspace("Review")).toBeVisible();
   const database = new DatabaseSync(databasePath);
   try {
+    database.exec("PRAGMA busy_timeout = 10000;");
     database.exec(`
       ALTER TABLE accounts RENAME TO readable_accounts;
       CREATE VIEW accounts AS SELECT * FROM missing_accounts;
@@ -335,6 +336,7 @@ test("explains household-context loading failure and retries against the real le
   await expect(appShell.workspace("Import").getByRole("alert")).toContainText("missing_accounts");
   const restoredDatabase = new DatabaseSync(databasePath);
   try {
+    restoredDatabase.exec("PRAGMA busy_timeout = 10000;");
     restoredDatabase.exec("DROP VIEW accounts; ALTER TABLE readable_accounts RENAME TO accounts;");
   } finally {
     restoredDatabase.close();

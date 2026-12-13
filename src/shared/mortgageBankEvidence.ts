@@ -427,6 +427,8 @@ export interface MortgageBankImportPreviewDocument {
   readonly parsedDocument: MortgageSchedulePreviewDocument;
 }
 
+export type MortgageImportPreviewTarget = MortgageImportTarget | { readonly kind: "unassigned" };
+
 export interface MortgageImportMappingCandidate {
   readonly sourceIndex: number;
   readonly candidate: MortgageScheduleMappingCandidate;
@@ -435,7 +437,7 @@ export interface MortgageImportMappingCandidate {
 export interface MortgageBankImportPreview {
   readonly previewId: string;
   readonly loanId: string | null;
-  readonly target: MortgageImportTarget;
+  readonly target: MortgageImportPreviewTarget;
   readonly reviewState: MortgageBankImportReviewState;
   readonly sourceAsOfDateIso: string | null;
   readonly importedAtIso: string;

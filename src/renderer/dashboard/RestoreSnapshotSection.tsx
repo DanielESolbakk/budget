@@ -1,7 +1,8 @@
 import React from "react";
-import type {
-  BackupSnapshotCatalogEntry,
-  BackupSnapshotSummary,
+import {
+  RESTORE_RESTART_REQUIRED_MESSAGE,
+  type BackupSnapshotCatalogEntry,
+  type BackupSnapshotSummary,
 } from "../../domain/backup/snapshotContract.js";
 
 type RestoreState =
@@ -19,6 +20,7 @@ type RestoreState =
   | { status: "undoing"; recoverySnapshot: BackupSnapshotCatalogEntry }
     | { status: "undo-error"; recoverySnapshot: BackupSnapshotCatalogEntry; message: string }
   | { status: "undo-success"; transactionCount: number }
+  | { status: "restart-required" }
   | { status: "error"; message: string };
 
 interface SnapshotCatalogState {
@@ -44,11 +46,12 @@ export function RestoreSnapshotSection({
   });
   const [catalogRetryVersion, setCatalogRetryVersion] = React.useState(0);
   const [restoreState, setRestoreState] = React.useState<RestoreState>({ status: "idle" });
-  const isBusy =
+  const isRestoreUnavailable =
     restoreState.status === "choosing" ||
     restoreState.status === "inspecting" ||
     restoreState.status === "pending" ||
-    restoreState.status === "undoing";
+    restoreState.status === "undoing" ||
+    restoreState.status === "restart-required";
 
   React.useEffect(() => {
     let isCurrent = true;
@@ -160,7 +163,9 @@ export function RestoreSnapshotSection({
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "Restore failed. Please try again.";
       setSnapshotSummary(null);
-      setRestoreState({ status: "error", message });
+      setRestoreState(message.includes(RESTORE_RESTART_REQUIRED_MESSAGE)
+        ? { status: "restart-required" }
+        : { status: "error", message });
     }
   }
 
@@ -187,7 +192,9 @@ export function RestoreSnapshotSection({
       onRestoreSuccess();
     } catch (error: unknown) {
       const message = error instanceof Error ? error.message : "Restore undo failed. Please try again.";
-      setRestoreState({ status: "undo-error", recoverySnapshot, message });
+      setRestoreState(message.includes(RESTORE_RESTART_REQUIRED_MESSAGE)
+        ? { status: "restart-required" }
+        : { status: "undo-error", recoverySnapshot, message });
     }
   }
 
@@ -219,7 +226,7 @@ export function RestoreSnapshotSection({
             type="button"
             className="action-secondary"
             onClick={handleRetryCatalog}
-            disabled={catalogState.isLoading}
+            disabled={catalogState.isLoading || restoreState.status === "restart-required"}
           >
             {catalogState.isLoading
               ? "Refreshing snapshots..."
@@ -252,7 +259,7 @@ export function RestoreSnapshotSection({
                     type="button"
                     className="action-secondary"
                     onClick={() => void handleReviewSnapshot(snapshot.snapshotPath)}
-                    disabled={isBusy}
+                    disabled={isRestoreUnavailable}
                   >
                     Review for restore
                   </button>
@@ -273,14 +280,14 @@ export function RestoreSnapshotSection({
             setSnapshotSummary(null);
             setRestoreState({ status: "idle" });
           }}
-          disabled={isBusy}
+          disabled={isRestoreUnavailable}
         />
         <div className="action-row">
           <button
             type="button"
             className="action-secondary"
             onClick={() => void handleChooseSnapshot()}
-            disabled={isBusy}
+            disabled={isRestoreUnavailable}
           >
             {restoreState.status === "choosing" ? "Choosing snapshot..." : "Choose snapshot"}
           </button>
@@ -288,7 +295,7 @@ export function RestoreSnapshotSection({
             type="button"
             className="action-secondary"
             onClick={() => void handleReviewSnapshot()}
-            disabled={!snapshotPath.trim() || isBusy}
+            disabled={!snapshotPath.trim() || isRestoreUnavailable}
           >
             {restoreState.status === "inspecting" ? "Reviewing snapshot..." : "Review snapshot"}
           </button>
@@ -296,7 +303,7 @@ export function RestoreSnapshotSection({
             type="submit"
             aria-label="Restore snapshot"
             aria-describedby="restore-readiness-help"
-            disabled={snapshotSummary === null || isBusy}
+            disabled={snapshotSummary === null || isRestoreUnavailable}
           >
             {restoreState.status === "pending" ? "Restoring snapshot..." : "Restore snapshot"}
           </button>
@@ -334,6 +341,14 @@ export function RestoreSnapshotSection({
       {restoreState.status === "inspecting" && <p role="status" aria-live="polite">Reviewing snapshot...</p>}
       {restoreState.status === "pending" && <p role="status" aria-live="polite">Restoring snapshot...</p>}
       {restoreState.status === "undoing" && <p role="status" aria-live="polite">Undoing restore...</p>}
+      {restoreState.status === "restart-required" && (
+        <div className="snapshot-error" role="alert">
+          <p>
+            <strong>Backup restored to disk.</strong>{" "}
+            <span>Quit and reopen Budget before making changes.</span>
+          </p>
+        </div>
+      )}
       {(restoreState.status === "error" || restoreState.status === "undo-error") && (
         <div className="snapshot-error" role="alert">
           <p>

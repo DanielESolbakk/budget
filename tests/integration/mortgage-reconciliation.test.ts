@@ -12,6 +12,7 @@ import { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
+import { exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
 import {
   getInvalidatedMortgageSchedulePeriodKeys,
   getMortgageSchedulePeriodReconciliationCandidates,
@@ -166,6 +167,7 @@ describe("mortgage reconciliation", () => {
         });
         expect(initialReview.obligationIds).toEqual(januaryObligations.map((event) => event.obligationId).sort());
         const transactions = database.getTransactionsForAccount("account-a");
+        const outputPath = join(directory, "ledger.csv");
         const assertNavigation = (refreshedLoanIds: readonly string[]) => {
           for (const version of versions) {
             const preview = service.previewAutomaticMatches(context(version.loanId));
@@ -205,6 +207,13 @@ describe("mortgage reconciliation", () => {
           }
           expect.soft(database.getTransactionsForAccount("account-a")).toEqual(transactions);
           expect.soft(database.listMortgagePaymentDecisions("household-a")).toEqual([]);
+          exportLedgerCsvToFile({ ledger: database, outputPath });
+          const bookedRows = readFileSync(outputPath, "utf8").trimEnd().split(/\r?\n/).slice(1)
+            .map((row) => row.split(",").slice(0, 5));
+          expect(bookedRows).toEqual(kind === "split" ? [
+            ["fee", "household-a", "account-a", "2026-02-01", "-1000"],
+            ["payment", "household-a", "account-a", "2026-02-01", "-109000"],
+          ] : [["combined-payment", "household-a", "account-a", "2026-02-01", "-110000"]]);
         };
         assertNavigation([]);
         const refreshedLoanIds: string[] = [];

@@ -10,6 +10,7 @@ This repository includes a baseline ruleset at [.github/branch-protection/main-r
 - requires passing checks:
   - CI
   - PR Guardrails
+  - Playwright Windows Runtime
 - Enforce DoR / DoD
 
 ## Apply In GitHub UI
@@ -23,4 +24,8 @@ This repository includes a baseline ruleset at [.github/branch-protection/main-r
 ## Notes
 
 - After a successful PR run publishes the `CI` check, update the active GitHub ruleset to require `CI` and `PR Guardrails` instead of the retired `CI Fast` and `CI Full` checks.
+- Before merging the Windows sharding rollout, verify that GitHub requires
+  `Playwright Windows Runtime` on `main`; updating the JSON alone does not
+  change live branch protection. Require the aggregate check, not its two shard
+  jobs.
 - Keep check names synchronized with [.github/workflows/ci.yml](.github/workflows/ci.yml) if job names change.

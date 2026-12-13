@@ -33,7 +33,7 @@ export class LoanRegistryPage {
   constructor(page: Page) {
     this.section = page.getByRole("region", { name: "Loan registry", exact: true });
     this.createForm = this.section.getByRole("form", { name: "Add loan", exact: true });
-    this.addLoanButton = this.section.getByRole("button", { name: "Add loan", exact: true });
+    this.addLoanButton = this.section.getByRole("button", { name: "Enter loan manually", exact: true });
     this.labelInput = this.createForm.getByLabel("Loan label", { exact: true });
     this.principalInput = this.createForm.getByLabel("Principal amount", { exact: true });
     this.annualInterestRateInput = this.createForm.getByLabel("Annual interest rate (%)", { exact: true });

@@ -227,12 +227,8 @@ function applyRuntimeLedgerSnapshot(snapshot: {
 }
 
 function hydrateFromLedger(): void {
-  try {
-    const runtimeMetadata = getMainRuntime().localLedgerDatabase.loadRuntimeMetadata();
-    if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
-  } catch (error) {
-    console.error("Failed to hydrate runtime state from local ledger:", error);
-  }
+  const runtimeMetadata = getMainRuntime().localLedgerDatabase.loadRuntimeMetadata();
+  if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
 }
 
 function resolveDefaultAccountId(householdId: string): string {
@@ -252,7 +248,7 @@ function accountBelongsToHousehold(accountId: string, householdId: string): bool
     .some((account) => account.id === accountId);
 }
 
-function assertTrustedRenderer(event: Electron.IpcMainInvokeEvent): void {
+function assertRendererIdentity(event: Electron.IpcMainInvokeEvent): void {
   if (event.sender !== mainWindow?.webContents || event.senderFrame !== event.sender.mainFrame) {
     throw new Error("Untrusted renderer sender.");
   }
@@ -271,6 +267,11 @@ function assertTrustedRenderer(event: Electron.IpcMainInvokeEvent): void {
   }
 
   throw new Error("Untrusted renderer sender.");
+}
+
+function assertTrustedRenderer(event: Electron.IpcMainInvokeEvent): void {
+  assertRendererIdentity(event);
+  ledgerOperationCoordinator.assertAvailable();
 }
 
 function getDashboardData(): DashboardData {
@@ -373,8 +374,9 @@ app.whenReady().then(async () => {
     sampleTargetStore,
     spendableCashService: runtime.spendableCashService,
     cashflowScenarioService: runtime.cashflowScenarioService,
+    runtimeState,
     ledgerOperationCoordinator,
-    getDashboardData, dashboardProvider, exchangeRateImportDialog,
+    dashboardProvider, exchangeRateImportDialog,
   });
   registerDialogsChannels({
     ipcMain, assertTrustedRenderer, backupOutputDialog, csvExportDialog,
@@ -391,6 +393,7 @@ app.whenReady().then(async () => {
     ipcMain,
     assertTrustedRenderer,
     recurringCommitmentService: runtime.recurringCommitmentService,
+    runtimeState,
     ledgerOperationCoordinator,
   });
   registerRegistriesChannels({

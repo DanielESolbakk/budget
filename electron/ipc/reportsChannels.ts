@@ -14,7 +14,7 @@ import { validateExchangeRate } from "../../src/domain/money/exchangeRates.js";
 import { isCurrencyCode, validateMonthlyCategoryTargetInput } from "../../src/domain/types.js";
 import { validateReportingPeriodRule } from "../../src/shared/applicationPreferences.js";
 import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
-import type { LedgerChannelContext } from "./context.js";
+import { assertDatabaseGeneration, type LedgerChannelContext } from "./context.js";
 import {
   parseAccountBalanceCheckpointInput,
   parseAccountStatementCoveragePeriodInput,
@@ -31,8 +31,8 @@ export function registerReportsChannels({
   sampleTargetStore,
   spendableCashService,
   cashflowScenarioService,
+  runtimeState,
   ledgerOperationCoordinator,
-  getDashboardData,
   dashboardProvider,
   exchangeRateImportDialog
 }: Pick<LedgerChannelContext,
@@ -43,8 +43,8 @@ export function registerReportsChannels({
   | "sampleTargetStore"
   | "spendableCashService"
   | "cashflowScenarioService"
+  | "runtimeState"
   | "ledgerOperationCoordinator"
-  | "getDashboardData"
   | "dashboardProvider"
   | "exchangeRateImportDialog"
 >): void {
@@ -85,9 +85,9 @@ export function registerReportsChannels({
     );
   });
 
-  ipcMain.handle("forecast:getEntries", (event) => {
+  ipcMain.handle("forecast:getResult", (event) => {
     assertTrustedRenderer(event);
-    return getDashboardData().forecast.entries;
+    return dashboardProvider.getData().forecast;
   });
 
   ipcMain.handle("spendableCash:estimate", (event, input: unknown) => {
@@ -146,6 +146,7 @@ export function registerReportsChannels({
 
   ipcMain.handle("exchangeRate:importFromFile", async (event) => {
     assertTrustedRenderer(event);
+    const generation = runtimeState.databaseGeneration;
     const dialogResult = await exchangeRateImportDialog({
       properties: ["openFile"],
       filters: [{ name: "CSV files", extensions: ["csv"] }],
@@ -158,6 +159,7 @@ export function registerReportsChannels({
     const rates = parseExchangeRateCsv(await readFile(filePath, "utf8"), basename(filePath));
     assertStoredCurrenciesAvailable(rates);
     return ledgerOperationCoordinator.runExclusive(() => {
+      assertDatabaseGeneration(runtimeState, generation, "Start the exchange rate import again.");
       localLedgerDatabase.upsertExchangeRates(rates);
       return rates;
     });

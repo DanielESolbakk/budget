@@ -45,6 +45,7 @@ interface ReviewWorkspaceProps {
   isChangingMonth: boolean;
   isRefreshing: boolean;
   refreshKey: number;
+  ledgerReplacementRevision: number;
   monthChangeError: string | null;
   refreshError: string | null;
   savedReportingPeriodRule: ReportingPeriodRule | null;
@@ -64,6 +65,7 @@ export function ReviewWorkspace({
   isChangingMonth,
   isRefreshing,
   refreshKey,
+  ledgerReplacementRevision,
   monthChangeError,
   refreshError,
   savedReportingPeriodRule,
@@ -400,7 +402,11 @@ export function ReviewWorkspace({
             <div className="review-planning-content">
               <ForecastSection dashboardData={state.dashboardData} />
               <div className="review-recurring-commitments">
-                <RecurringCommitmentsSection isActive={isActive} refreshKey={refreshKey} />
+                <RecurringCommitmentsSection
+                  key={ledgerReplacementRevision}
+                  isActive={isActive}
+                  refreshKey={refreshKey}
+                />
               </div>
               <div className="review-planning-sections">
                 <SpendableCashSection isActive={isActive} refreshKey={refreshKey} />

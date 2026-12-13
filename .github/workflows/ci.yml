@@ -232,50 +232,53 @@ jobs:
 
   playwright-windows:
     name: Playwright Windows Runtime
-    needs: [detect-changes]
-    if: needs.detect-changes.outputs.run_ci == 'true' && needs.detect-changes.outputs.run_full == 'true'
-    runs-on: windows-latest
+    needs: [detect-changes, playwright-windows-shard-one, playwright-windows-shard-two]
+    if: always()
+    runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install dependencies
+      - name: Require both Windows shards when in scope
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         env:
-          ELECTRON_SKIP_BINARY_DOWNLOAD: '1'
-        run: npm ci
-
-      - name: Install Playwright Chromium
-        run: npx playwright install chromium
-
-      - name: Install Electron runtime
-        run: node node_modules/electron/install.js
-
-      - name: Build application
-        run: npm run build
-
-      - name: Playwright runtime tests
-        env:
-          PLAYWRIGHT_OUTPUT_DIR: test-results/windows
-          PLAYWRIGHT_REPORT_DIR: playwright-report/windows
-        # Exclude @visual-only layout checks; this required lane is functional-only.
-        run: npm run test:e2e:playwright:ci -- --workers=2 --grep-invert '@visual'
-
-      - name: Upload Playwright Windows artifacts
-        if: always()
-        uses: actions/upload-artifact@v4
+          CI_SCOPE: ${{ needs.detect-changes.result }}
+          RUN_CI: ${{ needs.detect-changes.outputs.run_ci }}
+          RUN_FULL: ${{ needs.detect-changes.outputs.run_full }}
+          SHARD_ONE: ${{ needs.playwright-windows-shard-one.result }}
+          SHARD_TWO: ${{ needs.playwright-windows-shard-two.result }}
         with:
-          name: playwright-windows-artifacts
-          path: |
-            playwright-report/windows
-            test-results/windows
-          if-no-files-found: ignore
+          script: |
+            const { CI_SCOPE, RUN_CI, RUN_FULL, SHARD_ONE, SHARD_TWO } = process.env;
+            if (CI_SCOPE !== "success") {
+              core.setFailed(`CI scope detection did not succeed: ${CI_SCOPE || "missing"}`);
+              return;
+            }
+            if (RUN_FULL === "false" && (RUN_CI === "true" || RUN_CI === "false")) {
+              core.info("Windows Playwright is intentionally out of scope.");
+              return;
+            }
+            if (RUN_CI !== "true" || RUN_FULL !== "true") {
+              core.setFailed("CI scope did not explicitly enable or exclude Windows Playwright.");
+              return;
+            }
+            if (SHARD_ONE !== "success" || SHARD_TWO !== "success") {
+              core.setFailed(`Both Windows Playwright shards must succeed: 1/2=${SHARD_ONE || "missing"}, 2/2=${SHARD_TWO || "missing"}`);
+            }
+
+  playwright-windows-shard-one:
+    name: Windows Playwright shard 1 of 2
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.run_ci == 'true' && needs.detect-changes.outputs.run_full == 'true'
+    uses: ./.github/workflows/playwright-windows-shard.yml
+    with:
+      shard: 1
+
+  playwright-windows-shard-two:
+    name: Windows Playwright shard 2 of 2
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.run_ci == 'true' && needs.detect-changes.outputs.run_full == 'true'
+    uses: ./.github/workflows/playwright-windows-shard.yml
+    with:
+      shard: 2
 
   pr-guardrails:
     name: PR Guardrails

@@ -624,6 +624,7 @@ export function LedgerSection({ refreshKey, filterRequest, isReportCurrent, isRe
   const hasFiltersToClear = activeFilters.length > 0 || amountFrom !== "" || amountTo !== "";
   const retainedCategoryEditRowIsVisible = retainedCategoryEditDraft !== null &&
     transactions.some((transaction) => transaction.id === retainedCategoryEditDraft.transactionId);
+  const amounts = summary?.state === "complete" ? summary.totals : summary?.knownTotals;
   const showRetainedCategoryEditPanel = resultsAreCurrent &&
     retainedCategoryEditDraft !== null &&
     categoryEditContext?.transaction.id === retainedCategoryEditDraft.transactionId &&
@@ -847,7 +848,7 @@ export function LedgerSection({ refreshKey, filterRequest, isReportCurrent, isRe
           </button>
         </div>
       )}
-      {resultsAreCurrent && summary !== null && (
+      {resultsAreCurrent && summary !== null && amounts !== undefined && (
         <div role="region" aria-label="Filtered transaction totals" className="ledger-filtered-totals">
           <h3>Filtered transaction totals</h3>
           <p>{totalCount} matching transactions · All pages</p>
@@ -859,21 +860,21 @@ export function LedgerSection({ refreshKey, filterRequest, isReportCurrent, isRe
           )}
           {filterRequest !== null && filterRequest !== undefined && !reportFiltersChanged && isReportSelected && (
             isReportCurrent ? (
-              <p>These transactions produce the selected report's {summary.incompleteCurrencies.length > 0 ? "partial NOK subtotals" : "totals"}.</p>
+              <p>These transactions produce the selected report's {summary.state === "partial" ? "partial NOK subtotals" : "totals"}.</p>
             ) : (
               <p role="status">Refresh the report to verify these totals against it.</p>
             )
           )}
-          {summary.incompleteCurrencies.length > 0 && (
+          {summary.state === "partial" && (
             <p className="currency-warning" role="status">
               <strong>Partial NOK totals.</strong> Missing dated rates: {summary.incompleteCurrencies.join(", ")}.
               {" "}These currencies are excluded from income, expenses and net. Record local rates in Household &gt; Settings &gt; Exchange rates.
             </p>
           )}
           <dl className="ledger-summary-amounts">
-            <div><dt>Income</dt><dd aria-label="Filtered income">{formatCurrencyAmount(summary.incomeMinor, "NOK")}</dd></div>
-            <div><dt>Expenses</dt><dd aria-label="Filtered expenses">{formatCurrencyAmount(summary.expenseMinor, "NOK")}</dd></div>
-            <div><dt>Net</dt><dd aria-label="Filtered net">{formatCurrencyAmount(summary.netMinor, "NOK")}</dd></div>
+            <div><dt>Income</dt><dd aria-label="Filtered income">{formatCurrencyAmount(amounts.incomeMinor, "NOK")}</dd></div>
+            <div><dt>Expenses</dt><dd aria-label="Filtered expenses">{formatCurrencyAmount(amounts.expenseMinor, "NOK")}</dd></div>
+            <div><dt>Net</dt><dd aria-label="Filtered net">{formatCurrencyAmount(amounts.netMinor, "NOK")}</dd></div>
           </dl>
           {totalCount === 0 && <p>No transactions recorded for these filters. Zero recorded totals do not establish that there was no spending.</p>}
           {summary.nativeSubtotals.some((entry) => entry.currencyCode !== "NOK") && (
