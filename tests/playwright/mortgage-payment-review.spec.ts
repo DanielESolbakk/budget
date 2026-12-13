@@ -968,6 +968,18 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
   const manualCandidate = review.getByRole("listitem").filter({ hasText: "Unreferenced lender payment" });
   await expect(manualCandidate).toBeVisible();
+  const rawStaleManual = new DatabaseSync(databasePath);
+  try {
+    rawStaleManual.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+      .run("Unreferenced lender payment changed before confirmation", manualId);
+  } finally {
+    rawStaleManual.close();
+  }
+  await manualCandidate.getByRole("button", { name: "Link this payment", exact: true }).click();
+  await expect(review.getByRole("alert"))
+    .toContainText("Mortgage payment evidence changed; review it again.");
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(manualCandidate).toContainText("Unreferenced lender payment changed before confirmation");
   await manualCandidate.getByRole("button", { name: "Link this payment", exact: true }).click();
   await expect(review).toContainText("Confirmed link");
   await expect(window.getByLabel("Application status")).toContainText("Ready for review");
