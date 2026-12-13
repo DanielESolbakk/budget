@@ -124,7 +124,6 @@ export function LoanRegistrySection({
       onMortgageReviewRequestHandled(requestedMortgageReview.requestId);
       return;
     }
-    focusSelectedLoanIdRef.current = requestedMortgageReview.loanId;
     setSelectedLoanId(requestedMortgageReview.loanId);
     setIsCompactLoanDetailOpen(true);
   }, [

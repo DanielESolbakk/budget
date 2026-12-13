@@ -341,7 +341,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
       loanId,
       requestId: ++mortgageReviewRequestIdRef.current,
     });
-    openWorkspace("loans", true);
+    openWorkspace("loans");
   }
 
   function handleMortgageReviewRequestHandled(requestId: number): void {
