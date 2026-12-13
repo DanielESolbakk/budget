@@ -3358,7 +3358,10 @@ describe("mortgage reconciliation", () => {
       dbPath: databasePath,
       seedData: {
         household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
-        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        accounts: [
+          { id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" },
+          { id: "account-b", householdId: "household-a", name: "Savings", currencyCode: "NOK" },
+        ],
         transactions: [
           {
             id: "mortgage-payment", householdId: "household-a", accountId: "account-a",
@@ -3366,7 +3369,7 @@ describe("mortgage reconciliation", () => {
             merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
           },
           {
-            id: "mortgage-fee", householdId: "household-a", accountId: "account-a",
+            id: "mortgage-fee", householdId: "household-a", accountId: "account-b",
             bookedAtIso: "2026-01-29", amountMinor: -1000, currencyCode: "NOK",
             merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
           },
@@ -3393,7 +3396,8 @@ describe("mortgage reconciliation", () => {
         attachmentConfirmed: true,
       });
       const version = importer.acceptPreview(importPreview.previewId, true);
-      const before = database.getTransactionsForAccount("account-a");
+      const beforeA = database.getTransactionsForAccount("account-a");
+      const beforeB = database.getTransactionsForAccount("account-b");
       const result = createMortgageReconciliationService(database).previewAutomaticMatches({
         householdId: "household-a", loanId: version.loanId, accountId: "account-a",
       });
@@ -3404,8 +3408,8 @@ describe("mortgage reconciliation", () => {
         obligationIds: [expect.any(String)],
         transactionIds: ["mortgage-fee", "mortgage-payment"],
         transactions: [
-          { transactionId: "mortgage-fee", amountMinor: -1000, bookedAtIso: "2026-01-29" },
-          { transactionId: "mortgage-payment", amountMinor: -109000, bookedAtIso: "2026-01-29" },
+          { transactionId: "mortgage-fee", amountMinor: -1000, bookedAtIso: "2026-01-29", accountName: "Savings" },
+          { transactionId: "mortgage-payment", amountMinor: -109000, bookedAtIso: "2026-01-29", accountName: "Current" },
         ],
       }]);
       const reviewId = result.groupReviews[0]?.reviewId;
@@ -3413,20 +3417,27 @@ describe("mortgage reconciliation", () => {
       expect(result.cashEvents).toMatchObject([{
         settlement: { status: "split-review", reviewId },
       }]);
-      expect(database.getTransactionsForAccount("account-a")).toEqual(before);
+      expect(database.getTransactionsForAccount("account-a")).toEqual(beforeA);
+      expect(database.getTransactionsForAccount("account-b")).toEqual(beforeB);
       createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
       database.close();
       database = createLocalLedgerDatabase({ dbPath: databasePath });
       expect(createMortgageReconciliationService(database).previewAutomaticMatches({
         householdId: "household-a", loanId: version.loanId, accountId: "account-a",
       }).groupReviews[0]?.reviewId).toBe(reviewId);
+      expect(database.getTransactionsForAccount("account-b")).toEqual(beforeB);
       restoredDatabase = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
       restoredDatabase.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
       const restored = createMortgageReconciliationService(restoredDatabase).previewAutomaticMatches({
         householdId: "household-a", loanId: version.loanId, accountId: "account-a",
       });
       expect(restored.groupReviews[0]?.reviewId).toBe(reviewId);
-      expect(restoredDatabase.getTransactionsForAccount("account-a")).toEqual(before);
+      expect(restored.groupReviews[0]?.transactions).toMatchObject([
+        { transactionId: "mortgage-fee", accountName: "Savings" },
+        { transactionId: "mortgage-payment", accountName: "Current" },
+      ]);
+      expect(restoredDatabase.getTransactionsForAccount("account-a")).toEqual(beforeA);
+      expect(restoredDatabase.getTransactionsForAccount("account-b")).toEqual(beforeB);
     } finally {
       database.close();
       restoredDatabase?.close();

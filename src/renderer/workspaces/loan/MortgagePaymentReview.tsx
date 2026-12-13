@@ -661,7 +661,8 @@ export function MortgagePaymentReview({
                               </p>
                             ) : (
                               <p>
-                                Booked {transaction.bookedAtIso}: {transaction.merchantRaw},{" "}
+                                Booked {transaction.bookedAtIso}: {transaction.merchantRaw} from Account{" "}
+                                {transaction.accountName},{" "}
                                 {transaction.currencyCode !== null && isCurrencyCode(transaction.currencyCode)
                                   ? formatAmount(transaction.amountMinor, transaction.currencyCode)
                                   : "currency unknown"}.

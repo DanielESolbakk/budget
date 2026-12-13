@@ -696,6 +696,10 @@ export function createMortgageReconciliationService(
       ]));
       const coverage = coverageByAccount.get(accountId) ?? [];
       const transactions = database.getTransactionsForAccount(accountId);
+      const householdTransactions = householdAccounts.flatMap((candidate) =>
+        candidate.id === accountId ? transactions : database.getTransactionsForAccount(candidate.id)
+      );
+      const accountNameById = new Map(householdAccounts.map((candidate) => [candidate.id, candidate.name]));
       const pendingObservations = database.listPendingTransactionObservations(householdId);
       const allHistory = database.listMortgageEvidenceLifecycleEvents(householdId);
       const replacementDates = getActiveMortgageReplacementEffectiveDates(allHistory, loanId);
@@ -1103,7 +1107,9 @@ export function createMortgageReconciliationService(
         transaction.amountMinor < 0 && isInCurrencyReviewWindow(transaction, searchWindowDays)
       );
       const unknownTransactions = currencyReviewTransactions.filter((transaction) => transaction.currencyCode === undefined);
-      const matchingTransactions: MortgageAutomaticMatchTransaction[] = transactions
+      const toMatchingTransactions = (
+        entries: readonly Transaction[]
+      ): MortgageAutomaticMatchTransaction[] => entries
         .filter((transaction) => transaction.currencyCode !== undefined)
         .map((transaction) => ({
           transactionId: transaction.id,
@@ -1120,6 +1126,8 @@ export function createMortgageReconciliationService(
             : null,
           revision: revision(transaction),
         }));
+      const matchingTransactions = toMatchingTransactions(transactions);
+      const groupMatchingTransactions = toMatchingTransactions(householdTransactions);
       const automaticCurrencyUnknown = reasons.has("currency-unknown") ||
         unknownTransactions.some((transaction) => isInCurrencyReviewWindow(transaction, 3));
       if (unknownTransactions.length > 0) {
@@ -1127,6 +1135,10 @@ export function createMortgageReconciliationService(
       }
       const transactionById = new Map(matchingTransactions.map((transaction) => [transaction.transactionId, transaction]));
       const bookedById = new Map(transactions.map((transaction) => [transaction.id, transaction]));
+      const groupTransactionById = new Map(groupMatchingTransactions.map((transaction) =>
+        [transaction.transactionId, transaction]
+      ));
+      const groupBookedById = new Map(householdTransactions.map((transaction) => [transaction.id, transaction]));
       const obligationById = new Map(cashObligations.map((obligation) => [obligation.obligationId, obligation]));
       const decisions = database.listMortgagePaymentDecisions(householdId);
       const scheduledState = assessMortgagePaymentDecisions(decisions);
@@ -1358,7 +1370,7 @@ export function createMortgageReconciliationService(
             },
           };
         });
-      const activeGroupReviews = findMortgagePaymentGroupReviews(obligations, matchingTransactions, state);
+      const activeGroupReviews = findMortgagePaymentGroupReviews(obligations, groupMatchingTransactions, state);
       const activeGroupObligations = new Set(activeGroupReviews.flatMap((review) => review.obligationIds));
       const activeGroupTransactions = new Set(activeGroupReviews.flatMap((review) => review.transactionIds));
       const hasCompetingActiveCandidate = (obligationIds: readonly string[], transactionIds: readonly string[]): boolean =>
@@ -1370,7 +1382,7 @@ export function createMortgageReconciliationService(
           const end = obligation.dueDate.kind === "lender"
             ? dateOffset(obligation.dueDate.dateIso, 3) : dateOffset(obligation.periodEndExclusiveIso, 2);
           return transactionIds.some((id) => {
-            const transaction = transactionById.get(id);
+            const transaction = groupTransactionById.get(id);
             if (transaction === undefined || transaction.householdId !== obligation.householdId ||
                 (obligation.debitAccountId !== null && obligation.debitAccountId !== transaction.accountId) ||
                 transaction.currencyCode !== obligation.currencyCode || -transaction.amountMinor !== obligation.amountMinor ||
@@ -1383,7 +1395,7 @@ export function createMortgageReconciliationService(
           });
         });
       const historicalGroupReviews = cashObligations.length === obligations.length ? [] :
-        findMortgagePaymentGroupReviews(cashObligations, matchingTransactions, state)
+        findMortgagePaymentGroupReviews(cashObligations, groupMatchingTransactions, state)
           .filter((review) =>
             review.obligationIds.some((id) => sourceByObligation.get(id)?.sourceValidity !== "active") &&
             review.obligationIds.every((id) => !activeGroupObligations.has(id) && !activeCandidateObligations.has(id)) &&
@@ -1430,7 +1442,7 @@ export function createMortgageReconciliationService(
               !review.obligationIds.some((id) => !cashObligationById.has(id) ||
                 cashObligationById.get(id)?.currencyCode !== review.currencyCode) &&
               !review.transactionIds.some((id) => {
-                const transaction = bookedById.get(id);
+                const transaction = groupBookedById.get(id);
                 return transaction === undefined || transaction.currencyCode !== review.currencyCode;
               })) return false;
           return !hasCompetingActiveCandidate(review.obligationIds, review.transactionIds);
@@ -1472,10 +1484,12 @@ export function createMortgageReconciliationService(
           };
         }),
         transactions: review.transactionIds.map((transactionId) => {
-          const transaction = bookedById.get(transactionId);
+          const transaction = groupBookedById.get(transactionId);
           if (transaction === undefined || transaction.currencyCode !== review.currencyCode) {
             return { status: "unavailable" as const, transactionId };
           }
+          const accountName = accountNameById.get(transaction.accountId);
+          if (accountName === undefined) return { status: "unavailable" as const, transactionId };
           return {
             status: "available" as const,
             transactionId,
@@ -1483,6 +1497,7 @@ export function createMortgageReconciliationService(
             amountMinor: transaction.amountMinor,
             currencyCode: transaction.currencyCode ?? null,
             merchantRaw: transaction.merchantRaw,
+            accountName,
           };
         }),
       }));

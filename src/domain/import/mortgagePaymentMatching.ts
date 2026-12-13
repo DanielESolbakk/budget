@@ -258,7 +258,6 @@ export function findMortgagePaymentGroupReviews(
     const dueDateIso = obligation.dueDate.dateIso;
     const candidates = transactions.filter((transaction) =>
       transaction.householdId === obligation.householdId &&
-      transaction.accountId === obligation.debitAccountId &&
       transaction.currencyCode === obligation.currencyCode &&
       transaction.amountMinor < 0 &&
       Math.abs(transaction.amountMinor) < obligation.amountMinor &&

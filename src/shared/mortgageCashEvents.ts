@@ -189,6 +189,7 @@ export interface MortgageReconciliationPreview {
           readonly amountMinor: number;
           readonly currencyCode: string | null;
           readonly merchantRaw: string;
+          readonly accountName: string;
         }
       | {
           readonly status: "unavailable";

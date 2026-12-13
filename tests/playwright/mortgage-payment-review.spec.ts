@@ -1142,7 +1142,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   expect(transactions.find((transaction) => transaction.id === secondId)?.amountMinor).toBe(-109000);
 });
 
-test("shows split mortgage debits for review without recording an allocation", async ({
+test("shows split mortgage debits across accounts for review without recording an allocation", async ({
   appShell,
   databasePath,
   electronApp,
@@ -1191,11 +1191,12 @@ test("shows split mortgage debits for review without recording an allocation", a
   await importPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(importPreview).toBeHidden();
 
-  const accountId = await window.evaluate(async () => {
+  const { accountId, otherAccountId } = await window.evaluate(async () => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
     const context = await api.accounts.getCurrent();
     const account = context?.accounts[0];
     if (context === null || account === undefined) throw new Error("Expected an account.");
+    const otherAccount = await api.accounts.create({ accountName: "Savings", currencyCode: "NOK" });
     await api.accountCoverage.savePeriod({
       id: "synthetic-split-coverage",
       accountId: account.id,
@@ -1207,24 +1208,41 @@ test("shows split mortgage debits for review without recording an allocation", a
       confirmed: true,
       confirmedAtIso: "2026-02-02T00:00:00.000Z",
     });
-    return account.id;
+    return { accountId: account.id, otherAccountId: otherAccount.id };
   });
-  const csvPath = join(dirname(databasePath), "synthetic-split-payments.csv");
-  writeFileSync(csvPath, [
+  const principalCsvPath = join(dirname(databasePath), "synthetic-split-principal.csv");
+  const feeCsvPath = join(dirname(databasePath), "synthetic-split-fee.csv");
+  writeFileSync(principalCsvPath, [
     "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
     "29.01.2026;Synthetic principal payment;-1090.00;NOK;loan-123",
+  ].join("\n"), "utf8");
+  writeFileSync(feeCsvPath, [
+    "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
     "29.01.2026;Separate synthetic fee;-10.00;NOK;loan-123",
   ].join("\n"), "utf8");
-  await electronApp.evaluate((_, selectedPath: string) => {
-    process.env["BUDGET_TEST_IMPORT_FILE_DIALOG"] = "csv-selected";
-    process.env["BUDGET_TEST_CSV_IMPORT_PATH"] = selectedPath;
-  }, csvPath);
-  await appShell.openWorkspace("Import");
-  await appShell.selectImportFormat("CSV statement");
-  const csv = new CsvImportPage(window);
-  await csv.preview(csvPath);
-  await csv.confirmImportButton.click();
-  await expect(csv.successStatus).toContainText("Added 2 transactions");
+  const importPayment = async (
+    filePath: string,
+    targetAccountId: string,
+    firstImport: boolean,
+  ): Promise<void> => {
+    await electronApp.evaluate((_, selectedPath: string) => {
+      process.env["BUDGET_TEST_IMPORT_FILE_DIALOG"] = "csv-selected";
+      process.env["BUDGET_TEST_CSV_IMPORT_PATH"] = selectedPath;
+    }, filePath);
+    await appShell.openWorkspace("Import");
+    const csv = new CsvImportPage(window);
+    if (firstImport) {
+      await appShell.selectImportFormat("CSV statement");
+    } else {
+      await csv.chooseFileButton.click();
+    }
+    await csv.accountSelect.selectOption(targetAccountId);
+    await csv.preview(filePath);
+    await csv.confirmImportButton.click();
+    await expect(csv.successStatus).toContainText("Added 1 transaction");
+  };
+  await importPayment(principalCsvPath, accountId, true);
+  await importPayment(feeCsvPath, otherAccountId, false);
 
   await appShell.openWorkspace("Loans");
   await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
@@ -1238,6 +1256,8 @@ test("shows split mortgage debits for review without recording an allocation", a
   await expect(groupReview).toContainText("Potential split payment");
   await expect(groupReview).toContainText("Synthetic principal payment");
   await expect(groupReview).toContainText("Separate synthetic fee");
+  await expect(groupReview).toContainText("Account Current");
+  await expect(groupReview).toContainText("Account Savings");
   await expect(groupReview).toContainText("No payment allocation has been recorded.");
   await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
 
@@ -1269,9 +1289,14 @@ test("shows split mortgage debits for review without recording an allocation", a
   await appShell.openWorkspace("Import");
   const importHistory = new ImportHistoryPage(window);
   await importHistory.open();
-  await importHistory.requestUndo("synthetic-split-payments.csv");
+  await importHistory.requestUndo("synthetic-split-principal.csv");
   await importHistory.confirmUndo();
-  await expect(importHistory.undoResult).toContainText("2 imported items removed.");
+  await expect(importHistory.undoResult).toContainText("1 imported item removed.");
+  await importHistory.requestUndo("synthetic-split-fee.csv");
+  await importHistory.confirmUndo();
+  await expect(importHistory.section.getByRole("status", {
+    name: "Import undo result", exact: true,
+  }).last()).toContainText("1 imported item removed.");
 
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Split review mortgage");

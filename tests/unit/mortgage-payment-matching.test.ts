@@ -65,6 +65,23 @@ describe("automatic mortgage payment matching", () => {
     }]);
   });
 
+  it("keeps a strongly referenced split across household accounts unresolved", () => {
+    const splitTransactions = [
+      { ...transaction, transactionId: "account-a-payment", amountMinor: -1090 },
+      {
+        ...transaction, transactionId: "account-b-fee", accountId: "account-b", amountMinor: -10,
+      },
+    ];
+
+    expect(findAutomaticMortgagePaymentMatches([obligation], splitTransactions, emptyState)).toEqual([]);
+    expect(findMortgagePaymentGroupReviews([obligation], splitTransactions, emptyState)).toMatchObject([{
+      reviewId: expect.any(String),
+      status: "split-review",
+      obligationIds: [obligation.obligationId],
+      transactionIds: ["account-a-payment", "account-b-fee"],
+    }]);
+  });
+
   it("keeps a split review identity when its transactions are replaced after undo and reimport", () => {
     const originalReview = findMortgagePaymentGroupReviews([obligation], [
       { ...transaction, transactionId: "principal-payment", amountMinor: -1090 },
