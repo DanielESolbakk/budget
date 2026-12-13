@@ -129,6 +129,110 @@ describe("mortgage reconciliation", () => {
     }
   });
 
+  it("filters native mortgage events by custom reporting periods, not transaction booking month", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-custom-period-"));
+    const database = createLocalLedgerDatabase({
+      dbPath: join(directory, "ledger.sqlite"),
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "EUR" }],
+        transactions: [{
+          id: "payment-january",
+          householdId: "household-a",
+          accountId: "account-a",
+          bookedAtIso: "2026-02-01",
+          amountMinor: -110000,
+          currencyCode: "EUR",
+          merchantRaw: "Synthetic lender",
+          sourceReference: "loan-123",
+          sourceType: "manual",
+        }],
+        importJobs: [],
+        monthlyCategoryTargets: [],
+      },
+    });
+    const schedulePath = join(directory, "two-period-schedule.html");
+    const schedule = scheduleHtml.replace("</table>", `    <tr><td>Februar 2026</td><td>26.02.2026</td>
+      <td>1 000,00</td><td>90,00</td><td>10,00</td><td>1 100,00</td><td>98 000,00</td></tr>
+  </table>`).replaceAll("NOK", "EUR");
+    writeFileSync(schedulePath, schedule, "utf8");
+    try {
+      database.saveReportingPeriodRule("household-a", {
+        type: "two-fixed-days",
+        firstDayOfMonth: 15,
+        secondDayOfMonth: 29,
+      });
+      database.saveAccountStatementCoveragePeriod({
+        id: "coverage-eur",
+        accountId: "account-a",
+        startDateIso: "2026-01-01",
+        endDateIso: "2026-03-01",
+        currencyCode: "EUR",
+        sourceName: "Synthetic EUR statement",
+        sourceType: "manual",
+        confirmed: true,
+        confirmedAtIso: "2026-03-02T00:00:00.000Z",
+      });
+      const importer = createMortgageBankImportService(database, {
+        createId: (() => { let id = 0; return () => `mortgage-${++id}`; })(),
+        now: () => new Date("2026-03-02T00:00:00.000Z"),
+      });
+      const preview = await importer.previewFiles({
+        filePaths: [schedulePath],
+        target: { kind: "new-source-only", label: "Synthetic EUR loan", currencyCode: "EUR" },
+        attachmentConfirmed: true,
+      });
+      const version = importer.acceptPreview(preview.previewId, true);
+      const context = { householdId: "household-a", loanId: version.loanId, accountId: "account-a" };
+      const reconciliation = createMortgageReconciliationService(database);
+      reconciliation.savePaymentScope({ ...context, scope: "full" });
+      const proposal = reconciliation.previewAutomaticMatches(context).matches[0];
+      if (proposal === undefined) throw new Error("Expected the January EUR payment proposal.");
+      reconciliation.confirmAutomaticMatch({ ...context, proposal });
+
+      const firstPeriod = queryHouseholdDashboardView(
+        database, "household-a", "2026-01", undefined, undefined, "2026-01-15"
+      );
+      const secondPeriod = queryHouseholdDashboardView(
+        database, "household-a", "2026-01", undefined, undefined, "2026-01-29"
+      );
+      if (firstPeriod.state !== "ready" || secondPeriod.state !== "ready") {
+        throw new Error("Expected both custom monthly dashboard periods to be ready.");
+      }
+
+      expect(firstPeriod.snapshot.reportingPeriodRange).toEqual({
+        startDateIso: "2026-01-15",
+        endDateExclusiveIso: "2026-01-29",
+      });
+      expect(firstPeriod.snapshot.mortgageCashEvents.map((event) => event.periodStartIso)).toEqual([
+        "2026-01-01",
+      ]);
+      expect(firstPeriod.snapshot.mortgageCashEvents[0]).toMatchObject({
+        currencyCode: "EUR",
+        amountMinor: 110000,
+        settlement: {
+          status: "booked",
+          bookedTransactions: [{ bookedAtIso: "2026-02-01", amountMinor: -110000 }],
+        },
+      });
+      expect(secondPeriod.snapshot.reportingPeriodRange).toEqual({
+        startDateIso: "2026-01-29",
+        endDateExclusiveIso: "2026-02-15",
+      });
+      expect(secondPeriod.snapshot.mortgageCashEvents.map((event) => event.periodStartIso)).toEqual([
+        "2026-01-01",
+        "2026-02-01",
+      ]);
+      expect(secondPeriod.snapshot.mortgageCashEvents[0]?.settlement).toMatchObject({
+        status: "booked",
+        bookedTransactions: [{ bookedAtIso: "2026-02-01", amountMinor: -110000 }],
+      });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("requires scope reconfirmation when the payment account or bank loan identity changes", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-scope-changes-"));
     const { database, service, context, first } = await createContinuityFixture(directory, false);
@@ -3072,6 +3176,12 @@ describe("mortgage reconciliation", () => {
       const reversalDecision = service.linkPaymentReversal({
         ...context, decisionId: confirmation.id, candidate: reversalCandidate,
       });
+      expect(() => service.linkPaymentReversal({
+        ...context, decisionId: confirmation.id, candidate: reversalCandidate,
+      })).toThrow(/not active/i);
+      expect(database.listMortgagePaymentDecisions("household-a")).toEqual([
+        confirmation, reversalDecision,
+      ]);
 
       expect(service.previewAutomaticMatches(context)).toMatchObject({
         associations: [{

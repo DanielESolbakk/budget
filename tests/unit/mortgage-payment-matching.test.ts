@@ -57,12 +57,26 @@ describe("automatic mortgage payment matching", () => {
       { ...transaction, transactionId: "separate-fee", amountMinor: -10 },
     ];
 
-    expect(findMortgagePaymentGroupReviews([obligation], splitTransactions, emptyState)).toEqual([{
-      reviewId: JSON.stringify(["split-review", [obligation.obligationId], ["principal-payment", "separate-fee"]]),
+    expect(findMortgagePaymentGroupReviews([obligation], splitTransactions, emptyState)).toMatchObject([{
+      reviewId: expect.any(String),
       status: "split-review",
       obligationIds: [obligation.obligationId],
       transactionIds: ["principal-payment", "separate-fee"],
     }]);
+  });
+
+  it("keeps a split review identity when its transactions are replaced after undo and reimport", () => {
+    const originalReview = findMortgagePaymentGroupReviews([obligation], [
+      { ...transaction, transactionId: "principal-payment", amountMinor: -1090 },
+      { ...transaction, transactionId: "separate-fee", amountMinor: -10 },
+    ], emptyState)[0];
+    const correctedReview = findMortgagePaymentGroupReviews([obligation], [
+      { ...transaction, transactionId: "corrected-payment", amountMinor: -1090 },
+      { ...transaction, transactionId: "corrected-fee", amountMinor: -10 },
+    ], emptyState)[0];
+
+    expect(originalReview?.reviewId).toBeDefined();
+    expect(correctedReview?.reviewId).toBe(originalReview?.reviewId);
   });
 
   it("reports one exact combined debit for two obligations without assigning the cash", () => {
@@ -78,16 +92,26 @@ describe("automatic mortgage payment matching", () => {
 
     expect(findMortgagePaymentGroupReviews([firstObligation, secondObligation], [
       { ...transaction, amountMinor: -1100 },
-    ], emptyState)).toEqual([{
-      reviewId: JSON.stringify([
-        "combined-review",
-        [firstObligation.obligationId, secondObligation.obligationId].sort(),
-        ["payment-a"],
-      ]),
+    ], emptyState)).toMatchObject([{
+      reviewId: expect.any(String),
       status: "combined-review",
       obligationIds: [firstObligation.obligationId, secondObligation.obligationId].sort(),
       transactionIds: ["payment-a"],
     }]);
+  });
+
+  it("keeps a combined review identity when its transaction is replaced after undo and reimport", () => {
+    const firstObligation = { ...obligation, amountMinor: 700 };
+    const secondObligation = { ...otherObligation, amountMinor: 400, revision: "obligation-revision-2" };
+    const originalReview = findMortgagePaymentGroupReviews([firstObligation, secondObligation], [
+      { ...transaction, transactionId: "combined-payment", amountMinor: -1100 },
+    ], emptyState)[0];
+    const correctedReview = findMortgagePaymentGroupReviews([firstObligation, secondObligation], [
+      { ...transaction, transactionId: "corrected-combined-payment", amountMinor: -1100 },
+    ], emptyState)[0];
+
+    expect(originalReview?.reviewId).toBeDefined();
+    expect(correctedReview?.reviewId).toBe(originalReview?.reviewId);
   });
 
   it("does not reuse an automatically matched debit in a combined review", () => {
@@ -161,6 +185,15 @@ describe("automatic mortgage payment matching", () => {
       ...obligation,
       dueDate: { kind: "derived", dateIso: "2026-01-29" },
     }], [transaction], emptyState)).toEqual([]);
+  });
+
+  it("does not use zero-value payments or obligations as settlement evidence", () => {
+    const zeroObligation = { ...obligation, amountMinor: 0 };
+    const zeroPayment = { ...transaction, amountMinor: 0 };
+
+    expect(findAutomaticMortgagePaymentMatches([obligation], [zeroPayment], emptyState)).toEqual([]);
+    expect(findAutomaticMortgagePaymentMatches([zeroObligation], [transaction], emptyState)).toEqual([]);
+    expect(findMortgagePaymentGroupReviews([zeroObligation], [transaction], emptyState)).toEqual([]);
   });
 
   it("does not automatically associate ambiguous transactions or competing obligations", () => {

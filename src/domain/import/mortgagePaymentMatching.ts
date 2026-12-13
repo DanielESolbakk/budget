@@ -77,6 +77,10 @@ function candidateKey(
   return JSON.stringify([householdId, accountId, currencyCode, amountMinor, dateIso]);
 }
 
+function mortgagePaymentReviewId(obligationIds: readonly string[]): string {
+  return JSON.stringify(["mortgage-payment-review", [...obligationIds].sort()]);
+}
+
 export function findAutomaticMortgagePaymentMatches(
   obligations: readonly MortgageAutomaticMatchObligation[],
   transactions: readonly MortgageAutomaticMatchTransaction[],
@@ -234,7 +238,7 @@ export function findMortgagePaymentGroupReviews(
     const obligationIds = [obligation.obligationId];
     const transactionIds = candidates.map((transaction) => transaction.transactionId).sort();
     reviews.push({
-      reviewId: JSON.stringify(["split-review", obligationIds, transactionIds]),
+      reviewId: mortgagePaymentReviewId(obligationIds),
       status: "split-review",
       obligationIds,
       transactionIds,
@@ -270,7 +274,7 @@ export function findMortgagePaymentGroupReviews(
     const obligationIds = pairs[0]!;
     const transactionIds = [transaction.transactionId];
     combinedCandidates.push({
-      reviewId: JSON.stringify(["combined-review", obligationIds, transactionIds]),
+      reviewId: mortgagePaymentReviewId(obligationIds),
       status: "combined-review",
       obligationIds,
       transactionIds,
