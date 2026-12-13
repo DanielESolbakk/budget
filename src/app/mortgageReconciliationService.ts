@@ -1127,7 +1127,9 @@ export function createMortgageReconciliationService(
           revision: revision(transaction),
         }));
       const matchingTransactions = toMatchingTransactions(transactions);
-      const groupMatchingTransactions = toMatchingTransactions(householdTransactions);
+      const groupMatchingTransactions = matchingTransactions.concat(toMatchingTransactions(
+        householdTransactions.filter((transaction) => transaction.accountId !== accountId)
+      ));
       const automaticCurrencyUnknown = reasons.has("currency-unknown") ||
         unknownTransactions.some((transaction) => isInCurrencyReviewWindow(transaction, 3));
       if (unknownTransactions.length > 0) {
