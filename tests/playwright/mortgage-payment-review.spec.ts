@@ -1218,6 +1218,9 @@ test("shows split mortgage debits for review without recording an allocation", a
   await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
   const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
   await review.getByLabel("Payment account").selectOption(accountId);
+  await review.getByLabel("Does this account pay the whole scheduled amount?").selectOption("full");
+  await review.getByRole("button", { name: "Save payment account and cash scope", exact: true }).click();
+  await expect(review).toContainText("Payment account and cash scope saved.");
   await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
   const groupReview = review.getByRole("region", { name: "Grouped mortgage payments", exact: true });
   await expect(groupReview).toContainText("Potential split payment");
@@ -1250,6 +1253,90 @@ test("shows split mortgage debits for review without recording an allocation", a
   await expect(review).toContainText("Loan payment unlinked.");
   await appShell.openWorkspace("Review");
   await expect(obligation).toContainText("Split payment needs review");
+
+  await appShell.openWorkspace("Import");
+  const importHistory = new ImportHistoryPage(window);
+  await importHistory.open();
+  await importHistory.requestUndo("synthetic-split-payments.csv");
+  await importHistory.confirmUndo();
+  await expect(importHistory.undoResult).toContainText("2 imported items removed.");
+
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Split review mortgage");
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(groupReview).toContainText("Original transaction evidence is unavailable");
+  await appShell.openWorkspace("Review");
+  await expect(obligation).toContainText("Split payment needs review");
+  await dashboard.monthlyTotalsSection.getByRole("button", {
+    name: "Review payments for Split review mortgage", exact: true,
+  }).click();
+  await expect(groupReview).toContainText("Original transaction evidence is unavailable");
+
+  const snapshotPath = join(dirname(databasePath), "synthetic-split-review-without-evidence.json");
+  await appShell.openWorkspace("Data safety");
+  const recovery = new RecoveryPage(window);
+  await recovery.backupPathInput.fill(snapshotPath);
+  await recovery.backupCreateButton.click();
+  await expect(recovery.backupSuccess).toContainText(snapshotPath);
+
+  await electronApp.close();
+  const restartedApp = await electron.launch({
+    args: [
+      "--lang=en-GB",
+      `--user-data-dir=${join(dirname(databasePath), "electron-profile")}`,
+      join(process.cwd(), "out", "main", "index.js"),
+    ],
+    env: {
+      ...process.env,
+      BUDGET_DB_PATH: databasePath,
+      BUDGET_TEST_LEDGER_SEED: "empty",
+      NODE_ENV: "test",
+    },
+  });
+  try {
+    const restartedWindow = await restartedApp.firstWindow();
+    await restartedWindow.waitForLoadState("domcontentloaded");
+    const restartedShell = new AppShellPage(restartedWindow);
+    await restartedShell.openWorkspace("Loans");
+    const restartedLoans = new LoanRegistryPage(restartedWindow);
+    await restartedLoans.selectLoan("Split review mortgage");
+    const restartedLoan = restartedLoans.loan("Split review mortgage");
+    await restartedLoan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+    const restartedReview = restartedLoan.getByRole("region", {
+      name: "Mortgage payment review", exact: true,
+    });
+    await expect(restartedReview.getByLabel("Payment account")).toHaveValue(accountId);
+    await restartedReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+    const restartedGroupReview = restartedReview.getByRole("region", {
+      name: "Grouped mortgage payments", exact: true,
+    });
+    await expect(restartedGroupReview).toContainText("Original transaction evidence is unavailable");
+
+    await restartedShell.openWorkspace("Data safety");
+    const restartedRecovery = new RecoveryPage(restartedWindow);
+    await restartedRecovery.restorePathInput.fill(snapshotPath);
+    await restartedRecovery.reviewSnapshotButton.click();
+    await expect(restartedRecovery.snapshotReviewSuccess).toBeVisible();
+    restartedWindow.once("dialog", async (dialog) => {
+      expect(dialog.type()).toBe("confirm");
+      await dialog.accept();
+    });
+    await restartedRecovery.restoreButton.click();
+    await expect(restartedRecovery.restoreSuccess).toContainText("Restore complete.");
+
+    await restartedShell.openWorkspace("Loans");
+    await restartedLoans.selectLoan("Split review mortgage");
+    if (!(await restartedReview.isVisible())) {
+      await restartedLoan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+    }
+    await expect(restartedReview.getByLabel("Payment account")).toHaveValue(accountId);
+    await restartedReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+    await expect(restartedReview.getByRole("region", {
+      name: "Grouped mortgage payments", exact: true,
+    })).toContainText("Original transaction evidence is unavailable");
+  } finally {
+    await restartedApp.close();
+  }
 });
 
 test("shows both original obligations beside an unresolved combined payment from the overview", async ({

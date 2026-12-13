@@ -55,6 +55,7 @@ import type {
 } from "../../shared/mortgageBankEvidence.js";
 import type { MortgageIdentityFingerprinter } from "../../domain/import/mortgageIdentityFingerprint.js";
 import type { MortgagePaymentDecision } from "../../domain/import/mortgagePaymentDecisions.js";
+import type { MortgagePaymentGroupReviewRecord } from "../../domain/import/mortgagePaymentMatching.js";
 import type { MortgageHistoricalPaymentDecision } from "../../domain/import/mortgageHistoricalPaymentDecisions.js";
 import type { MortgagePaymentScopeSetting } from "../../shared/mortgageCashEvents.js";
 import type {
@@ -169,6 +170,8 @@ export interface LocalLedgerDatabase {
     decision: Omit<MortgagePaymentDecision, "sequence">,
     validateCurrent: () => void
   ) => MortgagePaymentDecision;
+  listMortgagePaymentGroupReviews: (householdId: string) => MortgagePaymentGroupReviewRecord[];
+  upsertMortgagePaymentGroupReview: (review: MortgagePaymentGroupReviewRecord) => void;
   listMortgageHistoricalPaymentDecisions: (householdId: string) => MortgageHistoricalPaymentDecision[];
   appendMortgageHistoricalPaymentDecision: (
     decision: Omit<MortgageHistoricalPaymentDecision, "sequence">,

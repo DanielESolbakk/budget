@@ -164,22 +164,37 @@ export interface MortgageReconciliationPreview {
     readonly status: "split-review" | "combined-review";
     readonly obligationIds: readonly string[];
     readonly transactionIds: readonly string[];
-    readonly obligations: readonly {
-      readonly obligationId: string;
-      readonly loanId: string;
-      readonly loanLabel: string;
-      readonly periodStartIso: string;
-      readonly amountMinor: number;
-      readonly currencyCode: CurrencyCode;
-      readonly plannedComponents: MortgageCashEvent["plannedComponents"];
-    }[];
-    readonly transactions: readonly {
-      readonly transactionId: string;
-      readonly bookedAtIso: string;
-      readonly amountMinor: number;
-      readonly currencyCode: string | null;
-      readonly merchantRaw: string;
-    }[];
+    readonly obligations: readonly (
+      | {
+          readonly status: "available";
+          readonly obligationId: string;
+          readonly loanId: string;
+          readonly loanLabel: string;
+          readonly periodStartIso: string;
+          readonly amountMinor: number;
+          readonly currencyCode: CurrencyCode;
+          readonly plannedComponents: MortgageCashEvent["plannedComponents"];
+        }
+      | {
+          readonly status: "unavailable";
+          readonly obligationId: string;
+          readonly loanId: string;
+        }
+    )[];
+    readonly transactions: readonly (
+      | {
+          readonly status: "available";
+          readonly transactionId: string;
+          readonly bookedAtIso: string;
+          readonly amountMinor: number;
+          readonly currencyCode: string | null;
+          readonly merchantRaw: string;
+        }
+      | {
+          readonly status: "unavailable";
+          readonly transactionId: string;
+        }
+    )[];
   }[];
   readonly matches: readonly MortgageAutomaticMatchPreview[];
   readonly manualCandidates: readonly MortgageManualMatchPreview[];

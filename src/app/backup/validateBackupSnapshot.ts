@@ -7,6 +7,10 @@ import {
   type MortgagePaymentDecision,
 } from "../../domain/import/mortgagePaymentDecisions.js";
 import {
+  isMortgagePaymentGroupReviewRecord,
+  type MortgagePaymentGroupReviewRecord,
+} from "../../domain/import/mortgagePaymentMatching.js";
+import {
   getActiveMortgageHistoricalPaymentDecisions,
   type MortgageHistoricalPaymentDecision,
 } from "../../domain/import/mortgageHistoricalPaymentDecisions.js";
@@ -124,10 +128,16 @@ const snapshotCapabilities = {
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
     "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "categories"], requiresHouseholdShares: true },
+  "29": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
+    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgagePaymentScopes", "categories"],
+    requiresHouseholdShares: true },
   [SNAPSHOT_VERSION]: { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
-    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgagePaymentScopes", "categories"], requiresHouseholdShares: true },
+    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgagePaymentScopes",
+    "mortgagePaymentGroupReviews", "categories"], requiresHouseholdShares: true },
 };
 
 function validateMortgagePaymentDecisions(
@@ -236,7 +246,7 @@ function validateHistoricalMortgagePaymentDecisions(
 }
 
 function isSupportedSnapshotVersion(value: unknown): value is keyof typeof snapshotCapabilities {
-  return value === "27" || value === "28" || value === SNAPSHOT_VERSION;
+  return value === "27" || value === "28" || value === "29" || value === SNAPSHOT_VERSION;
 }
 
 export function validateBackupSnapshot(value: unknown, snapshotPath: string): BackupSnapshot {
@@ -260,6 +270,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
       metadata.version === "19" || metadata.version === "20" || metadata.version === "21" ||
       metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
       metadata.version === "25" || metadata.version === "27" || metadata.version === "28" ||
+      metadata.version === "29" ||
       metadata.version === SNAPSHOT_VERSION) &&
     (!isRecord(value.recoveryHistory) || !Array.isArray(value.recoveryHistory.transactionCategoryEdits))
   ) {
@@ -274,6 +285,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
       metadata.version === "21" ||
       metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
       metadata.version === "25" || metadata.version === "27" || metadata.version === "28" ||
+      metadata.version === "29" ||
       metadata.version === SNAPSHOT_VERSION) &&
     value.reportingPeriodRule === undefined) {
     throw new Error(`Invalid snapshot reportingPeriodRule: ${snapshotPath}`);
@@ -340,6 +352,9 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   const mortgagePaymentDecisionValues = value.mortgagePaymentDecisions === undefined
     ? []
     : value.mortgagePaymentDecisions;
+  const mortgagePaymentGroupReviewValues = value.mortgagePaymentGroupReviews === undefined
+    ? []
+    : value.mortgagePaymentGroupReviews;
   const historicalMortgagePaymentDecisionValues = value.mortgageHistoricalPaymentDecisions === undefined
     ? []
     : value.mortgageHistoricalPaymentDecisions;
@@ -371,6 +386,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     !Array.isArray(mortgageEvidenceLifecycleEvents) ||
     !Array.isArray(mortgageBankLayoutMappings) ||
     !Array.isArray(mortgagePaymentDecisionValues) ||
+    !Array.isArray(mortgagePaymentGroupReviewValues) ||
     !Array.isArray(historicalMortgagePaymentDecisionValues) ||
     !Array.isArray(paymentScopeValues) ||
     !Array.isArray(loanBalanceSnapshots) ||
@@ -468,6 +484,21 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     new Map(mortgageEvidenceVersions.map((version) => [version.id, version.loanId])),
     snapshotPath
   );
+  const mortgagePaymentGroupReviews = mortgagePaymentGroupReviewValues.map(
+    (review): MortgagePaymentGroupReviewRecord => {
+      if (!isMortgagePaymentGroupReviewRecord(review) ||
+          review.householdId !== householdId || !accountIds.has(review.accountId)) {
+        throw new Error(`Invalid snapshot mortgage payment group review: ${snapshotPath}`);
+      }
+      return review;
+    }
+  );
+  const groupReviewKeys = mortgagePaymentGroupReviews.map((review) =>
+    JSON.stringify([review.accountId, review.reviewId])
+  );
+  if (new Set(groupReviewKeys).size !== groupReviewKeys.length) {
+    throw new Error(`Duplicate snapshot mortgage payment group review: ${snapshotPath}`);
+  }
   const mortgageHistoricalPaymentDecisions = validateHistoricalMortgagePaymentDecisions(
     historicalMortgagePaymentDecisionValues, value.household.id, accountIds,
     new Set([...loanRecords, ...sourceOnlyLoanRecords].map((loan) => loan.id)),
@@ -481,6 +512,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     snapshotPath,
     metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
     metadata.version === "25" || metadata.version === "27" || metadata.version === "28" ||
+    metadata.version === "29" ||
       metadata.version === SNAPSHOT_VERSION
   );
   validateMortgageBankLayoutMappings(
@@ -492,7 +524,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   validateLoanChangeEvents(
     loanChangeEvents,
     value.household.id,
-    new Set((metadata.version === "23" || metadata.version === "24" || metadata.version === "25" || metadata.version === "27" || metadata.version === "28" ||
+    new Set((metadata.version === "23" || metadata.version === "24" || metadata.version === "25" || metadata.version === "27" || metadata.version === "28" || metadata.version === "29" ||
       metadata.version === SNAPSHOT_VERSION
       ? [...loanRecords, ...sourceOnlyLoanRecords]
       : loanRecords).map((loan) => loan.id)),
@@ -582,6 +614,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     mortgageEvidenceLifecycleEvents,
     mortgageBankLayoutMappings,
     mortgagePaymentDecisions,
+    mortgagePaymentGroupReviews,
     mortgagePaymentScopes,
     mortgageHistoricalPaymentDecisions,
     recurringCommitments,

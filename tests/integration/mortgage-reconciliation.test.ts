@@ -1102,6 +1102,7 @@ describe("mortgage reconciliation", () => {
       },
     });
     let restored: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    let unavailableRestored: ReturnType<typeof createLocalLedgerDatabase> | undefined;
     try {
       database.saveAccountStatementCoveragePeriod({
         id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-26", endDateIso: "2026-02-01",
@@ -1215,10 +1216,62 @@ describe("mortgage reconciliation", () => {
         .toEqual([]);
       expect.soft(competed.previewAutomaticMatches({ ...context(competing.loanId), showRejected: true }).groupReviews)
         .toEqual([]);
+      const removedTransaction = snapshot.transactions[0];
+      if (removedTransaction === undefined) throw new Error("Expected grouped payment transaction evidence.");
+      const removedTransactionId = removedTransaction.id;
       restored.replaceLedgerSnapshotData({ ...snapshot, transactions: snapshot.transactions.slice(1) });
-      expect(createMortgageReconciliationService(restored).previewAutomaticMatches(context(first.loanId)).groupReviews)
-        .toEqual([]);
+      const unavailablePreview = createMortgageReconciliationService(restored)
+        .previewAutomaticMatches(context(first.loanId));
+      expect(unavailablePreview.groupReviews).toMatchObject([{
+          reviewId: review.reviewId,
+          status: review.status,
+          obligationIds: review.obligationIds,
+          transactionIds: review.transactionIds,
+          transactions: expect.arrayContaining([{
+            transactionId: removedTransactionId,
+            status: "unavailable",
+          }]),
+        }]);
+      expect(unavailablePreview.cashEvents).toMatchObject([{
+        settlement: {
+          status: review.status,
+          reviewId: review.reviewId,
+          bookedAmountMinor: null,
+          remainingAmountMinor: null,
+          differenceMinor: null,
+          bookedTransactions: [],
+        },
+      }]);
+      const unavailableSnapshotPath = join(directory, "unavailable-evidence-backup.json");
+      createBackupSnapshot({ ...restored.loadLedgerSnapshotData(), outputPath: unavailableSnapshotPath });
+      unavailableRestored = createLocalLedgerDatabase({ dbPath: join(directory, "unavailable-restored.sqlite") });
+      unavailableRestored.replaceLedgerSnapshotData(restoreBackupSnapshot({
+        snapshotPath: unavailableSnapshotPath,
+      }));
+      const unavailableRestoredPreview = createMortgageReconciliationService(unavailableRestored)
+        .previewAutomaticMatches(context(first.loanId));
+      expect(unavailableRestoredPreview.groupReviews).toMatchObject([{
+        reviewId: review.reviewId,
+        status: review.status,
+        obligationIds: review.obligationIds,
+        transactionIds: review.transactionIds,
+        transactions: expect.arrayContaining([{
+          transactionId: removedTransactionId,
+          status: "unavailable",
+        }]),
+      }]);
+      expect(unavailableRestoredPreview.cashEvents).toMatchObject([{
+        settlement: {
+          status: review.status,
+          reviewId: review.reviewId,
+          bookedAmountMinor: null,
+          remainingAmountMinor: null,
+          differenceMinor: null,
+          bookedTransactions: [],
+        },
+      }]);
     } finally {
+      unavailableRestored?.close();
       restored?.close();
       database.close();
       rmSync(directory, { recursive: true, force: true });

@@ -8,6 +8,7 @@ import { createAccountCoverageRepository } from "./accountCoverageRepository.js"
 import { createExchangeRateRepository } from "./exchangeRateRepository.js";
 import { createRecurringCommitmentRepository } from "./recurringCommitmentRepository.js";
 import { createMortgagePaymentDecisionRepository } from "./mortgagePaymentDecisionRepository.js";
+import { createMortgagePaymentGroupReviewRepository } from "./mortgagePaymentGroupReviewRepository.js";
 import { createReportingPreferencesRepository } from "./reportingPreferencesRepository.js";
 import { createCategoryRepository } from "./categoryRepository.js";
 import { ensureSchema } from "./ledgerSchema.js";
@@ -155,6 +156,7 @@ function assertExistingSnapshot(
   assertion(readLedgerSnapshot(db, {
     ...createRegistryRepository(db, fingerprinter),
     ...createMortgagePaymentDecisionRepository(db),
+    ...createMortgagePaymentGroupReviewRepository(db),
     ...createExchangeRateRepository(db),
     ...createReportingPreferencesRepository(db),
     ...createCategoryRepository(db),
@@ -575,6 +577,8 @@ export function createLocalLedgerDatabase(
     listMortgageHistoricalPaymentDecisions, appendMortgageHistoricalPaymentDecision,
   } =
     createMortgagePaymentDecisionRepository(db);
+  const { listMortgagePaymentGroupReviews, upsertMortgagePaymentGroupReview } =
+    createMortgagePaymentGroupReviewRepository(db);
   const {
     saveAccountStatementCoveragePeriod,
     appendAccountBalanceCheckpoint,
@@ -640,6 +644,7 @@ export function createLocalLedgerDatabase(
       listMortgageEvidenceLifecycleEvents,
       listMortgageBankLayoutMappings,
       listMortgagePaymentDecisions,
+      listMortgagePaymentGroupReviews,
       listMortgagePaymentScopes,
       listMortgageHistoricalPaymentDecisions,
       getReportingPeriodRule,
@@ -674,6 +679,7 @@ export function createLocalLedgerDatabase(
         DELETE FROM loan_change_events;
         DELETE FROM mortgage_evidence_lifecycle_events;
         DELETE FROM mortgage_payment_decisions;
+        DELETE FROM mortgage_payment_group_reviews;
         DELETE FROM mortgage_payment_scopes;
         DELETE FROM mortgage_historical_payment_decisions;
         DELETE FROM mortgage_evidence_versions;
@@ -919,6 +925,8 @@ export function createLocalLedgerDatabase(
     saveMortgageBankLayoutMapping,
     listMortgageBankLayoutMappings,
     listMortgagePaymentDecisions,
+    listMortgagePaymentGroupReviews,
+    upsertMortgagePaymentGroupReview,
     listMortgagePaymentScopes,
     saveMortgagePaymentScope,
     appendMortgagePaymentDecision,

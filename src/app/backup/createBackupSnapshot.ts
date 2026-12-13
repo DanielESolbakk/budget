@@ -204,6 +204,10 @@ export function buildBackupSnapshot(input: LedgerSnapshotData): BackupSnapshot {
     mortgageBankLayoutMappings,
     mortgagePaymentDecisions: [...(input.mortgagePaymentDecisions ?? [])]
       .sort((left, right) => left.sequence - right.sequence),
+    mortgagePaymentGroupReviews: [...(input.mortgagePaymentGroupReviews ?? [])]
+      .sort((left, right) =>
+        left.accountId.localeCompare(right.accountId) || left.reviewId.localeCompare(right.reviewId)
+      ),
     mortgagePaymentScopes: [...(input.mortgagePaymentScopes ?? [])]
       .sort((left, right) => left.loanId.localeCompare(right.loanId)),
     mortgageHistoricalPaymentDecisions: [...(input.mortgageHistoricalPaymentDecisions ?? [])]

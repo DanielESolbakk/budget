@@ -13,6 +13,7 @@ import {
   type MortgageAutomaticMatch,
   type MortgageAutomaticMatchObligation,
   type MortgageAutomaticMatchTransaction,
+  type MortgagePaymentGroupReviewRecord,
 } from "../domain/import/mortgagePaymentMatching.js";
 import { getMortgageScheduleDueDate } from "../domain/import/rogalandMortgageHtml.js";
 import type { AccountStatementCoveragePeriod, PendingTransactionObservation, Transaction } from "../domain/types.js";
@@ -91,7 +92,9 @@ export type MortgageReconciliationDatabase = Pick<LocalLedgerDatabase,
   | "listMortgageEvidenceVersions"
   | "listMortgageHistoricalPaymentDecisions"
   | "listMortgagePaymentDecisions"
+  | "listMortgagePaymentGroupReviews"
   | "listMortgagePaymentScopes"
+  | "upsertMortgagePaymentGroupReview"
   | "saveMortgagePaymentScope"
   | "listSourceOnlyLoanRecords"
   | "mortgageIdentityFingerprinter"
@@ -1391,48 +1394,98 @@ export function createMortgageReconciliationService(
         [obligation.obligationId, obligation] as const
       ));
       const loanById = new Map(loans.map((candidate) => [candidate.id, candidate] as const));
-      const groupReviews = [...activeGroupReviews, ...historicalGroupReviews]
+      const currentGroupReviews = [...activeGroupReviews, ...historicalGroupReviews]
         .filter((review) => review.obligationIds.some((obligationId) =>
           sourceByObligation.get(obligationId)?.loanId === loanId
-        ))
-        .map((review) => {
-          const reviewObligations = review.obligationIds.map((obligationId) => {
-            const obligation = cashObligationById.get(obligationId);
-            const source = sourceByObligation.get(obligationId);
-            const obligationLoan = obligation === undefined
-              ? undefined
-              : loanById.get(obligation.loanId);
-            if (obligation === undefined || source === undefined || obligationLoan === undefined) {
-              throw new Error("Mortgage payment group review obligation was not found.");
-            }
-            return {
-              obligationId,
-              loanId: obligation.loanId,
-              loanLabel: obligationLoan.label,
-              periodStartIso: obligation.periodStartIso,
-              amountMinor: obligation.amountMinor,
-              currencyCode: obligation.currencyCode,
-              plannedComponents: source.plannedComponents,
-            };
-          });
-          return {
-            ...review,
-            obligations: reviewObligations,
-            transactions: review.transactionIds.map((transactionId) => {
-              const transaction = bookedById.get(transactionId);
-              if (transaction === undefined) {
-                throw new Error("Mortgage payment group review transaction was not found.");
-              }
-              return {
-                transactionId,
-                bookedAtIso: transaction.bookedAtIso,
-                amountMinor: transaction.amountMinor,
-                currencyCode: transaction.currencyCode ?? null,
-                merchantRaw: transaction.merchantRaw,
-              };
-            }),
-          };
+        ));
+      const currentGroupReviewRecords: MortgagePaymentGroupReviewRecord[] = currentGroupReviews.map((review) => {
+        const obligationsForReview = review.obligationIds.map((obligationId) =>
+          cashObligationById.get(obligationId)
+        );
+        const firstObligation = obligationsForReview[0];
+        if (firstObligation === undefined ||
+            obligationsForReview.some((obligation) =>
+              obligation === undefined || obligation.currencyCode !== firstObligation.currencyCode
+            )) {
+          throw new Error("Mortgage payment group review obligations are inconsistent.");
+        }
+        const record: MortgagePaymentGroupReviewRecord = {
+          ...review,
+          householdId,
+          accountId,
+          currencyCode: firstObligation.currencyCode,
+          obligationLoanIds: obligationsForReview.map((obligation) => {
+            if (obligation === undefined) throw new Error("Mortgage payment group review obligation was not found.");
+            return obligation.loanId;
+          }),
+        };
+        database.upsertMortgagePaymentGroupReview(record);
+        return record;
+      });
+      const currentGroupReviewIds = new Set(currentGroupReviewRecords.map((review) => review.reviewId));
+      const unavailableGroupReviewRecords = database.listMortgagePaymentGroupReviews(householdId)
+        .filter((review) => {
+          if (review.accountId !== accountId || !review.obligationLoanIds.includes(loanId) ||
+              currentGroupReviewIds.has(review.reviewId) ||
+              !review.obligationIds.some((id) => !cashObligationById.has(id) ||
+                cashObligationById.get(id)?.currencyCode !== review.currencyCode) &&
+              !review.transactionIds.some((id) => {
+                const transaction = bookedById.get(id);
+                return transaction === undefined || transaction.currencyCode !== review.currencyCode;
+              })) return false;
+          return !hasCompetingActiveCandidate(review.obligationIds, review.transactionIds);
         });
+      const groupReviewRecords = [
+        ...currentGroupReviewRecords,
+        ...unavailableGroupReviewRecords,
+      ].filter((review) => review.obligationLoanIds.includes(loanId));
+      const groupReviews = groupReviewRecords.map((review) => ({
+        reviewId: review.reviewId,
+        status: review.status,
+        obligationIds: review.obligationIds,
+        transactionIds: review.transactionIds,
+        obligations: review.obligationIds.map((obligationId, index) => {
+          const obligation = cashObligationById.get(obligationId);
+          const source = sourceByObligation.get(obligationId);
+          const obligationLoanId = review.obligationLoanIds[index];
+          if (obligationLoanId === undefined) {
+            throw new Error("Mortgage payment group review loan identity is incomplete.");
+          }
+          const obligationLoan = obligationLoanId === undefined ? undefined : loanById.get(obligationLoanId);
+          if (obligation === undefined || source === undefined || obligationLoan === undefined ||
+              obligation.loanId !== obligationLoanId || obligation.currencyCode !== review.currencyCode) {
+            return {
+              status: "unavailable" as const,
+              obligationId,
+              loanId: obligationLoanId,
+            };
+          }
+          return {
+            status: "available" as const,
+            obligationId,
+            loanId: obligation.loanId,
+            loanLabel: obligationLoan.label,
+            periodStartIso: obligation.periodStartIso,
+            amountMinor: obligation.amountMinor,
+            currencyCode: obligation.currencyCode,
+            plannedComponents: source.plannedComponents,
+          };
+        }),
+        transactions: review.transactionIds.map((transactionId) => {
+          const transaction = bookedById.get(transactionId);
+          if (transaction === undefined || transaction.currencyCode !== review.currencyCode) {
+            return { status: "unavailable" as const, transactionId };
+          }
+          return {
+            status: "available" as const,
+            transactionId,
+            bookedAtIso: transaction.bookedAtIso,
+            amountMinor: transaction.amountMinor,
+            currencyCode: transaction.currencyCode ?? null,
+            merchantRaw: transaction.merchantRaw,
+          };
+        }),
+      }));
       const groupReviewByObligation = new Map(groupReviews.flatMap((review) =>
         review.obligationIds.map((obligationId) => [obligationId, review] as const)
       ));

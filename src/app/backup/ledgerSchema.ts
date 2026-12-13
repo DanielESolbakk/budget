@@ -295,6 +295,14 @@ export function ensureSchema(
     CREATE INDEX IF NOT EXISTS mortgage_payment_decisions_by_household
       ON mortgage_payment_decisions (household_id, sequence);
 
+    CREATE TABLE IF NOT EXISTS mortgage_payment_group_reviews (
+      household_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      review_id TEXT NOT NULL,
+      review_json TEXT NOT NULL,
+      PRIMARY KEY (household_id, account_id, review_id)
+    );
+
     CREATE TABLE IF NOT EXISTS mortgage_historical_payment_decisions (
       sequence INTEGER PRIMARY KEY,
       id TEXT NOT NULL UNIQUE,

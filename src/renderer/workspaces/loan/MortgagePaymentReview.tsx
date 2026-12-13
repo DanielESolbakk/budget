@@ -612,36 +612,61 @@ export function MortgagePaymentReview({
                       <ul aria-label="Original mortgage obligations">
                         {group.obligations.map((obligation) => (
                           <li key={obligation.obligationId}>
-                            <p>
-                              {obligation.loanLabel} — Bank period {obligation.periodStartIso.slice(0, 7)}.
-                              {" "}Scheduled {formatAmount(obligation.amountMinor, obligation.currencyCode)}.
-                            </p>
-                            <p>
-                              {obligation.plannedComponents.principalMinor === null ? null :
-                                `Planned principal ${formatAmount(
-                                  obligation.plannedComponents.principalMinor, obligation.currencyCode
-                                )}. `}
-                              {obligation.plannedComponents.interestMinor === null ? null :
-                                `Planned interest ${formatAmount(
-                                  obligation.plannedComponents.interestMinor, obligation.currencyCode
-                                )}. `}
-                              {obligation.plannedComponents.feeMinor === null ? null :
-                                `Planned fee ${formatAmount(
-                                  obligation.plannedComponents.feeMinor, obligation.currencyCode
-                                )}.`}
-                            </p>
+                            {obligation.status === "unavailable" ? (
+                              <p>
+                                Original bank obligation evidence is unavailable for {obligation.loanId}
+                                {" "}({obligation.obligationId}).
+                              </p>
+                            ) : (
+                              <>
+                                <p>
+                                  {obligation.loanLabel} — Bank period {obligation.periodStartIso.slice(0, 7)}.
+                                  {" "}Scheduled {formatAmount(obligation.amountMinor, obligation.currencyCode)}.
+                                </p>
+                                <p>
+                                  {obligation.plannedComponents.principalMinor === null ? null :
+                                    `Planned principal ${formatAmount(
+                                      obligation.plannedComponents.principalMinor, obligation.currencyCode
+                                    )}. `}
+                                  {obligation.plannedComponents.interestMinor === null ? null :
+                                    `Planned interest ${formatAmount(
+                                      obligation.plannedComponents.interestMinor, obligation.currencyCode
+                                    )}. `}
+                                  {obligation.plannedComponents.feeMinor === null ? null :
+                                    `Planned fee ${formatAmount(
+                                      obligation.plannedComponents.feeMinor, obligation.currencyCode
+                                    )}.`}
+                                </p>
+                              </>
+                            )}
                           </li>
                         ))}
                       </ul>
+                      {(group.obligations.some((obligation) => obligation.status === "unavailable") ||
+                        group.transactions.some((transaction) => transaction.status === "unavailable")) && (
+                        <p role="status">
+                          {group.transactions.some((transaction) => transaction.status === "unavailable")
+                            ? "Original transaction evidence is unavailable. " : ""}
+                          {group.obligations.some((obligation) => obligation.status === "unavailable")
+                            ? "Original bank obligation evidence is unavailable. " : ""}
+                          This case remains unresolved; no payment allocation has been recorded.
+                        </p>
+                      )}
                       <ul>
                         {group.transactions.map((transaction) => (
                           <li key={transaction.transactionId}>
-                            <p>
-                              Booked {transaction.bookedAtIso}: {transaction.merchantRaw},{" "}
-                              {transaction.currencyCode !== null && isCurrencyCode(transaction.currencyCode)
-                                ? formatAmount(transaction.amountMinor, transaction.currencyCode)
-                                : "currency unknown"}.
-                            </p>
+                            {transaction.status === "unavailable" ? (
+                              <p>
+                                Transaction {transaction.transactionId}: original transaction evidence is unavailable.
+                              </p>
+                            ) : (
+                              <p>
+                                Booked {transaction.bookedAtIso}: {transaction.merchantRaw},{" "}
+                                {transaction.currencyCode !== null && isCurrencyCode(transaction.currencyCode)
+                                  ? formatAmount(transaction.amountMinor, transaction.currencyCode)
+                                  : "currency unknown"}.
+                              </p>
+                            )}
                           </li>
                         ))}
                       </ul>

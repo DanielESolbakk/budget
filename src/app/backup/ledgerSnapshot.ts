@@ -47,6 +47,7 @@ type LedgerSnapshotReaders = Pick<LocalLedgerDatabase,
   | "listMortgageEvidenceLifecycleEvents"
   | "listMortgageBankLayoutMappings"
   | "listMortgagePaymentDecisions"
+  | "listMortgagePaymentGroupReviews"
   | "listMortgagePaymentScopes"
   | "listMortgageHistoricalPaymentDecisions"
   | "getReportingPeriodRule"
@@ -408,6 +409,16 @@ export function insertLedgerSnapshot(
     );
   }
 
+  const insertMortgagePaymentGroupReview = db.prepare(`
+    INSERT INTO mortgage_payment_group_reviews (household_id, account_id, review_id, review_json)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const review of snapshot.mortgagePaymentGroupReviews ?? []) {
+    insertMortgagePaymentGroupReview.run(
+      review.householdId, review.accountId, review.reviewId, JSON.stringify(review)
+    );
+  }
+
   const insertHistoricalMortgagePaymentDecision = db.prepare(`
     INSERT INTO mortgage_historical_payment_decisions (sequence, id, household_id, decision_json)
     VALUES (?, ?, ?, ?)
@@ -634,6 +645,7 @@ export function loadLedgerSnapshotData(
   const mortgageEvidenceLifecycleEvents = listMortgageEvidenceLifecycleEvents(householdRow.id);
   const mortgageBankLayoutMappings = listMortgageBankLayoutMappings(householdRow.id);
   const mortgagePaymentDecisions = listMortgagePaymentDecisions(householdRow.id);
+  const mortgagePaymentGroupReviews = readers.listMortgagePaymentGroupReviews(householdRow.id);
   const mortgagePaymentScopes = readers.listMortgagePaymentScopes(householdRow.id);
   const mortgageHistoricalPaymentDecisions = listMortgageHistoricalPaymentDecisions(householdRow.id);
   const loanChangeEvents = listLoanChangeEvents(householdRow.id);
@@ -757,6 +769,7 @@ export function loadLedgerSnapshotData(
     mortgageEvidenceLifecycleEvents,
     mortgageBankLayoutMappings,
     mortgagePaymentDecisions,
+    mortgagePaymentGroupReviews,
     mortgagePaymentScopes,
     mortgageHistoricalPaymentDecisions,
     recurringCommitments,
