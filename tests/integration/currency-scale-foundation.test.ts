@@ -196,7 +196,7 @@ describe("currency-scale database boundary", () => {
       expect(before.transactions).toEqual(expect.arrayContaining(transactions));
       createBackupSnapshot({ ...before, outputPath: snapshotPath });
       const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as { metadata: { version: string } };
-      expect(snapshot.metadata.version).toBe("29");
+      expect(snapshot.metadata.version).toBe("30");
       const previousPath = join(directory, "previous-version.json");
       writeFileSync(previousPath, JSON.stringify({
         ...snapshot, metadata: { ...snapshot.metadata, version: "27" },

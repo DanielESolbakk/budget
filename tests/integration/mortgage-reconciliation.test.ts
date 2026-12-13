@@ -94,6 +94,28 @@ async function createContinuityFixture(directory: string, linked: boolean | "unc
 }
 
 describe("mortgage reconciliation", () => {
+  it("rejects an automatic proposal after the selected payment account changes", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-account-switch-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      const proposal = service.previewAutomaticMatches(context).matches[0];
+      if (proposal === undefined) throw new Error("Expected an automatic payment proposal.");
+
+      const otherAccount = database.createAccount({
+        householdId: context.householdId, accountName: "Other", currencyCode: "NOK",
+      });
+
+      expect(() => service.confirmAutomaticMatch({
+        ...context, accountId: otherAccount.id, proposal,
+      })).toThrow(/evidence changed/i);
+      expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("persists the selected payment account and explicit cash scope through backup and restore", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-cash-scope-"));
     const { database, service, context, importer, paths } = await createContinuityFixture(directory, false);
