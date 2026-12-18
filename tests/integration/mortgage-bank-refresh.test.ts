@@ -550,6 +550,8 @@ describe("mortgage bank refresh recovery", () => {
           accountCheckpoints: 1,
         },
       });
+      expect(service.cancelUndoPreview(undo.previewId)).toBe(true);
+      expect(() => service.confirmUndo(undo.previewId)).toThrow(/undo preview was not found or has expired/i);
       expect(service.listEvidenceSummaries()).toMatchObject([{ id: accepted.id, isActive: true }]);
       expect(database.loadLedgerSnapshotData().transactions).toEqual([bookedTransaction]);
       const freshUndo = service.previewUndo(accepted.loanId);
