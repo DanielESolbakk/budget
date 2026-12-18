@@ -357,7 +357,8 @@
   padding-top: 1rem;
 }
 
-.household-workspace .loan-source-only-records > h3 {
+.household-workspace .loan-source-only-records > h3,
+.household-workspace .loan-records-heading {
   margin: 0 0 0.6rem;
   color: var(--household-ink);
   font-size: 1.05rem;
@@ -884,6 +885,10 @@
 
 .loan-change-history > li p {
   margin: 0.2rem 0;
+}
+
+.loan-change-history time {
+  white-space: nowrap;
 }
 
 .loan-change-form {

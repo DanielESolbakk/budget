@@ -10,7 +10,7 @@ import type {
 } from "../../../domain/types.js";
 import { errorMessage } from "../registryErrorMessage.js";
 import { parseCurrencyAmountMinor } from "../parseCurrencyAmountMinor.js";
-import { formatAmount } from "./loanFormState.js";
+import { formatAmount, formatRecordedAt } from "./loanFormState.js";
 
 type LoanChangeKind = LoanChangeDetails["kind"];
 type CorrectionAction = "supersede" | "void";
@@ -42,26 +42,26 @@ function parseOptionalAmount(value: string): number | null {
 function changeDescription(
   event: LoanChangeHistoryEntry,
   currencyCode: string
-): string {
+): React.ReactNode {
   if (!("change" in event)) return "Reversal recorded.";
-  const effectiveDate = event.effectiveDateIso;
+  const effectiveDate = <time dateTime={event.effectiveDateIso}>{event.effectiveDateIso}</time>;
   switch (event.change.kind) {
     case "rate-change":
-      return `Rate change ${event.change.annualInterestRateBasisPoints / 100}% effective ${effectiveDate}`;
+      return <>Rate change {event.change.annualInterestRateBasisPoints / 100}% effective {effectiveDate}</>;
     case "extra-repayment":
-      return `Extra repayment ${formatAmount(event.change.amountMinor, currencyCode)} effective ${effectiveDate}`;
+      return <>Extra repayment {formatAmount(event.change.amountMinor, currencyCode)} effective {effectiveDate}</>;
     case "refinancing":
-      return `Refinancing effective ${effectiveDate}; settlement ${
+      return <>Refinancing effective {effectiveDate}; settlement {
         event.change.settlementAmountMinor === null
           ? "unknown"
           : formatAmount(event.change.settlementAmountMinor, currencyCode)
-      }`;
+      }</>;
     case "early-payoff":
-      return `Early payoff effective ${effectiveDate}; amount ${
+      return <>Early payoff effective {effectiveDate}; amount {
         event.change.payoffAmountMinor === null
           ? "unknown"
           : formatAmount(event.change.payoffAmountMinor, currencyCode)
-      }`;
+      }</>;
   }
 }
 
@@ -399,7 +399,7 @@ export function LoanChangeHistoryPanel({
             return (
               <li key={event.id}>
                 <p>{description}</p>
-                <p>Recorded at {event.recordedAtIso}.</p>
+                <p>Recorded at <time dateTime={event.recordedAtIso}>{formatRecordedAt(event.recordedAtIso)}</time>.</p>
                 {!isActive && "change" in event && (
                   <p>This record was corrected or reversed; it remains in history.</p>
                 )}

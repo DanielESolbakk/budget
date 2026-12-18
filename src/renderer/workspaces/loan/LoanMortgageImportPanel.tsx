@@ -1366,6 +1366,7 @@ export function LoanMortgageImportPanel({
   const targetName = isNewSourceOnlyTarget ? "this new loan" : loanLabel ?? "this loan";
   const hasBlockingSourceConflict = preview?.reviewState === "identity-conflict" ||
     preview?.reviewState === "source-date-conflict";
+  const isUnsupported = preview?.reviewState === "unsupported";
   const requiredReviewSteps: {
     readonly message: string;
     readonly target: "continuity" | "actions";
@@ -1408,13 +1409,13 @@ export function LoanMortgageImportPanel({
       target: "actions",
     });
   }
-  if (!hasBlockingSourceConflict && hasTermDifferences && !acknowledgeTermDifferences) {
+  if (!hasBlockingSourceConflict && !isUnsupported && hasTermDifferences && !acknowledgeTermDifferences) {
     requiredReviewSteps.push({
       message: "Next: review and acknowledge differences from saved loan terms.",
       target: "actions",
     });
   }
-  if (!hasBlockingSourceConflict && preview?.continuityDecisionRequired && continuityDecision === null) {
+  if (!hasBlockingSourceConflict && !isUnsupported && preview?.continuityDecisionRequired && continuityDecision === null) {
     requiredReviewSteps.push({
       message: "Next: complete the evidence continuity decision.",
       target: "continuity",
@@ -1470,7 +1471,7 @@ export function LoanMortgageImportPanel({
   const missingPeriodCount = countRefreshPeriods("Missing future coverage");
   const uncertainAnnualCount = countRefreshPeriods("Annual coverage unknown");
   const precisionChangeCount = countRefreshPeriods("Schedule precision changed");
-  const refreshSummary = hasBlockingSourceConflict || preview?.refreshComparison == null
+  const refreshSummary = hasBlockingSourceConflict || isUnsupported || preview?.refreshComparison == null
     ? null
     : refreshRows.length === 0
       ? "No comparable schedule periods are available."
@@ -1975,6 +1976,12 @@ export function LoanMortgageImportPanel({
                     ? "This repayment schedule uses an unfamiliar layout. Map its columns before reviewing the evidence."
                     : reviewStateMessage(preview.reviewState)}
                 </p>
+                {isUnsupported && mappingCandidates.length === 0 && (
+                  <p className="loan-mortgage-import-note">
+                    If the page loads information interactively, load or expand the details in your bank session,
+                    save the page again, and select the new file. The format may not be supported.
+                  </p>
+                )}
                 <p className="loan-mortgage-import-note">{sourceDateMessage(preview)}</p>
                 {attachmentMessage(preview.attachment, preview.target) !== null && (
                   <p
@@ -2004,7 +2011,7 @@ export function LoanMortgageImportPanel({
                     Cancel review and return to file selection
                   </button>
                 )}
-                {!hasBlockingSourceConflict && activeEvidence?.sourceAsOfDateIso != null &&
+                {!hasBlockingSourceConflict && !isUnsupported && activeEvidence?.sourceAsOfDateIso != null &&
                   (preview.sourceAsOfDateIso === null ||
                     preview.sourceAsOfDateIso < activeEvidence.sourceAsOfDateIso) && (
                   <p className="loan-mortgage-import-note">
@@ -2290,7 +2297,7 @@ export function LoanMortgageImportPanel({
                       : "Payoff-date comparison is unverified: the available evidence does not establish a comparable monthly closing balance."}
                 </p>
               </details>
-              {preview.refreshComparison !== null && (
+              {!isUnsupported && preview.refreshComparison !== null && (
                 <section
                   id={`mortgage-refresh-comparison-${preview.previewId}`}
                   className="loan-mortgage-refresh-comparison"
@@ -2359,7 +2366,7 @@ export function LoanMortgageImportPanel({
                   )}
                 </section>
               )}
-              {preview.continuityDecisionRequired && (
+              {!isUnsupported && preview.continuityDecisionRequired && (
                 <fieldset
                   id={`mortgage-continuity-decision-${preview.previewId}`}
                   className="loan-mortgage-continuity-decision"

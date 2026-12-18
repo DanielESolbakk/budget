@@ -6,6 +6,70 @@ import type { BudgetApi } from "../../src/renderer/preload.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { mortgageObligationId } from "../../src/shared/mortgageCashEvents.js";
 
+test("loan records have a navigable heading hierarchy", async ({ appShell, window }) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Heading mortgage", principal: "100000", annualInterestRate: "5",
+    termYears: "25", paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+  });
+  await expect(window.getByRole("heading", { name: "Loan records", level: 3 })).toBeVisible();
+  await expect(loans.loan("Heading mortgage").getByRole("heading", {
+    name: "Heading mortgage", level: 4, exact: true,
+  })).toBeVisible();
+});
+
+test("an unsupported saved page explains recovery without changing active evidence", async ({
+  appShell, databasePath, electronApp, window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Missing schedule mortgage", principal: "100000", annualInterestRate: "5",
+    termYears: "25", paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const missingSchedule = join(dirname(databasePath), "missing-schedule.html");
+  writeFileSync(missingSchedule, `<!doctype html><html><head><title>Nedbetalingsplan</title></head>
+    <body><h1>Nedbetalingsplan</h1><p>Velg en periode for å vise nedbetalingsplanen.</p>
+    <div id="schedule"></div><script>window.syntheticBankScriptExecuted = true;</script></body></html>`);
+  const selectFiles = async (paths: readonly string[]) => electronApp.evaluate((_, selectedPaths) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, paths);
+  await selectFiles([
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ]);
+  const loan = loans.loan("Missing schedule mortgage");
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const choose = loan.getByRole("button", { name: "Choose mortgage HTML files", exact: true });
+  const preview = loan.getByRole("region", {
+    name: "Mortgage evidence preview for Missing schedule mortgage", exact: true,
+  });
+  await choose.click();
+  await preview.getByRole("button", {
+    name: "Confirm attachment to Missing schedule mortgage", exact: true,
+  }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+
+  await selectFiles([missingSchedule]);
+  await choose.click();
+  await expect(preview).toContainText("load or expand the details in your bank session");
+  await expect(preview).toContainText("save the page again");
+  await expect(preview).toContainText("format may not be supported");
+  await expect(preview).not.toContainText("This evidence will be saved separately");
+  await expect(preview).not.toContainText("complete the evidence continuity decision");
+  await expect(preview.getByRole("group", { name: "Evidence continuity decision" })).toHaveCount(0);
+  await expect(preview.getByRole("button", { name: "Accept mortgage evidence", exact: true })).toBeDisabled();
+  await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
+  await loan.getByText("Imported mortgage evidence", { exact: true }).click();
+  await expect(loan.getByRole("listitem").filter({ hasText: /^Version 1/ }))
+    .toContainText("Currently selected evidence");
+  expect(await window.evaluate(() => "syntheticBankScriptExecuted" in globalThis)).toBe(false);
+});
+
 test("loan closure retires later bank periods and a correction restores their validity", async ({
   appShell,
   electronApp,
@@ -959,6 +1023,16 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
 
   await expect(changePanel).toContainText("Rate change 5.25% effective 2026-12-01");
+  const recordedTime = changePanel.locator("time").filter({ hasText: /\d/ });
+  await expect(recordedTime).toHaveCount(2);
+  await expect(recordedTime.nth(1)).toHaveText(/\d{2}\.\d{2}\.\d{4}.*\d{2}:\d{2}/);
+  for (const time of await recordedTime.all()) {
+    expect(await time.evaluate((element) => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return range.getClientRects().length;
+    })).toBe(1);
+  }
   await changePanel.getByRole("button", {
     name: "Correct rate change effective 2026-12-01",
     exact: true,

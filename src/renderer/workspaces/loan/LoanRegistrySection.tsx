@@ -543,6 +543,7 @@ export function LoanRegistrySection({
           {isLoading && (
             <p className="property-registry-empty" role="status">Refreshing loan records...</p>
           )}
+          <h3 className="loan-records-heading">Loan records</h3>
           <div
             className={`loan-workspace-grid${isCompactLoanDetailOpen
               ? " is-compact-detail-open"
