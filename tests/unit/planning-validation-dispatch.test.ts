@@ -44,6 +44,14 @@ describe("planning validation dispatch", () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
+  it("treats a GitHub server error as an uncertain dispatch without retrying", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 503 }));
+
+    await expect(dispatchPlanningValidation([677], "synthetic-token", request))
+      .rejects.toThrow("Check workflow runs before retrying");
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it("returns GitHub's run identity to avoid confusing concurrent dispatches", async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(
       Response.json({ workflow_run_id: 12345, run_url: "https://api.github.com/example", html_url: "https://github.com/example" })

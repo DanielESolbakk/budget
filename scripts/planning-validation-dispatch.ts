@@ -40,6 +40,9 @@ export async function dispatchPlanningValidation(
   } catch {
     throw new Error("Dispatch outcome is unknown. Check workflow runs before retrying.");
   }
+  if (response.status >= 500) {
+    throw new Error(`GitHub returned HTTP ${response.status}; dispatch outcome is unknown. Check workflow runs before retrying.`);
+  }
   if (!response.ok) {
     throw new Error(`GitHub rejected planning validation dispatch (HTTP ${response.status})`);
   }
