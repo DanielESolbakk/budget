@@ -29,6 +29,17 @@ describe("planning validation dispatch", () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it("accepts 100 issue numbers and rejects 101 without a second request", async () => {
+    const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+    const issues = Array.from({ length: 100 }, (_, index) => index + 1);
+
+    await expect(dispatchPlanningValidation(issues, "synthetic-token", request))
+      .resolves.toEqual({ runId: null });
+    await expect(dispatchPlanningValidation([...issues, 101], "synthetic-token", request))
+      .rejects.toThrow();
+    expect(request).toHaveBeenCalledOnce();
+  });
+
   it("reports a rejected dispatch without exposing the token", async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(
       new Response("synthetic-token", { status: 403 })
