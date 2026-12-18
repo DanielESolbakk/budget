@@ -866,7 +866,10 @@ export function LoanMortgageImportPanel({
   const [undoStatus, setUndoStatus] = React.useState<string | null>(null);
   const [isUndoWorking, setIsUndoWorking] = React.useState(false);
   const [periodReconciliationError, setPeriodReconciliationError] = React.useState<string | null>(null);
-  const [periodReconciliationStatus, setPeriodReconciliationStatus] = React.useState<string | null>(null);
+  const [periodReconciliationStatus, setPeriodReconciliationStatus] = React.useState<{
+    sourceVersionId: string;
+    schedulePeriodKey: string;
+  } | null>(null);
   const [isReconcilingPeriod, setIsReconcilingPeriod] = React.useState(false);
   const [locallyUndoneVersionId, setLocallyUndoneVersionId] = React.useState<string | null>(null);
   const contextKey = JSON.stringify([
@@ -905,9 +908,7 @@ export function LoanMortgageImportPanel({
       await window.budgetApi.mortgageImport.reconcileInvalidatedPeriod({ loanId, ...candidate });
       saved = true;
       onMortgageDataChanged();
-      setPeriodReconciliationStatus(
-        `Bank period ${candidate.schedulePeriodKey} is available for payment review. No payment was confirmed.`
-      );
+      setPeriodReconciliationStatus(candidate);
       const summaries = await window.budgetApi.mortgageImport.listEvidenceSummaries();
       onEvidenceSummariesChanged(summaries);
     } catch (failure: unknown) {
@@ -1653,6 +1654,16 @@ export function LoanMortgageImportPanel({
             <p role="status">{undoStatus ?? "No active bank plan is selected."}</p>
           ) : (
             <>
+              {periodReconciliationStatus !== null &&
+                periodReconciliationStatus.sourceVersionId === activeEvidence.id &&
+                !activeEvidence.invalidatedSchedulePeriodKeys.includes(periodReconciliationStatus.schedulePeriodKey) &&
+                !activeEvidence.retiredSchedulePeriodKeys.includes(periodReconciliationStatus.schedulePeriodKey) && (
+                  <p role="status">
+                    Bank period {periodReconciliationStatus.schedulePeriodKey} is available for payment review.
+                    {" "}No payment was confirmed.
+                  </p>
+                )}
+              {periodReconciliationError !== null && <p role="alert">{periodReconciliationError}</p>}
               {activeEvidence.invalidatedSchedulePeriodKeys.length > 0 && (
                 <section aria-label="Mortgage periods needing reconciliation">
                   <h5>Mortgage periods affected by recorded changes</h5>
@@ -1660,8 +1671,6 @@ export function LoanMortgageImportPanel({
                     Review refreshed bank evidence for each affected period before using it for payment review.
                     This confirms the plan period only; it does not confirm a payment.
                   </p>
-                  {periodReconciliationStatus !== null && <p role="status">{periodReconciliationStatus}</p>}
-                  {periodReconciliationError !== null && <p role="alert">{periodReconciliationError}</p>}
                   <ul>
                     {activeEvidence.invalidatedSchedulePeriodKeys.map((schedulePeriodKey) => {
                       const candidate = activeEvidence.reconciliationCandidates.find((entry) =>

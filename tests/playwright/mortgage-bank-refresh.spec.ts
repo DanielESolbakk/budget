@@ -1006,6 +1006,58 @@ test("contradictory paired source dates cannot replace accepted evidence", async
   ]);
 });
 
+test("confirming the last affected period leaves the result visible", async ({
+  appShell, electronApp, window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  const label = "Last reviewed period mortgage";
+  await loans.addLoan({
+    label, principal: "100000", annualInterestRate: "5", termYears: "25",
+    paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, [
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ]);
+  const loan = loans.loan(label);
+  const changes = loan.getByRole("region", { name: `Real-world loan changes for ${label}`, exact: true });
+  await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  const change = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
+  await change.getByLabel("Effective date", { exact: true }).fill("2026-11-15");
+  await change.getByLabel("Change type", { exact: true }).selectOption("rate-change");
+  await change.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await change.getByRole("button", { name: "Save loan change", exact: true }).click();
+
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  await loan.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = loan.getByRole("region", { name: `Mortgage evidence preview for ${label}`, exact: true });
+  await preview.getByRole("button", { name: `Confirm attachment to ${label}`, exact: true }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+
+  const evidence = loan.getByRole("region", { name: `Mortgage evidence for ${label}`, exact: true });
+  const review = evidence.getByRole("region", { name: "Mortgage periods needing reconciliation", exact: true });
+  await review.getByRole("button", { name: "Confirm reviewed period 2026-11", exact: true }).click();
+  await expect(review).toContainText("Bank period 2026-12 needs review");
+  await review.getByRole("button", { name: "Confirm reviewed period 2026-12", exact: true }).click();
+  await expect(review).toHaveCount(0);
+  await expect(evidence.getByRole("status")).toContainText(
+    "Bank period 2026-12 is available for payment review. No payment was confirmed."
+  );
+  await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  await change.getByLabel("Effective date", { exact: true }).fill("2026-12-10");
+  await change.getByLabel("Change type", { exact: true }).selectOption("rate-change");
+  await change.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.5");
+  await change.getByRole("button", { name: "Save loan change", exact: true }).click();
+  await expect(review).toContainText("Bank period 2026-12 needs review");
+  await expect(evidence.getByRole("status")).toHaveCount(0);
+});
+
 test("loan change corrections stay visible and invalidate only affected evidence periods after reload", async ({
   appShell,
   electronApp,
@@ -1147,7 +1199,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
     name: "Confirm reviewed period 2026-11",
     exact: true,
   }).click();
-  await expect(periodReview.getByRole("status"))
+  await expect(evidencePanel.getByRole("status"))
     .toContainText("Bank period 2026-11 is available for payment review. No payment was confirmed.");
   await expect(loan).toContainText("Review needed for periods: 2026-12");
   await expect(periodReview.getByRole("button", {
