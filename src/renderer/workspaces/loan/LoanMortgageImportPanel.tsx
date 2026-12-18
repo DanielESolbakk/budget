@@ -1145,7 +1145,13 @@ export function LoanMortgageImportPanel({
       setAcknowledgeTermDifferences(false);
       setStatus("The layout was saved locally and the repayment schedule was previewed again.");
     } catch (failure: unknown) {
-      setError(errorMessage(failure, "Unable to apply the repayment schedule layout."));
+      const duplicateHeaderError =
+        "Mortgage schedule mapping must assign each field to one unique source header.";
+      setError(
+        failure instanceof Error && failure.message.endsWith(duplicateHeaderError)
+          ? `${duplicateHeaderError} Check your selections; if the file has duplicate column names, choose a file with unique column names.`
+          : errorMessage(failure, "Unable to apply the repayment schedule layout.")
+      );
     } finally {
       setIsWorking(false);
     }
@@ -1436,10 +1442,20 @@ export function LoanMortgageImportPanel({
     preview?.refreshComparison === undefined
     ? []
     : mortgageRefreshRows(preview.refreshComparison);
-  const changedRefreshRows = refreshRows.filter((row) => row.change !== "Unchanged");
+  const changedRefreshRows = refreshRows.filter((row) =>
+    row.change !== "Unchanged" && row.change !== "Expired past window"
+  );
+  const expiredRefreshRows = refreshRows.filter((row) => row.change === "Expired past window");
   const unchangedRefreshRows = refreshRows.filter((row) => row.change === "Unchanged");
-  const changedPeriodCount = new Set(changedRefreshRows.map((row) => row.period)).size;
+  const countRefreshPeriods = (change: string): number =>
+    new Set(refreshRows.filter((row) => row.change === change).map((row) => row.period)).size;
+  const changedPeriodCount = countRefreshPeriods("Changed");
   const unchangedPeriodCount = new Set(unchangedRefreshRows.map((row) => row.period)).size;
+  const addedPeriodCount = countRefreshPeriods("Added future coverage");
+  const expiredPeriodCount = countRefreshPeriods("Expired past window");
+  const missingPeriodCount = countRefreshPeriods("Missing future coverage");
+  const uncertainAnnualCount = countRefreshPeriods("Annual coverage unknown");
+  const precisionChangeCount = countRefreshPeriods("Schedule precision changed");
   const refreshSummary = preview?.refreshComparison == null
     ? null
     : refreshRows.length === 0
@@ -1450,6 +1466,21 @@ export function LoanMortgageImportPanel({
             : null,
           unchangedPeriodCount > 0
             ? `${unchangedPeriodCount} unchanged period${unchangedPeriodCount === 1 ? "" : "s"}`
+            : null,
+          addedPeriodCount > 0
+            ? `${addedPeriodCount} added future period${addedPeriodCount === 1 ? "" : "s"}`
+            : null,
+          expiredPeriodCount > 0
+            ? `${expiredPeriodCount} expired past period${expiredPeriodCount === 1 ? "" : "s"}`
+            : null,
+          missingPeriodCount > 0
+            ? `${missingPeriodCount} missing future period${missingPeriodCount === 1 ? "" : "s"}`
+            : null,
+          uncertainAnnualCount > 0
+            ? `${uncertainAnnualCount} annual coverage period${uncertainAnnualCount === 1 ? "" : "s"} unknown`
+            : null,
+          precisionChangeCount > 0
+            ? `${precisionChangeCount} schedule precision change${precisionChangeCount === 1 ? "" : "s"}`
             : null,
         ].filter((part): part is string => part !== null).join("; ");
   const hasUnidentifiedSourceCurrency = preview?.documents.some((document) =>
@@ -2259,6 +2290,19 @@ export function LoanMortgageImportPanel({
                       rows={changedRefreshRows}
                       label="Mortgage refresh periods"
                     />
+                  )}
+                  {expiredRefreshRows.length > 0 && (
+                    <details className="loan-mortgage-unchanged-periods">
+                      <summary>
+                        Show {expiredPeriodCount} expired past period{
+                          expiredPeriodCount === 1 ? "" : "s"
+                        }
+                      </summary>
+                      <MortgageRefreshPeriodTable
+                        rows={expiredRefreshRows}
+                        label="Expired mortgage periods"
+                      />
+                    </details>
                   )}
                   {unchangedRefreshRows.length > 0 && (
                     <details className="loan-mortgage-unchanged-periods">

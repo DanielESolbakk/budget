@@ -1376,6 +1376,9 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   }).click();
   await expect(importPanel.getByRole("alert"))
     .toContainText("must assign each field to one unique source header");
+  await expect(importPanel.getByRole("alert"))
+    .toContainText("if the file has duplicate column names, choose a file with unique column names");
+  await expect(importPanel.getByRole("alert")).not.toContainText("Error invoking remote method");
   await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
 
   const stalePath = join(directory, "unfamiliar-mortgage-schedule-stale.html");

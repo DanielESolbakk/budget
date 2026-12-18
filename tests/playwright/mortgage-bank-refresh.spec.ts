@@ -204,6 +204,81 @@ test("refresh preview compares changed periods and requires an explicit continui
   await history.getByText("Imported mortgage evidence", { exact: true }).click();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 1/ })).toBeVisible();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toBeVisible();
+  await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toContainText("Currently selected evidence");
+  await history.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
+  await history.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Refresh mortgage");
+  await history.getByText("Imported mortgage evidence", { exact: true }).click();
+  await expect(history.getByRole("listitem").filter({ hasText: /^Version 1/ })).toContainText("Currently selected evidence");
+  await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).not.toContainText("Currently selected evidence");
+});
+
+test("rolling schedule coverage is not presented as changed payments", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await window.clock.install({ time: new Date("2026-12-21T12:00:00.000Z") });
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Rolling mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const details = join(fixtures, "rogaland-2026-11-mortgage-details-dated.html");
+  const schedule = join(fixtures, "rogaland-2026-11-mortgage-schedule.html");
+  const newerDetails = join(dirname(databasePath), "rolling-details.html");
+  const newerSchedule = join(dirname(databasePath), "rolling-schedule.html");
+  writeFileSync(newerDetails, readFileSync(details, "utf8").replace("21.11.2026", "21.12.2026"));
+  writeFileSync(newerSchedule, `<h1>Nedbetalingsplan</h1>
+    <dl><dt>Inngående saldo</dt><dd>99 000,00</dd>
+    <dt>Lånenummer</dt><dd>loan-123</dd><dt>Lånevaluta</dt><dd>NOK</dd></dl>
+    <table><tr><th>Termin</th><th>Avdrag</th><th>Renter</th><th>Gebyr</th>
+    <th>Terminbeløp</th><th>Restgjeld</th></tr>
+    <tr><td>Desember 2026</td><td>1 000,00</td><td>89,00</td><td>10,00</td>
+    <td>1 099,00</td><td>98 000,00</td></tr>
+    <tr><td>Januar 2027</td><td>1 000,00</td><td>88,00</td><td>10,00</td>
+    <td>1 098,00</td><td>97 000,00</td></tr></table>`);
+  const setFiles = async (paths: readonly string[]) => electronApp.evaluate((_, selectedPaths) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, paths);
+  const loan = loans.loan("Rolling mortgage");
+  await setFiles([details, schedule]);
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const panel = window.getByRole("region", {
+    name: "Mortgage evidence import for Rolling mortgage", exact: true,
+  });
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Rolling mortgage", exact: true,
+  });
+  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await preview.getByRole("button", { name: "Confirm attachment to Rolling mortgage", exact: true }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+
+  await setFiles([newerDetails, newerSchedule]);
+  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const summary = preview.getByRole("region", { name: "Mortgage evidence review summary", exact: true });
+  await expect(summary).not.toContainText(/schedule periods? changed/);
+  await expect(summary).toContainText("1 unchanged period");
+  await expect(summary).toContainText("1 added future period");
+  await expect(summary).toContainText("1 expired past period");
+  const comparison = preview.getByRole("region", { name: "Mortgage refresh comparison", exact: true });
+  await expect(comparison.getByRole("row", { name: /2027-01 Added future coverage/ })).toBeVisible();
+  const expiredRow = comparison.getByRole("row", { name: /2026-11 Expired past window/, includeHidden: true });
+  await expect(expiredRow).toBeHidden();
+  await comparison.getByText("Show 1 expired past period", { exact: true }).click();
+  await expect(expiredRow).toBeVisible();
 });
 
 test("annual refresh shows unknown coverage instead of a monetary change", async ({

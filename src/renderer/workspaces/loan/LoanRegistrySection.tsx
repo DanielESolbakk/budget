@@ -636,6 +636,7 @@ export function LoanRegistrySection({
                             return (
                               <li key={version.id}>
                                 Version {version.versionNumber} · {version.documentRoles.join(" + ")}
+                                {version.isActive ? " · Currently selected evidence" : ""}
                                 {" · "}
                                 {version.sourceAsOfDateIso ?? "Source date not identified"}
                                 {" · imported "}
