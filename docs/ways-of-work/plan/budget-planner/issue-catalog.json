@@ -32,6 +32,36 @@
       "parentKeys": ["E1"]
     },
     {
+      "key": "F1.4",
+      "type": "feature",
+      "title": "Explore real desktop journeys with reusable local agent tools",
+      "parentKeys": ["E1"]
+    },
+    {
+      "key": "S1.4.1",
+      "type": "story",
+      "title": "Inspect and explore a synthetic Budget desktop journey step by step",
+      "parentKeys": ["F1.4"]
+    },
+    {
+      "key": "T1.4.1.1",
+      "type": "test",
+      "title": "Verify desktop journey session and action policies",
+      "parentKeys": ["S1.4.1"]
+    },
+    {
+      "key": "T1.4.1.2",
+      "type": "test",
+      "title": "Verify isolated desktop journey MCP sessions",
+      "parentKeys": ["S1.4.1"]
+    },
+    {
+      "key": "T1.4.1.3",
+      "type": "test",
+      "title": "Verify native Windows dialog control through the desktop journey MCP",
+      "parentKeys": ["S1.4.1"]
+    },
+    {
       "key": "F1.5",
       "type": "feature",
       "title": "Dispatch planning validation through project agent tools",

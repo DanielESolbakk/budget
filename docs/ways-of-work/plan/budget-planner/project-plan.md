@@ -43,6 +43,8 @@ manually entered valuations, and calculated forecasts.
 - F1.3 native-currency precision across financial workflows with clean-slate storage
 - F1.5 project-scoped planning-validation agent tooling; see Feature #683,
   Story #684, and Tests #685-#686
+- F1.4 local desktop journey exploration for synthetic, visually inspected
+  user journeys; see [Desktop journey exploration plan](desktop-journey-exploration-plan.md).
 - Activity automation, beginning with a local category catalog and create,
   rename, and safe merge workflows; see [Activity automation plan](activity-automation-plan.md).
 
@@ -84,6 +86,7 @@ graph TD
     A[Epic: Foundations and LLM Delivery Scaffolding] --> A1[Feature: Planning and Governance Artifacts]
     A --> A2[Feature: Core Architecture Decisions]
     A --> A3[Feature F1.3: Native currency precision foundation]
+    A --> A4[Feature F1.4: Local desktop journey exploration]
     A --> A5[Feature F1.5: Planning-validation agent tooling]
     A5 --> A51[Story: MCP workflow dispatch #684]
     A51 --> A511[Unit Test #685]
@@ -118,6 +121,7 @@ graph TD
 - Feature: Planning and governance artifacts
 - Feature: ADR, glossary, and repo conventions
 - Feature F1.3: Native currency precision foundation
+- Feature F1.4: Local desktop journey exploration
 - Feature F1.5: Planning-validation agent tooling (#683)
 - Enabler: CI, PR template, and ruleset alignment
 - Test: Governance validation and doc lint coverage
