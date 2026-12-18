@@ -170,7 +170,8 @@ function writeReplacementSnapshot(): string {
     accounts: [{ id: "restored-account", householdId: "restored-household", name: "Restored account", currencyCode: "NOK" }],
     transactions: [{
       id: "restored-transaction", householdId: "restored-household", accountId: "restored-account",
-      bookedAtIso: "2026-05-05T12:00:00Z", amountMinor: -2500, merchantRaw: "Kiwi", categoryId: "groceries",
+      bookedAtIso: "2026-05-05T12:00:00Z", amountMinor: -2500, currencyCode: "NOK",
+      merchantRaw: "Kiwi", categoryId: "groceries",
     }],
     importJobs: [],
     monthlyCategoryTargets: [{ yearMonth: "2026-05", categoryId: "groceries", targetMinor: 5000 }],
@@ -437,7 +438,8 @@ describe("Electron channel registration and live ledger wiring", () => {
       accounts: [{ id: "forecast-eur", householdId: "forecast-household", name: "Euro account", currencyCode: "EUR" }],
       transactions: [{
         id: "forecast-payment", householdId: "forecast-household", accountId: "forecast-eur",
-        bookedAtIso: "2026-05-25", amountMinor: -10000, merchantRaw: "Synthetic euro merchant", sourceType: "manual",
+        bookedAtIso: "2026-05-25", amountMinor: -10000, currencyCode: "EUR",
+        merchantRaw: "Synthetic euro merchant", sourceType: "manual",
       }],
       importJobs: [],
       monthlyCategoryTargets: [],
@@ -743,6 +745,18 @@ describe("Electron channel registration and live ledger wiring", () => {
         .toMatchObject({ status: "incomplete", matches: [] });
       expect(() => invoke("mortgageImport:previewPayments", { loanId: accepted.loanId, accountId: "" }))
         .toThrow(/accountId/i);
+      expect(() => invoke("mortgageImport:savePaymentScope", {
+        loanId: accepted.loanId, accountId, scope: "guessed",
+      })).toThrow(/scope/i);
+      expect(await invoke("mortgageImport:savePaymentScope", {
+        loanId: accepted.loanId, accountId, scope: "partial",
+      })).toMatchObject({ accountId, scope: "partial", requiresReconfirmation: false });
+      expect(invoke("mortgageImport:getPaymentScope", { loanId: accepted.loanId }))
+        .toMatchObject({ accountId, scope: "partial", requiresReconfirmation: false });
+      for (const searchWindowDays of [0, 15, "14", null]) {
+        expect(() => invoke("mortgageImport:previewPayments", { loanId: accepted.loanId, accountId, searchWindowDays }))
+          .toThrow(/searchWindowDays/i);
+      }
       const undoPreview = getRecord(await invoke("mortgageImport:previewUndo", {
         loanId: accepted.loanId,
       }), "mortgage undo preview");
@@ -861,13 +875,18 @@ describe("Electron channel registration and live ledger wiring", () => {
       }), "manual review transaction");
       const manualTransaction = getRecord(manualOnly["transaction"], "manual review transaction data");
       if (typeof manualTransaction["id"] !== "string") throw new Error("Expected a transaction id.");
-      const rawManual = new DatabaseSync(dbPath);
-      try {
-        rawManual.prepare("UPDATE transactions SET currency_code = ? WHERE id = ?")
-          .run("NOK", manualTransaction["id"]);
-      } finally {
-        rawManual.close();
-      }
+      const unknownPreview = getRecord(invoke("mortgageImport:previewPayments", context), "unknown currency preview");
+      if (!Array.isArray(unknownPreview["currencyUnknownCandidates"])) throw new Error("Expected currency review.");
+      const currencyCandidate = unknownPreview["currencyUnknownCandidates"].find(
+        (candidate: { transactionId: string }) => candidate.transactionId === manualTransaction["id"]
+      );
+      if (currencyCandidate === undefined) throw new Error("Expected an unknown currency candidate.");
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmPaymentCurrency", {
+        ...context, candidate: currencyCandidate, currencyCode: "ZZZ",
+      }))).rejects.toThrow(/currencyCode must/i);
+      expect(await invoke("mortgageImport:confirmPaymentCurrency", {
+        ...context, candidate: currencyCandidate, currencyCode: "NOK",
+      })).toMatchObject({ id: manualTransaction["id"], currencyCode: "NOK" });
       const manualPreview = getRecord(invoke("mortgageImport:previewPayments", context), "manual payment preview");
       if (!Array.isArray(manualPreview["manualCandidates"])) {
         throw new Error(`Expected manual payment candidates: ${JSON.stringify(manualPreview)}`);
@@ -881,6 +900,9 @@ describe("Electron channel registration and live ledger wiring", () => {
       }))).rejects.toThrow(/changed/i);
       await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmManualPayment", {
         ...context, proposal: { ...manualCandidate, previouslyRejected: true },
+      }))).rejects.toThrow(/changed/i);
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmManualPayment", {
+        ...context, proposal: { ...manualCandidate, referenceComparison: "same" },
       }))).rejects.toThrow(/changed/i);
       await expect(Promise.resolve().then(() => invoke("mortgageImport:confirmManualPayment", {
         ...context, proposal: { ...manualCandidate, dueDateIso: null },

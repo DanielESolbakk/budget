@@ -27,7 +27,9 @@ import type {
 } from "../types.js";
 import type { ReportingPeriodRule } from "../../shared/applicationPreferences.js";
 import type { MortgagePaymentDecision } from "../import/mortgagePaymentDecisions.js";
+import type { MortgagePaymentGroupReviewRecord } from "../import/mortgagePaymentMatching.js";
 import type { MortgageHistoricalPaymentDecision } from "../import/mortgageHistoricalPaymentDecisions.js";
+import type { MortgagePaymentScopeSetting } from "../../shared/mortgageCashEvents.js";
 import type {
   MortgageEvidenceLifecycleEvent,
   MortgageEvidenceVersion,
@@ -35,10 +37,10 @@ import type {
 } from "../../shared/mortgageBankEvidence.js";
 
 /** Snapshot format version – increment when the serialized recovery contract changes. */
-export const SNAPSHOT_VERSION = "27" as const;
+export const SNAPSHOT_VERSION = "30" as const;
 
 export type SnapshotVersion =
-  | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13" | "14" | "15" | "16" | "17" | "18" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26" | typeof SNAPSHOT_VERSION;
+  | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13" | "14" | "15" | "16" | "17" | "18" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26" | "27" | "28" | "29" | typeof SNAPSHOT_VERSION;
 
 export interface ImportOperationSnapshot {
   importJobId: string;
@@ -105,6 +107,8 @@ export interface BackupSnapshot {
   mortgageEvidenceLifecycleEvents: MortgageEvidenceLifecycleEvent[];
   mortgageBankLayoutMappings: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions: MortgagePaymentDecision[];
+  mortgagePaymentGroupReviews: MortgagePaymentGroupReviewRecord[];
+  mortgagePaymentScopes: MortgagePaymentScopeSetting[];
   mortgageHistoricalPaymentDecisions: MortgageHistoricalPaymentDecision[];
   recurringCommitments: RecurringCommitment[];
   recurringCommitmentPaymentLinks: RecurringCommitmentPaymentLink[];
@@ -143,6 +147,8 @@ export interface LedgerSnapshotData {
   mortgageEvidenceLifecycleEvents?: MortgageEvidenceLifecycleEvent[];
   mortgageBankLayoutMappings?: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions?: MortgagePaymentDecision[];
+  mortgagePaymentGroupReviews?: MortgagePaymentGroupReviewRecord[];
+  mortgagePaymentScopes?: MortgagePaymentScopeSetting[];
   mortgageHistoricalPaymentDecisions?: MortgageHistoricalPaymentDecision[];
   recurringCommitments?: RecurringCommitment[];
   recurringCommitmentPaymentLinks?: RecurringCommitmentPaymentLink[];
@@ -234,6 +240,8 @@ export interface RestoreSnapshotOutput {
   mortgageEvidenceLifecycleEvents: MortgageEvidenceLifecycleEvent[];
   mortgageBankLayoutMappings: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions: MortgagePaymentDecision[];
+  mortgagePaymentGroupReviews: MortgagePaymentGroupReviewRecord[];
+  mortgagePaymentScopes: MortgagePaymentScopeSetting[];
   mortgageHistoricalPaymentDecisions: MortgageHistoricalPaymentDecision[];
   recurringCommitments: RecurringCommitment[];
   recurringCommitmentPaymentLinks: RecurringCommitmentPaymentLink[];

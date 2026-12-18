@@ -43,6 +43,7 @@ export interface ImportReconciliation {
   amounts: ImportReconciliationAmount[];
   rows: ImportReconciliationRow[];
   fullyReconciled: boolean;
+  hasUnknownCurrency: boolean;
 }
 
 const DIRECTIONS: readonly ImportReconciliationDirection[] = ["incoming", "outgoing"];
@@ -160,10 +161,14 @@ export function reconcileImportJob(
       if (row.reviewItemId !== undefined) result.reviewItemId = row.reviewItemId;
       return result;
     });
+  const hasUnknownCurrency =
+    jobSourceRows.some((row) => row.amountMinor !== undefined && !row.currencyCode?.trim()) ||
+    jobTransactions.some((transaction) => !transaction.currencyCode?.trim());
   const fullyReconciled =
     rows.length > 0 &&
+    !hasUnknownCurrency &&
     rows.every((row) => row.disposition === "persisted" && row.amountMinor !== undefined) &&
     amounts.every((amount) => amount.matched);
 
-  return { importJobId, amounts, rows, fullyReconciled };
+  return { importJobId, amounts, rows, fullyReconciled, hasUnknownCurrency };
 }

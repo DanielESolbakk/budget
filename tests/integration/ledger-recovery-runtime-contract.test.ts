@@ -103,6 +103,8 @@ function createSnapshotData(): LedgerSnapshotData {
     mortgageEvidenceLifecycleEvents: [],
     mortgageBankLayoutMappings: [],
     mortgagePaymentDecisions: [],
+    mortgagePaymentGroupReviews: [],
+    mortgagePaymentScopes: [],
     mortgageHistoricalPaymentDecisions: [],
     recurringCommitments: [],
     recurringCommitmentPaymentLinks: [],

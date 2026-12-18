@@ -56,7 +56,7 @@ async function expectReconciliationAmountRow(
   sourceTotal: string | RegExp,
   persistedTotal: string | RegExp,
   difference: string | RegExp,
-  status: "Matched" | "Mismatch"
+  status: "Matched" | "Mismatch" | "Provisional"
 ): Promise<Locator> {
   const row = reconciliationRow(table, currencyCode, direction);
   await expect(row).toHaveCount(1);
@@ -109,6 +109,7 @@ test.describe("matched text import reconciliation", () => {
   test("shows matched totals at desktop and mobile widths", async ({ pdfImport, window }) => {
     const filePath = writeTextFixture([
       "ROGALAND SPAREBANK",
+      "Valuta: NOK",
       "Dato         Beskrivelse                              Beløp          Saldo",
       "29.05.2026   SYNTHETIC INCOME                         +125,00        1 000,00",
       "28.05.2026   SYNTHETIC EXPENSE                         -45,00          875,00",
@@ -224,13 +225,17 @@ test.describe("matched CSV import reconciliation", () => {
   });
 });
 
-test.describe("matched digital PDF import reconciliation", () => {
+test.describe("digital PDF import reconciliation with missing currency", () => {
   test.use({ importFileDialogBehavior: "pdf-selected" });
 
-  test("shows matched totals at desktop and mobile widths", async ({ pdfImport, window }) => {
-    await pdfImport.submitImport(copyPdfFixture());
+  test("shows provisional totals at desktop and mobile widths", async ({ pdfImport, window }) => {
+    await pdfImport.preview(copyPdfFixture());
+    await expect(pdfImport.previewRegion.getByRole("row").filter({ hasText: "SALARY" }))
+      .toContainText("Unknown");
+    await pdfImport.confirmImportButton.click();
     await expect(pdfImport.successStatus).toBeVisible({ timeout: 20_000 });
-    await expect(pdfImport.reconciliationStatus).toContainText("Matched");
+    await expect(pdfImport.reconciliationStatus).toContainText("currency is unknown");
+    await expect(pdfImport.reconciliationRegion).toContainText("does not confirm their currency");
     const incomingRow = await expectReconciliationAmountRow(
       pdfImport.reconciliationTable,
       "NOK",
@@ -238,7 +243,7 @@ test.describe("matched digital PDF import reconciliation", () => {
       /50[\s\u00a0\u202f]?000,00/,
       /50[\s\u00a0\u202f]?000,00/,
       "0,00",
-      "Matched"
+      "Provisional"
     );
     const outgoingRow = await expectReconciliationAmountRow(
       pdfImport.reconciliationTable,
@@ -247,7 +252,7 @@ test.describe("matched digital PDF import reconciliation", () => {
       "−97,70",
       "−97,70",
       "0,00",
-      "Matched"
+      "Provisional"
     );
     await setDesktopThenMobileViewport(
       window,

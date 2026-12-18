@@ -84,6 +84,7 @@ export function ImportReconciliationSummary({
     return explainedDifference !== amount.differenceMinor;
   });
   const needsReview = actionRowCount > 0 ||
+    reconciliation.hasUnknownCurrency ||
     reconciliation.rows.length === 0 ||
     reconciliation.amounts.length === 0 ||
     reconciliation.rows.some((row) => row.amountMinor === undefined) ||
@@ -111,9 +112,17 @@ export function ImportReconciliationSummary({
         {reconciliation.fullyReconciled
           ? "Matched: all source rows were persisted and the totals agree."
           : needsReview
-            ? "Needs review: unresolved rows or unexplained differences remain."
+            ? reconciliation.hasUnknownCurrency
+              ? "Needs review: at least one transaction currency is unknown."
+              : "Needs review: unresolved rows or unexplained differences remain."
             : "All source rows accounted for. Differences reflect skipped or pending rows, not new transactions."}
       </p>
+      {reconciliation.hasUnknownCurrency && (
+        <p>
+          Currency is unknown for some rows. Totals temporarily group those amounts under a default currency;
+          this does not confirm their currency.
+        </p>
+      )}
       {reconciliation.amounts.length === 0 ? (
         <p className="import-reconciliation-empty">
           No source amount totals could be compared. Review the source rows before relying on this import.
@@ -149,7 +158,9 @@ export function ImportReconciliationSummary({
                 <td data-label="Difference">
                   {formatMinorUnits(amount.differenceMinor, amount.currencyCode)}
                 </td>
-                <td data-label="Status">{amount.matched ? "Matched" : "Mismatch"}</td>
+                <td data-label="Status">
+                  {amount.matched ? reconciliation.hasUnknownCurrency ? "Provisional" : "Matched" : "Mismatch"}
+                </td>
               </tr>
             ))}
           </tbody>

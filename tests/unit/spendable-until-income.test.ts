@@ -38,6 +38,53 @@ const commitment: RecurringCommitmentScheduleOccurrence = {
 };
 
 describe("calculateSpendableUntilIncome", () => {
+  it("reports an uncertain legacy payment link instead of counting the obligation again", () => {
+    const result = calculateSpendableUntilIncome({
+      accounts: [account], selectedAccountIds: [account.id], balances: [balance],
+      transactions: [], pendingObservations: [],
+      commitments: [{ ...commitment, paymentStatus: "currency-review" }],
+      rates: [], evaluatedAtIso: "2026-05-05T00:00:00.000Z",
+      nextIncomeDateIso: "2026-05-20", reserveMinor: 0,
+    });
+    expect(result).toMatchObject({
+      state: "incomplete",
+      spendableCashNokMinor: null,
+      incompleteReasons: [expect.objectContaining({ code: "unknown-currency" })],
+    });
+  });
+
+  it("does not guess missing currencies for relevant booked and pending payments", () => {
+    const base = {
+      accounts: [account], selectedAccountIds: [account.id], balances: [balance],
+      commitments: [], rates: [], evaluatedAtIso: "2026-05-05T00:00:00.000Z",
+      nextIncomeDateIso: "2026-05-20", reserveMinor: 0,
+    };
+    const booked = calculateSpendableUntilIncome({
+      ...base,
+      transactions: [{
+        id: "unknown-booked", householdId: account.householdId, accountId: account.id,
+        bookedAtIso: "2026-05-03", amountMinor: -10_000, merchantRaw: "Synthetic debit",
+      }],
+      pendingObservations: [],
+    });
+    const pending = calculateSpendableUntilIncome({
+      ...base,
+      transactions: [],
+      pendingObservations: [{
+        id: "unknown-pending", householdId: account.householdId, accountId: account.id,
+        transactionDateIso: "2026-05-10", amountMinor: -10_000,
+        merchantRaw: "Synthetic pending", sourceRowIndex: 1, sourceType: "csv",
+        status: "confirmed", sourceStatus: "Bekreftet",
+      }],
+    });
+    for (const result of [booked, pending]) {
+      expect(result).toMatchObject({
+        state: "incomplete", spendableCashNokMinor: null,
+        incompleteReasons: [expect.objectContaining({ code: "unknown-currency" })],
+      });
+    }
+  });
+
   it("subtracts pending debits and confirmed commitments before income, then applies the reserve", () => {
     const result = calculateSpendableUntilIncome({
       accounts: [account],

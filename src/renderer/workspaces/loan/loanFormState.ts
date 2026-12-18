@@ -16,6 +16,13 @@ export interface LoanRegistrySectionProps {
   refreshRevision: number;
   onViewProperty: (propertyId: string) => void;
   onMortgageDataChanged: () => void;
+  requestedMortgageReview: MortgageReviewNavigationRequest | null;
+  onMortgageReviewRequestHandled: (requestId: number) => void;
+}
+
+export interface MortgageReviewNavigationRequest {
+  readonly loanId: string;
+  readonly requestId: number;
 }
 
 export interface LoanDraft {

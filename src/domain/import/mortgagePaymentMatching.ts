@@ -55,6 +55,41 @@ export interface MortgagePaymentGroupReview {
   readonly transactionIds: readonly string[];
 }
 
+export interface MortgagePaymentGroupReviewRecord extends MortgagePaymentGroupReview {
+  readonly householdId: string;
+  readonly accountId: string;
+  readonly currencyCode: string;
+  readonly obligationLoanIds: readonly string[];
+}
+
+export function isMortgagePaymentGroupReviewRecord(
+  value: unknown
+): value is MortgagePaymentGroupReviewRecord {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  const obligationIds = record["obligationIds"];
+  const obligationLoanIds = record["obligationLoanIds"];
+  const transactionIds = record["transactionIds"];
+  const isSortedIdentifierList = (ids: unknown): ids is string[] =>
+    Array.isArray(ids) && ids.length > 0 &&
+    ids.every((id) => typeof id === "string" && id.trim() !== "") &&
+    new Set(ids).size === ids.length &&
+    ids.every((id, index) => index === 0 || ids[index - 1]!.localeCompare(id) <= 0);
+  if (
+    typeof record["householdId"] !== "string" || record["householdId"].trim() === "" ||
+    typeof record["accountId"] !== "string" || record["accountId"].trim() === "" ||
+    typeof record["currencyCode"] !== "string" || !isCurrencyCode(record["currencyCode"]) ||
+    !isSortedIdentifierList(obligationIds) ||
+    !Array.isArray(obligationLoanIds) || obligationLoanIds.length !== obligationIds.length ||
+    !obligationLoanIds.every((loanId) => typeof loanId === "string" && loanId.trim() !== "") ||
+    !isSortedIdentifierList(transactionIds) ||
+    (record["status"] !== "split-review" && record["status"] !== "combined-review") ||
+    (record["status"] === "split-review" && (obligationIds.length !== 1 || transactionIds.length !== 2)) ||
+    (record["status"] === "combined-review" && (obligationIds.length !== 2 || transactionIds.length !== 1))
+  ) return false;
+  return record["reviewId"] === mortgagePaymentReviewId(obligationIds);
+}
+
 function requireIdentifier(value: string, field: string): void {
   if (typeof value !== "string" || value.trim() === "") {
     throw new Error(`${field} must be a non-empty string.`);
@@ -75,6 +110,10 @@ function candidateKey(
   dateIso: string
 ): string {
   return JSON.stringify([householdId, accountId, currencyCode, amountMinor, dateIso]);
+}
+
+function mortgagePaymentReviewId(obligationIds: readonly string[]): string {
+  return JSON.stringify(["mortgage-payment-review", [...obligationIds].sort()]);
 }
 
 export function findAutomaticMortgagePaymentMatches(
@@ -193,7 +232,10 @@ export function findMortgagePaymentGroupReviews(
     ...state.unavailableObligationIds,
     ...exactMatches.map((match) => match.obligationId),
   ]);
-  const unavailableTransactions = new Set(state.unavailableTransactionIds);
+  const unavailableTransactions = new Set([
+    ...state.unavailableTransactionIds,
+    ...exactMatches.map((match) => match.transactionId),
+  ]);
   const rejectedPairs = new Set(state.rejectedPairs.map((pair) =>
     JSON.stringify([pair.obligationId, pair.transactionId])
   ));
@@ -216,7 +258,6 @@ export function findMortgagePaymentGroupReviews(
     const dueDateIso = obligation.dueDate.dateIso;
     const candidates = transactions.filter((transaction) =>
       transaction.householdId === obligation.householdId &&
-      transaction.accountId === obligation.debitAccountId &&
       transaction.currencyCode === obligation.currencyCode &&
       transaction.amountMinor < 0 &&
       Math.abs(transaction.amountMinor) < obligation.amountMinor &&
@@ -231,7 +272,7 @@ export function findMortgagePaymentGroupReviews(
     const obligationIds = [obligation.obligationId];
     const transactionIds = candidates.map((transaction) => transaction.transactionId).sort();
     reviews.push({
-      reviewId: JSON.stringify(["split-review", obligationIds, transactionIds]),
+      reviewId: mortgagePaymentReviewId(obligationIds),
       status: "split-review",
       obligationIds,
       transactionIds,
@@ -267,7 +308,7 @@ export function findMortgagePaymentGroupReviews(
     const obligationIds = pairs[0]!;
     const transactionIds = [transaction.transactionId];
     combinedCandidates.push({
-      reviewId: JSON.stringify(["combined-review", obligationIds, transactionIds]),
+      reviewId: mortgagePaymentReviewId(obligationIds),
       status: "combined-review",
       obligationIds,
       transactionIds,

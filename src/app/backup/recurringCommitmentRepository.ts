@@ -202,13 +202,22 @@ export function createRecurringCommitmentRepository(db: DatabaseSync, readers: R
         if (transaction.amountMinor >= 0) {
           throw new Error("Recurring commitment must be linked to an outgoing payment.");
         }
+        if (transaction.currencyCode === undefined) {
+          throw new Error("Recurring commitment payment currency is unknown.");
+        }
+        if (observation.currency_code !== null && observation.currency_code !== transaction.currencyCode) {
+          throw new Error("Recurring commitment payment currencies do not match.");
+        }
+        paymentCurrencyCode = transaction.currencyCode;
       }
     }
-    const accountCurrency = getAccountsForHousehold(paymentHouseholdId)
-      .find((account) => account.id === paymentAccountId)?.currencyCode;
+    if (paymentCurrencyCode === undefined) {
+      throw new Error("Recurring commitment payment currency is unknown.");
+    }
     if (
       paymentHouseholdId !== commitment.household_id ||
-      (paymentCurrencyCode ?? accountCurrency) !== commitment.currency_code
+      !getAccountsForHousehold(paymentHouseholdId).some((account) => account.id === paymentAccountId) ||
+      paymentCurrencyCode !== commitment.currency_code
     ) {
       throw new Error("Recurring commitment payment must belong to the same household and currency.");
     }

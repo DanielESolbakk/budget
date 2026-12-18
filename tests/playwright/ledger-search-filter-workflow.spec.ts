@@ -18,7 +18,7 @@ test.describe("Ledger search and filter workflow", () => {
         accounts: [{ id: accountId, householdId, name: "Brukskonto", currencyCode: "NOK" }],
         transactions: Array.from({ length: 51 }, (_, index) => ({
           id: `page-shrink-${index}`, householdId, accountId, bookedAtIso: "2026-05-10",
-          amountMinor: -100, merchantRaw: `Kiwi synthetic ${index}`, categoryId: "housing",
+          amountMinor: -100, currencyCode: "NOK", merchantRaw: `Kiwi synthetic ${index}`, categoryId: "housing",
           categoryAllocations: [
             { categoryId: "groceries", amountMinor: -50 },
             { categoryId: "transport", amountMinor: -50 },
@@ -70,6 +70,7 @@ test.describe("Ledger search and filter workflow", () => {
       accountId,
       bookedAtIso: `2026-05-${String((index % 28) + 1).padStart(2, "0")}T08:00:00Z`,
       amountMinor: index % 2 === 0 ? 125 : -125,
+      currencyCode: "NOK",
       merchantRaw: `Merchant ${String(index).padStart(5, "0")}`,
       categoryId: "groceries",
     }));
@@ -137,12 +138,12 @@ test.describe("Ledger search and filter workflow", () => {
         household: { id: householdId, name: "Quick Filter Household", createdAtIso: "2026-01-01T00:00:00Z" },
         accounts: [{ id: accountId, householdId, name: "Everyday account", currencyCode: "NOK" }],
         transactions: [
-          { id: "current-large-income", householdId, accountId, bookedAtIso: currentMonthDate, amountMinor: 1_000_000, merchantRaw: "Current large income", categoryId: "salary" },
-          { id: "current-large-expense", householdId, accountId, bookedAtIso: currentMonthDate, amountMinor: -1_000_000, merchantRaw: "Current large expense", categoryId: "groceries" },
-          { id: "current-uncategorized-expense", householdId, accountId, bookedAtIso: currentMonthDate, amountMinor: -2_500, merchantRaw: "Current uncategorized expense" },
-          { id: "current-small-expense", householdId, accountId, bookedAtIso: currentMonthDate, amountMinor: -999_999, merchantRaw: "Current small expense", categoryId: "housing" },
-          { id: "previous-income", householdId, accountId, bookedAtIso: previousMonthDate, amountMinor: 50_000, merchantRaw: "Previous income", categoryId: "salary" },
-          { id: "previous-uncategorized-income", householdId, accountId, bookedAtIso: previousMonthDate, amountMinor: 2_500, merchantRaw: "Previous uncategorized income" },
+          { id: "current-large-income", householdId, accountId, bookedAtIso: currentMonthDate, amountMinor: 1_000_000, currencyCode: "NOK", merchantRaw: "Current large income", categoryId: "salary" },
+          { id: "current-large-expense", householdId, accountId, bookedAtIso: currentMonthDate, amountMinor: -1_000_000, currencyCode: "NOK", merchantRaw: "Current large expense", categoryId: "groceries" },
+          { id: "current-uncategorized-expense", householdId, accountId, bookedAtIso: currentMonthDate, amountMinor: -2_500, currencyCode: "NOK", merchantRaw: "Current uncategorized expense" },
+          { id: "current-small-expense", householdId, accountId, bookedAtIso: currentMonthDate, amountMinor: -999_999, currencyCode: "NOK", merchantRaw: "Current small expense", categoryId: "housing" },
+          { id: "previous-income", householdId, accountId, bookedAtIso: previousMonthDate, amountMinor: 50_000, currencyCode: "NOK", merchantRaw: "Previous income", categoryId: "salary" },
+          { id: "previous-uncategorized-income", householdId, accountId, bookedAtIso: previousMonthDate, amountMinor: 2_500, currencyCode: "NOK", merchantRaw: "Previous uncategorized income" },
         ],
         importJobs: [],
         monthlyCategoryTargets: [],

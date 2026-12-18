@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assessAccountCoverage } from "../../src/domain/ledger/accountCoverage.js";
+import type { Transaction } from "../../src/domain/types.js";
 
 const period = {
   id: "period-may",
@@ -46,6 +47,16 @@ const expense = {
 };
 
 describe("account statement coverage", () => {
+  it("does not claim balance reconciliation when an in-period transaction has unknown currency", () => {
+    const unknown: Transaction = { ...expense, amountMinor: -7_500 };
+    delete unknown.currencyCode;
+    const result = assessAccountCoverage({
+      period, relatedPeriods: [period], checkpoints, transactions: [unknown],
+      pendingObservations: [], importJobs: [], evaluatedAtIso: "2026-06-03T00:00:00Z",
+    });
+    expect(result).toMatchObject({ reconciliationStatus: "unavailable", differenceMinor: null });
+  });
+
   it("reconciles the closing balance against exact booked movements", () => {
     const result = assessAccountCoverage({
       period,

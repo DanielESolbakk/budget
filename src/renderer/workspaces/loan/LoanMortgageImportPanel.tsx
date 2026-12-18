@@ -30,6 +30,8 @@ interface LoanMortgageImportPanelProps {
   readonly loanId?: string;
   readonly loanLabel?: string;
   readonly loanCurrencyCode?: string;
+  readonly openPaymentReviewRequestId?: number | null;
+  readonly onPaymentReviewRequestHandled?: (requestId: number) => void;
   readonly relatedLoans: readonly Pick<LoanRecord, "id" | "label">[];
   readonly properties: readonly PropertyRecord[];
   readonly evidenceSummaries: readonly MortgageEvidenceAcceptanceSummary[];
@@ -810,6 +812,8 @@ export function LoanMortgageImportPanel({
   loanId,
   loanLabel,
   loanCurrencyCode,
+  openPaymentReviewRequestId,
+  onPaymentReviewRequestHandled,
   relatedLoans,
   properties,
   evidenceSummaries,
@@ -1766,7 +1770,11 @@ export function LoanMortgageImportPanel({
       )}
       {loanId !== undefined && (
         <MortgagePaymentReview key={`${loanId}:${activeEvidence?.id ?? "none"}`} loanId={loanId}
-          onPaymentChanged={onMortgageDataChanged} />
+          onPaymentChanged={onMortgageDataChanged}
+          openRequestId={openPaymentReviewRequestId ?? null}
+          {...(onPaymentReviewRequestHandled === undefined
+            ? {}
+            : { onOpenRequestHandled: onPaymentReviewRequestHandled })} />
       )}
       {!isOpen ? (
         <button

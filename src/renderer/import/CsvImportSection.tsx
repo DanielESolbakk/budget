@@ -12,9 +12,10 @@ import { getImportPendingMessage, ImportStageProgress, type ImportWorkflowStage 
 import { ImportAccountSelect } from "./ImportAccountSelect.js";
 import { DuplicateBulkActions } from "./DuplicateBulkActions.js";
 import { ImportReconciliationSummary } from "./ImportReconciliationSummary.js";
-import { formatCurrencyAmount as formatAmount } from "../formatCurrencyAmount.js";
+import { formatRecordedCurrencyAmount } from "../formatCurrencyAmount.js";
 import { useImportPreflight } from "./useImportPreflight.js";
 import { ImportPreflightStatus } from "./ImportPreflightStatus.js";
+import { MortgageImportReviewReminder } from "./MortgageImportReviewReminder.js";
 
 type ImportState =
   | { status: "idle" }
@@ -47,6 +48,7 @@ interface CsvImportSectionProps {
   onOpenLedger: () => void;
   onReviewUncategorized: () => void;
   onReviewImportItems: () => void;
+  onOpenLoans: (loanId?: string) => void;
 }
 
 export function CsvImportSection({
@@ -60,6 +62,7 @@ export function CsvImportSection({
   onOpenLedger,
   onReviewUncategorized,
   onReviewImportItems,
+  onOpenLoans,
 }: CsvImportSectionProps): React.JSX.Element {
   const [accounts, setAccounts] = React.useState<Account[]>([]);
   const [profiles, setProfiles] = React.useState<CsvImportProfile[]>([]);
@@ -571,6 +574,7 @@ export function CsvImportSection({
               </p>
             )}
             <ImportReconciliationSummary reconciliation={importState.reconciliation} />
+            <MortgageImportReviewReminder importJobId={importState.importJobId} onOpenLoans={onOpenLoans} />
             <p className="import-original-file-note">
               The original statement file stays in its original folder. The import saves transaction rows and a history record, not a copy of the statement.
             </p>
@@ -736,9 +740,9 @@ export function CsvImportSection({
                     </td>
                     <td data-label="Amount">
                       {row.transaction !== undefined
-                        ? formatAmount(row.transaction.amountMinor, row.transaction.currencyCode ?? "NOK")
+                        ? formatRecordedCurrencyAmount(row.transaction.amountMinor, row.transaction.currencyCode)
                         : row.pendingObservation !== undefined
-                          ? formatAmount(row.pendingObservation.amountMinor, row.pendingObservation.currencyCode ?? "NOK")
+                          ? formatRecordedCurrencyAmount(row.pendingObservation.amountMinor, row.pendingObservation.currencyCode)
                           : "Not ready"}
                     </td>
                     <td data-label="Currency">
@@ -746,7 +750,7 @@ export function CsvImportSection({
                         row.pendingObservation?.currencyCode ??
                         (row.transaction === undefined && row.pendingObservation === undefined
                           ? "Not available"
-                          : "NOK")}
+                          : "Unknown")}
                     </td>
                     <td data-label="Status and duplicate decision">
                       {row.errors.length > 0
@@ -764,7 +768,7 @@ export function CsvImportSection({
                               <details className="import-duplicate-match-details">
                                 <summary>Compare existing transaction</summary>
                                 <span className="import-duplicate-match">
-                                  Existing: {row.duplicateMatch.matchingTransaction.bookedAtIso.slice(0, 10)} · {row.duplicateMatch.matchingTransaction.merchantRaw} · {formatAmount(row.duplicateMatch.matchingTransaction.amountMinor, row.duplicateMatch.matchingTransaction.currencyCode ?? "NOK")}
+                                  Existing: {row.duplicateMatch.matchingTransaction.bookedAtIso.slice(0, 10)} · {row.duplicateMatch.matchingTransaction.merchantRaw} · {formatRecordedCurrencyAmount(row.duplicateMatch.matchingTransaction.amountMinor, row.duplicateMatch.matchingTransaction.currencyCode)}
                                 </span>
                               </details>
                               <fieldset aria-label={`Duplicate decision for row ${row.rowIndex + 1}`}>

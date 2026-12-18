@@ -138,7 +138,7 @@ function createDraft(item: ImportReviewItem, accounts: readonly Account[]): Impo
     accountId: accounts.some((account) => account.id === item.accountId)
       ? item.accountId
       : accounts[0]?.id ?? "",
-    currencyCode: fields[CSV_COLUMN_NAMES.currency] ?? accounts[0]?.currencyCode ?? "NOK",
+    currencyCode: fields[CSV_COLUMN_NAMES.currency] ?? "",
     dismissalReason: "",
     ...(source.error === undefined ? {} : { sourceEvidenceError: source.error }),
   };

@@ -80,7 +80,7 @@ Story #402 is blocked by #634 and depends on the delivered currency contract and
 
 The existing F9.2 Feature (#264) owns mortgage evidence and repayment scenarios. Its first bank-import slice is Story #539 with Unit #541, Integration #543, and Playwright #544. Later refresh, reconciliation, calculator, and reporting work remains with its separately planned Stories; household forecast consumers stay with their existing owners.
 
-Keep mortgage HTML parsing within deterministic file, character, element, and depth limits exercised by tests. These limits are input-safety guardrails, not device-performance claims. Do not add timed mortgage benchmarks or runner-profile requirements to this Story; profiling requires a separately approved task if a concrete performance problem emerges.
+Keep mortgage HTML parsing within deterministic file, character, element, and depth limits exercised by tests. These limits are input-safety guardrails, not device-performance claims. For reconciliation Story #549, run `npm run benchmark:mortgage-association` on the owner-selected Windows 11 25H2 reference PC (Intel Core i7-13700F, 32 GiB RAM) with 10,000 target-account and 11,000 household transactions. Require no more than 5 seconds for the association workflow and 512 MiB whole-process peak RSS; these reference limits are not performance guarantees for smaller devices.
 
 Retain an explicitly labeled unsupported loan-product type as partial source evidence, without deriving a repayment model from it. The additive evidence shape is included in snapshot v17, while v16 snapshots remain restorable.
 
@@ -131,7 +131,7 @@ the existing review-correction and category-management workflows.
 - Add integration coverage for import-to-ledger and review-state behavior
 - Add regression tests for duplicate and correction behavior when bugs are fixed
 - For mortgage bank evidence, test semantic HTML roles, exact validation, unknown-versus-actual fields, inert parsing, and non-destructive persistence at the Unit and Integration layers.
-- Preserve bounded parsing and cancellation through deterministic tests. Do not use timed measurements or runner profiles as acceptance gates, and make no platform-specific performance claim for this Story.
+- Preserve bounded parsing and cancellation through deterministic tests. For Story #549, use the owner-selected Windows benchmark and limits stated above; do not generalize those reference-PC thresholds into guarantees for smaller devices.
 
 ### During UI Delivery
 

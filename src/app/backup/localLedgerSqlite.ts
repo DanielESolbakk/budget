@@ -8,6 +8,7 @@ import { createAccountCoverageRepository } from "./accountCoverageRepository.js"
 import { createExchangeRateRepository } from "./exchangeRateRepository.js";
 import { createRecurringCommitmentRepository } from "./recurringCommitmentRepository.js";
 import { createMortgagePaymentDecisionRepository } from "./mortgagePaymentDecisionRepository.js";
+import { createMortgagePaymentGroupReviewRepository } from "./mortgagePaymentGroupReviewRepository.js";
 import { createReportingPreferencesRepository } from "./reportingPreferencesRepository.js";
 import { createCategoryRepository } from "./categoryRepository.js";
 import { ensureSchema } from "./ledgerSchema.js";
@@ -63,7 +64,7 @@ function defaultLocalDatabasePath(): string {
 }
 
 const LEDGER_APPLICATION_ID = 0x42554447;
-const LEDGER_GENERATION = 1;
+const LEDGER_GENERATION = 3;
 const INCOMPATIBLE_LEDGER_MESSAGE =
   "Incompatible or unsupported ledger database format. The existing file was not modified. " +
   "To start fresh, choose a different database path or move the existing file yourself.";
@@ -84,13 +85,35 @@ function assertCompatibleLedger(db: DatabaseSync): void {
   const formatTable = db.prepare(
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'ledger_format'"
   ).get();
-  if (applicationId !== LEDGER_APPLICATION_ID || generation !== LEDGER_GENERATION ||
+  if (applicationId !== LEDGER_APPLICATION_ID || (generation !== 1 && generation !== 2 && generation !== LEDGER_GENERATION) ||
       formatTable === undefined) {
     throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
   }
   const format = db.prepare("SELECT schema_hash FROM ledger_format").get();
   if (format?.schema_hash !== ledgerSchemaHash(db)) {
     throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
+  }
+}
+
+function migrateCurrencyConfirmation(db: DatabaseSync): void {
+  if (db.prepare("PRAGMA user_version").get()?.user_version === LEDGER_GENERATION) return;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    assertCompatibleLedger(db);
+    if (db.prepare("PRAGMA user_version").get()?.user_version === LEDGER_GENERATION) {
+      db.exec("COMMIT");
+      return;
+    }
+    if (db.prepare("PRAGMA user_version").get()?.user_version === 1) {
+      db.exec("ALTER TABLE transactions ADD COLUMN currency_confirmation_json TEXT");
+    }
+    db.exec("CREATE TABLE mortgage_payment_scopes (loan_id TEXT PRIMARY KEY, household_id TEXT NOT NULL, setting_json TEXT NOT NULL)");
+    db.prepare("UPDATE ledger_format SET schema_hash = ?").run(ledgerSchemaHash(db));
+    db.exec(`PRAGMA user_version = ${LEDGER_GENERATION}`);
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    throw error;
   }
 }
 
@@ -133,6 +156,7 @@ function assertExistingSnapshot(
   assertion(readLedgerSnapshot(db, {
     ...createRegistryRepository(db, fingerprinter),
     ...createMortgagePaymentDecisionRepository(db),
+    ...createMortgagePaymentGroupReviewRepository(db),
     ...createExchangeRateRepository(db),
     ...createReportingPreferencesRepository(db),
     ...createCategoryRepository(db),
@@ -429,6 +453,7 @@ export function createLocalLedgerDatabase(
     if (!isNewLedger) {
       assertCompatibleLedger(db);
       assertExistingSnapshot(db, mortgageIdentityFingerprinter, options.assertExistingSnapshot);
+      migrateCurrencyConfirmation(db);
     }
     ensureSchema(db, mortgageIdentityFingerprinter);
     if (isNewLedger) {
@@ -477,6 +502,7 @@ export function createLocalLedgerDatabase(
     getTransactionsForAccount,
     listPendingTransactionObservations,
     getTransactionById,
+    confirmTransactionCurrency,
     updateTransactionCategoryAllocations,
     queryTransactions,
     getFilteredTransactions,
@@ -546,10 +572,13 @@ export function createLocalLedgerDatabase(
     listMortgageBankLayoutMappings,
   } = createRegistryRepository(db, mortgageIdentityFingerprinter);
   const {
+    listMortgagePaymentScopes, saveMortgagePaymentScope,
     listMortgagePaymentDecisions, appendMortgagePaymentDecision,
     listMortgageHistoricalPaymentDecisions, appendMortgageHistoricalPaymentDecision,
   } =
     createMortgagePaymentDecisionRepository(db);
+  const { listMortgagePaymentGroupReviews, upsertMortgagePaymentGroupReview } =
+    createMortgagePaymentGroupReviewRepository(db);
   const {
     saveAccountStatementCoveragePeriod,
     appendAccountBalanceCheckpoint,
@@ -615,6 +644,8 @@ export function createLocalLedgerDatabase(
       listMortgageEvidenceLifecycleEvents,
       listMortgageBankLayoutMappings,
       listMortgagePaymentDecisions,
+      listMortgagePaymentGroupReviews,
+      listMortgagePaymentScopes,
       listMortgageHistoricalPaymentDecisions,
       getReportingPeriodRule,
       listCategories,
@@ -648,6 +679,8 @@ export function createLocalLedgerDatabase(
         DELETE FROM loan_change_events;
         DELETE FROM mortgage_evidence_lifecycle_events;
         DELETE FROM mortgage_payment_decisions;
+        DELETE FROM mortgage_payment_group_reviews;
+        DELETE FROM mortgage_payment_scopes;
         DELETE FROM mortgage_historical_payment_decisions;
         DELETE FROM mortgage_evidence_versions;
         DELETE FROM mortgage_bank_layout_mappings;
@@ -854,6 +887,7 @@ export function createLocalLedgerDatabase(
     getTransactionsForAccount,
     listPendingTransactionObservations,
     getTransactionById,
+    confirmTransactionCurrency,
     updateTransactionCategoryAllocations,
     saveAccountStatementCoveragePeriod,
     appendAccountBalanceCheckpoint,
@@ -891,6 +925,10 @@ export function createLocalLedgerDatabase(
     saveMortgageBankLayoutMapping,
     listMortgageBankLayoutMappings,
     listMortgagePaymentDecisions,
+    listMortgagePaymentGroupReviews,
+    upsertMortgagePaymentGroupReview,
+    listMortgagePaymentScopes,
+    saveMortgagePaymentScope,
     appendMortgagePaymentDecision,
     listMortgageHistoricalPaymentDecisions,
     appendMortgageHistoricalPaymentDecision,

@@ -47,6 +47,7 @@ export interface SpendableEstimateIncompleteReason {
     | "stale-balance"
     | "unverified-balance"
     | "missing-exchange-rate"
+    | "unknown-currency"
     | "unknown-variable-commitment"
     | "missing-reconciled-transaction"
     | "invalid-reconciled-transaction";
@@ -300,7 +301,15 @@ export function calculateSpendableUntilIncome(
     ) {
       continue;
     }
-    const currencyCode = transaction.currencyCode ?? account.currencyCode;
+    const currencyCode = transaction.currencyCode;
+    if (currencyCode === undefined) {
+      return incomplete({
+        code: "unknown-currency",
+        message: `The currency of ${transaction.merchantRaw} is unknown.`,
+        accountId: account.id,
+        dateIso,
+      });
+    }
     const amountConversion = convertAmount(
       transaction.amountMinor,
       currencyCode,
@@ -372,7 +381,15 @@ export function calculateSpendableUntilIncome(
     }
     const account = accountsById.get(pending.accountId);
     if (account === undefined) continue;
-    const currencyCode = pending.currencyCode ?? account.currencyCode;
+    const currencyCode = pending.currencyCode;
+    if (currencyCode === undefined) {
+      return incomplete({
+        code: "unknown-currency",
+        message: `The currency of pending ${pending.merchantRaw} is unknown.`,
+        accountId: account.id,
+        dateIso: pending.transactionDateIso,
+      });
+    }
     const amountConversion = convertAmount(
       pending.amountMinor,
       currencyCode,
@@ -410,6 +427,18 @@ export function calculateSpendableUntilIncome(
   }
 
   for (const commitment of input.commitments) {
+    if (
+      commitment.dueDateIso >= input.evaluatedAtIso.slice(0, 10) &&
+      commitment.dueDateIso < input.nextIncomeDateIso &&
+      commitment.paymentStatus === "currency-review"
+    ) {
+      return incomplete({
+        code: "unknown-currency",
+        message: `The currency of the linked payment for ${commitment.description} needs review.`,
+        commitmentId: commitment.commitmentId,
+        dateIso: commitment.dueDateIso,
+      });
+    }
     if (
       commitment.dueDateIso < input.evaluatedAtIso.slice(0, 10) ||
       commitment.dueDateIso >= input.nextIncomeDateIso ||

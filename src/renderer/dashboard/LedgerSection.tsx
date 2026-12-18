@@ -20,7 +20,7 @@ import type {
   TransactionCategoryEditResult,
 } from "../../shared/transactionCategoryEdit.js";
 import { useCategoryCatalog } from "../categories/CategoryCatalogContext.js";
-import { formatCurrencyAmount } from "../formatCurrencyAmount.js";
+import { formatCurrencyAmount, formatRecordedCurrencyAmount } from "../formatCurrencyAmount.js";
 import { formatMinorUnits, minorUnitsToDecimal } from "../../domain/money/minorUnits.js";
 import { TransactionCategoryEditor, type TransactionCategoryEditDraft } from "./TransactionCategoryEditor.js";
 
@@ -854,8 +854,8 @@ export function LedgerSection({ refreshKey, filterRequest, isReportCurrent, isRe
           <p>{totalCount} matching transactions · All pages</p>
           {amountFilterExclusions.transactionCount > 0 && (
             <p role="status" aria-label="Amount filter exclusions" className="currency-warning">
-              {amountFilterExclusions.transactionCount} {amountFilterExclusions.transactionCount === 1 ? "transaction excluded" : "transactions excluded"} from NOK amount filters because dated rates are missing: {amountFilterExclusions.currencies.join(", ")}.
-              {" "}These transactions could not be checked against the amount limits. Record local rates in Household &gt; Settings &gt; Exchange rates.
+              {amountFilterExclusions.transactionCount} {amountFilterExclusions.transactionCount === 1 ? "transaction excluded" : "transactions excluded"} from NOK amount filters because currency is unknown or dated rates are missing: {amountFilterExclusions.currencies.join(", ")}.
+              {" "}These transactions could not be checked against the amount limits.
             </p>
           )}
           {filterRequest !== null && filterRequest !== undefined && !reportFiltersChanged && isReportSelected && (
@@ -867,8 +867,10 @@ export function LedgerSection({ refreshKey, filterRequest, isReportCurrent, isRe
           )}
           {summary.state === "partial" && (
             <p className="currency-warning" role="status">
-              <strong>Partial NOK totals.</strong> Missing dated rates: {summary.incompleteCurrencies.join(", ")}.
-              {" "}These currencies are excluded from income, expenses and net. Record local rates in Household &gt; Settings &gt; Exchange rates.
+              <strong>Partial NOK totals.</strong>
+              {summary.unknownCurrencyTransactionCount > 0 && <> Currency is unknown for {summary.unknownCurrencyTransactionCount} transaction(s).</>}
+              {summary.incompleteCurrencies.length > 0 && <> Missing dated rates: {summary.incompleteCurrencies.join(", ")}.</>}
+              {" "}Unconvertible transactions are excluded from income, expenses and net.
             </p>
           )}
           <dl className="ledger-summary-amounts">
@@ -951,7 +953,6 @@ export function LedgerSection({ refreshKey, filterRequest, isReportCurrent, isRe
               {transactions.map((transaction) => {
                 const account = accounts.find((account) => account.id === transaction.accountId);
                 const accountName = account?.name ?? transaction.accountId;
-                const currencyCode = transaction.currencyCode ?? account?.currencyCode ?? "NOK";
                 const categoryName = transaction.categoryAllocations?.length
                   ? transaction.categoryAllocations.map((allocation) => categoryLabel(allocation.categoryId)).join(", ")
                   : transaction.categoryId === undefined ? "Uncategorized" : categoryLabel(transaction.categoryId);
@@ -971,7 +972,7 @@ export function LedgerSection({ refreshKey, filterRequest, isReportCurrent, isRe
                           )}
                         </div>
                       </td>
-                      <td className="ledger-amount">{formatCurrencyAmount(transaction.amountMinor, currencyCode)}</td>
+                      <td className="ledger-amount">{formatRecordedCurrencyAmount(transaction.amountMinor, transaction.currencyCode)}</td>
                       <td>
                         <button
                           ref={(element) => {
