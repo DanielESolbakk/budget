@@ -1222,7 +1222,7 @@ describe("mortgage reconciliation", () => {
       const correction = loans.correctChange({
         action: "void", loanId: version.loanId, targetEventId: recorded.id,
       });
-      expect(loans.listChanges(version.loanId)).toEqual([recorded, correction, preexistingChange]);
+      expect(loans.listChanges(version.loanId)).toEqual([preexistingChange, recorded, correction]);
       expect(reconciliation.previewAutomaticMatches(context).associations)
         .toContainEqual(expect.objectContaining({ transactionId: "payment-a", status: "linked" }));
       const raw = new DatabaseSync(join(directory, "ledger.sqlite"));

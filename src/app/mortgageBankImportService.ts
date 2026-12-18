@@ -2,6 +2,7 @@ import { constants as bufferConstants } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { TextDecoder } from "node:util";
+import { nextLoanHistoryTimestamp } from "./loanHistoryTimestamp.js";
 import { DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS } from "../domain/householdShareValidation.js";
 import { getEffectiveLoanChangeRecords } from "../domain/loanChangeEvents.js";
 import {
@@ -696,19 +697,6 @@ interface CompletedMortgageUndoPreview {
 
 const MORTGAGE_PREVIEW_TTL_MS = 5 * 60 * 1000;
 const MAX_MORTGAGE_PREVIEWS = 16;
-
-function getNextLifecycleEventTimestamp(
-  history: readonly { readonly recordedAtIso: string }[],
-  proposedTimestamp: string
-): string {
-  const latestRecordedAt = history.reduce(
-    (latest, event) => Math.max(latest, Date.parse(event.recordedAtIso)),
-    Number.NEGATIVE_INFINITY
-  );
-  const proposedTime = Date.parse(proposedTimestamp);
-  if (Number.isNaN(proposedTime)) throw new Error("Mortgage evidence event timestamp is invalid.");
-  return new Date(Math.max(proposedTime, latestRecordedAt + 1)).toISOString();
-}
 
 interface AcceptedMortgagePreview {
   readonly evidence: MortgageEvidenceVersion;
@@ -2153,10 +2141,7 @@ export function createMortgageBankImportService(
         versionId: versionInput.id,
         previousVersionId: lifecycleState.selectedVersionId,
         previousAcceptanceEventId: lifecycleState.activeAcceptanceEventId,
-        recordedAtIso: getNextLifecycleEventTimestamp([
-          ...lifecycleHistory,
-          ...database.listMortgageManualTermCorrections(stored.householdId, loanId),
-        ], importedAtIso),
+        recordedAtIso: nextLoanHistoryTimestamp(database, stored.householdId, loanId, importedAtIso),
         continuityDecision,
         acceptanceScope: {
           documentRoles: [...new Set(documentRoles)],
@@ -2335,10 +2320,6 @@ export function createMortgageBankImportService(
       undoPreviews.delete(previewId);
       throw new Error("Mortgage import context changed after undo preview.");
     }
-    const history = database.listMortgageEvidenceLifecycleEvents(
-      stored.preview.householdId,
-      stored.preview.loanId
-    );
     const event: MortgageEvidenceUndoEvent = {
       kind: "undo",
       id: createId(),
@@ -2347,10 +2328,9 @@ export function createMortgageBankImportService(
       targetAcceptanceEventId: stored.targetAcceptanceEventId,
       restoredVersionId: stored.preview.restoredVersionId,
       restoredAcceptanceEventId: stored.restoredAcceptanceEventId,
-      recordedAtIso: getNextLifecycleEventTimestamp([
-        ...history,
-        ...database.listMortgageManualTermCorrections(stored.preview.householdId, stored.preview.loanId),
-      ], now().toISOString()),
+      recordedAtIso: nextLoanHistoryTimestamp(
+        database, stored.preview.householdId, stored.preview.loanId, now().toISOString()
+      ),
     };
 
     try {
@@ -2423,7 +2403,6 @@ export function createMortgageBankImportService(
       throw new Error("Mortgage period changed or is not eligible for explicit reconciliation.");
     }
 
-    const history = database.listMortgageEvidenceLifecycleEvents(householdId, input.loanId);
     const event: MortgageEvidencePeriodReconciliationEvent = {
       kind: "period-reconciled",
       id: createId(),
@@ -2432,10 +2411,7 @@ export function createMortgageBankImportService(
       sourceVersionId: input.sourceVersionId,
       schedulePeriodKey: input.schedulePeriodKey,
       changeRevision: input.changeRevision,
-      recordedAtIso: getNextLifecycleEventTimestamp([
-        ...history,
-        ...database.listMortgageManualTermCorrections(householdId, input.loanId),
-      ], now().toISOString()),
+      recordedAtIso: nextLoanHistoryTimestamp(database, householdId, input.loanId, now().toISOString()),
     };
     return database.appendMortgageEvidencePeriodReconciliationEvent(
       event,
@@ -2600,10 +2576,9 @@ export function createMortgageBankImportService(
       value,
       decision: input.decision,
       sourceVersionId,
-      recordedAtIso: getNextLifecycleEventTimestamp([
-        ...current.history,
-        ...database.listMortgageEvidenceLifecycleEvents(metadata.household.id, input.loanId),
-      ], now().toISOString()),
+      recordedAtIso: nextLoanHistoryTimestamp(
+        database, metadata.household.id, input.loanId, now().toISOString()
+      ),
     };
     database.appendMortgageManualTermCorrection(correction, input.expectedRevision, () => {
       const verified = getManualTerms(input.loanId);

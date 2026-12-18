@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { nextLoanHistoryTimestamp } from "./loanHistoryTimestamp.js";
 import type { LocalLedgerDatabase } from "./backup/localLedgerSqlite.js";
 import {
   DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS,
@@ -138,7 +139,7 @@ export function createLoanRegistry(
       ...validated,
       id: createId(),
       householdId,
-      recordedAtIso: now().toISOString(),
+      recordedAtIso: nextLoanHistoryTimestamp(database, householdId, validated.loanId, now().toISOString()),
     };
     database.appendLoanChangeEvent(event);
     return event;
@@ -156,7 +157,7 @@ export function createLoanRegistry(
       id: createId(),
       loanId: validated.loanId,
       householdId,
-      recordedAtIso: now().toISOString(),
+      recordedAtIso: nextLoanHistoryTimestamp(database, householdId, validated.loanId, now().toISOString()),
     };
     const event: LoanChangeHistoryEntry = validated.action === "void"
       ? {

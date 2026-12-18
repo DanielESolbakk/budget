@@ -89,6 +89,81 @@ function getRecord(value: unknown, name: string): Record<string, unknown> {
 }
 
 describe("bounded mortgage HTML file reads", () => {
+  it("blocks undo after a later real change when the clock repeats", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-event-order-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    try {
+      const { household } = database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      database.createSourceOnlyLoanRecord({
+        id: "loan", householdId: household.id, label: "Synthetic mortgage", currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000, recordStatus: "source-only",
+      });
+      const now = () => new Date("2026-02-01T12:00:00.000Z");
+      const service = createMortgageBankImportService(database, { now });
+      const initial = service.getManualTerms("loan");
+      service.saveManualTermCorrection({
+        loanId: "loan", field: "originalPrincipalMinor", value: 10_000_000,
+        expectedRevision: initial.revision, decision: "manual",
+      });
+      const detailsPath = join(directory, "details.html");
+      writeFileSync(detailsPath, VALID_DETAILS_HTML, "utf8");
+      const preview = await service.previewFiles({
+        filePaths: [detailsPath], target: { kind: "existing", loanId: "loan" },
+        attachmentConfirmed: true,
+      });
+      service.acceptPreview(preview.previewId);
+      const change = createLoanRegistry(database, { now }).recordChange({
+        loanId: "loan", effectiveDateIso: "2026-03-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      const undo = service.previewUndo("loan");
+      expect(undo.conflicts).toContainEqual(expect.objectContaining({
+        kind: "loan-change", eventId: change.id,
+      }));
+      expect(() => service.confirmUndo(undo.previewId)).toThrow(/resolve later loan changes/i);
+
+      database.createSourceOnlyLoanRecord({
+        id: "older-change-loan", householdId: household.id, label: "Second mortgage", currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000, recordStatus: "source-only",
+      });
+      const loans = createLoanRegistry(database, { now });
+      const earlierChange = loans.recordChange({
+        loanId: "older-change-loan", effectiveDateIso: "2026-03-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      const otherDetailsPath = join(directory, "other-details.html");
+      writeFileSync(otherDetailsPath, VALID_DETAILS_HTML.replace("loan-123", "loan-456"), "utf8");
+      const laterPreview = await service.previewFiles({
+        filePaths: [otherDetailsPath], target: { kind: "existing", loanId: "older-change-loan" },
+        attachmentConfirmed: true,
+      });
+      service.acceptPreview(laterPreview.previewId, false, false, { kind: "new-baseline" });
+      expect(service.previewUndo("older-change-loan").conflicts).toEqual([]);
+      const clockMovedBackwards = createLoanRegistry(database, {
+        now: () => new Date("2026-01-31T12:00:00.000Z"),
+      });
+      const correction = clockMovedBackwards.correctChange({
+        action: "supersede", loanId: "older-change-loan", targetEventId: earlierChange.id,
+        effectiveDateIso: "2026-03-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 550 },
+      });
+      expect(service.previewUndo("older-change-loan").conflicts).toContainEqual(
+        expect.objectContaining({ kind: "loan-change", eventId: correction.id })
+      );
+      clockMovedBackwards.correctChange({
+        action: "void", loanId: "older-change-loan", targetEventId: correction.id,
+      });
+      expect(service.previewUndo("older-change-loan").conflicts).toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("preserves explicit manual term corrections across bank refresh, undo and backup", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-manual-correction-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
