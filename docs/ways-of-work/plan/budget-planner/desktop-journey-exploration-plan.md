@@ -1,4 +1,4 @@
-# Local desktop journey exploration
+# VM-isolated desktop journey exploration
 
 ## Product requirement
 
@@ -13,18 +13,41 @@ selects a synthetic CSV through the native Windows file dialog, reviews and
 confirms the import, and opens the ledger. The user goal is fixed; the agent
 chooses and evaluates each interaction rather than replaying a fixed script.
 
+## VM execution boundary
+
+- Provision a dedicated interactive Windows VM manually. Run the project,
+  Copilot agent and MCP server inside the guest; the server uses local stdio
+  and does not expose a host-to-guest network or MCP bridge.
+- Keep the guest free of real financial data. Disable host-shared folders,
+  drives, clipboard, drag-and-drop and enhanced-session file transfer before
+  acceptance runs. Install or update tools and copy the sanitized project
+  checkout into the guest as explicit setup steps.
+- Start each journey with a fresh run-owned database, Electron profile and
+  synthetic input copy. Retain evidence only in the guest by default; transfer
+  a report or screenshot to the host only after explicit user approval.
+- Reset the VM to its clean snapshot after a run when the user requests it.
+  VM lifecycle and snapshot automation are not part of this Story.
+- A VM isolates host focus and shared files only when its integration settings
+  are correctly configured. It does not prove resistance to hypervisor escape,
+  and guest process/window checks remain required. If Windows refuses to focus
+  the verified Budget window or its owned dialog, stop and report the blocker;
+  never direct input to the host as a fallback.
+
 ## Technical breakdown
 
-- Provide a local MCP server with a versioned, narrow interface for launching
-  and closing a run, inspecting a screen, acting on a current control, waiting
-  for changes, and reporting state. No arbitrary shell, renderer evaluation, or
-  desktop-wide input is exposed through that interface.
+- Provide an in-guest local MCP server with a versioned, narrow interface for
+  launching and closing a run, inspecting a screen, acting on a current
+  control, waiting for changes, focusing the verified Budget window, and
+  reporting state. Use local stdio; expose no arbitrary shell, renderer
+  evaluation, host desktop control, or host-to-guest network bridge.
 - Reuse Playwright Electron for the renderer and Windows UI Automation for
-  native dialogs where their capabilities are verified. The server owns the
-  session across calls and connects each action to the launched instance.
+  native dialogs where their capabilities are verified. The server runs inside
+  the VM, owns the session across calls, and connects each action to the
+  launched instance.
 - Use a fresh run directory, an explicit `BUDGET_DB_PATH`, an isolated Electron
   user-data directory, production-like settings, and approved synthetic input
-  copies. Test-dialog overrides must not be used for native-dialog evidence.
+  copies inside the guest. Test-dialog overrides must not be used for
+  native-dialog evidence.
 - Validate the current process, window, dialog ownership, element identity and
   freshness, and applicable file paths before actions. Stop on uncertainty,
   unexpected windows, disconnection, or an unknown action outcome. Do not retry
@@ -33,27 +56,31 @@ chooses and evaluates each interaction rather than replaying a fixed script.
   import, editing, export, backup, restore, and deletion of run-owned data, do
   not need separate approvals. Actions outside the run, real-data access, and
   external sharing require explicit approval. Do not expose unrestricted
-  access to other Windows applications or unrelated files.
-- These checks are safeguards, not a hard sandbox. Shared-desktop focus and
-  same-user process races remain possible; use an isolated Windows account
-  or VM when a stronger boundary is needed. The tool must not elevate.
+  access to other guest applications, host applications, or unrelated files.
+- The VM is the host-desktop boundary; process, window and path checks are
+  additional safeguards inside the guest, not a replacement for correct VM
+  configuration. The tool must not elevate or fall back to host input.
 - Capture only approved synthetic screens and bounded observations. Keep
-  artifacts local and out of version control; disable telemetry and automatic
-  upload. Local MCP transport does not make an external model local. Before
-  sending synthetic observations to an external model, obtain explicit approval
-  for that destination. Do not send real financial data or screenshots
-  containing it to external services.
+  artifacts local to the guest and out of version control; disable telemetry
+  and automatic upload. The agent may use an external model only after explicit
+  approval of the destination and synthetic-only output. Do not send real
+  financial data or screenshots containing it to external services.
+- The VM adds setup, Windows licensing where applicable, disk and memory use,
+  tool updates, and project-checkout maintenance. It avoids host focus changes
+  and reduces shared-desktop interference, but does not make subjective UX
+  judgments or automatically provision/recover the VM.
 
 ## Implementation plan
 
 1. Establish the Story and concrete unit and integration Test plans before
    implementation. Keep the product change and test-only work separate.
-2. Implement and test run isolation and the bounded MCP interface, then the
-   renderer and native-dialog adapters. Preserve the existing application and
-   Playwright tests.
-3. Perform the first journey on a visible Windows desktop with synthetic data.
-   Record each observed screen and outcome, including a cancellation or
-   validation state; distinguish native dialogs from simulated selection.
+2. Implement and test run isolation and the bounded in-guest MCP interface,
+   then the renderer and native-dialog adapters. Preserve the existing
+   application and Playwright tests.
+3. Perform the first journey on the VM's visible interactive Windows desktop
+   with synthetic data. Record each observed screen and outcome, including a
+   cancellation or validation state; distinguish native dialogs from simulated
+   selection and report any focus or ownership blocker.
 4. Add reusable agent guidance requiring visual journey inspection and honest
    findings. Reuse Impeccable when selected; do not modify its generated
    artifacts or treat automated checks as human usability evidence.
@@ -63,23 +90,26 @@ chooses and evaluates each interaction rather than replaying a fixed script.
 
 ## Acceptance criteria
 
-- AC-1: A new run launches the actual desktop app with a distinct synthetic
-  database and profile, without seeding through a dialog selection hook.
+- AC-1: A new run in the dedicated Windows VM launches the actual desktop app
+  with a distinct synthetic database and profile, without seeding through a
+  dialog selection hook.
 - AC-2: An agent can observe, select an action, perform it and inspect a fresh
-  result through separate MCP calls, including a verified owned native file
-  dialog. Stale or ambiguous targets and unexpected dialogs stop the run.
+  result through separate in-guest MCP calls, including a verified owned native
+  file dialog. Stale or ambiguous targets, unexpected dialogs and host-control
+  attempts stop the run.
 - AC-3: The approved first journey reaches import preview, confirmation,
   receipt and ledger with synthetic data. Report cancellation or validation
   behavior separately and state any unverified requirement.
-- AC-4: Normal actions remain available within the synthetic run; outside
-  windows, unapproved files and unrelated databases are rejected. The report
-  states the limits of these safeguards on a shared Windows desktop.
+- AC-4: Normal actions remain available within the synthetic run; foreign guest
+  windows, unapproved files and unrelated databases are rejected. VM setup
+  disables host shares and clipboard integration; the report distinguishes
+  that environment boundary from the tool's own checks.
 - AC-5: A review identifies specific visual and interaction strengths or
   findings from inspected screenshots and describes observed user impact.
   Evidence distinguishes observation from automated tests and human judgment.
-- AC-6: Local-only defaults, artifact handling, privacy constraints, and setup
-  are documented. No transaction content, screenshots or telemetry leave the
-  machine by default.
+- AC-6: Guest setup, local-only artifact handling and privacy constraints are
+  documented. No transaction content, screenshots or telemetry leave the VM
+  by default; transferring evidence requires explicit approval.
 
 ## Test strategy
 
@@ -88,20 +118,23 @@ chooses and evaluates each interaction rather than replaying a fixed script.
 - Integration: exercise the MCP session lifecycle, isolated profile and
   database, errors, cleanup, and policy rejections against synthetic fixtures.
   Verify that no inherited dialog override silently replaces native selection.
-- Windows desktop acceptance: observe the real app and owned file chooser using
-  synthetic data, including cancellation and an unexpected-dialog stop.
-  Verify actual window ownership and behavior on the target Windows version;
-  automation cannot prove a shared desktop is a security boundary.
+- Windows VM acceptance: run the agent, MCP server and app in the same
+  dedicated interactive guest; observe the real app and owned file chooser
+  using synthetic data, including cancellation and an unexpected-dialog stop.
+  Verify actual window ownership, no host-sharing configuration, and behavior
+  on the target Windows version. Stop if the verified guest window cannot be
+  focused; do not switch to host control.
 - Playwright: #681 validates the native-dialog adapter against real Windows
-  controls through the MCP server. Its fixed functional checks do not replace
-  the independently explored journey or the agent's visual review.
+  controls through the in-guest MCP server. Its fixed functional checks do not
+  replace the independently explored journey or the agent's visual review.
 - Existing Playwright, integration and no-network suites remain unchanged and
   continue to own product behavior. This tooling does not introduce a new
   product renderer feature; existing Playwright tests are not a substitute for
   native-dialog exploration. No screenshot or pixel-comparison assertions are
   added to the Playwright suite.
 - Human comprehension, screen-reader use, visual judgment by a person, rare
-  failures, and financial correctness require separate evidence.
+  failures, hypervisor security and financial correctness require separate
+  evidence.
 
 ## Project plan and issue checklist
 
