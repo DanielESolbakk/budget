@@ -41,6 +41,8 @@ manually entered valuations, and calculated forecasts.
 - Mortgage repayment scenarios and local Rogaland bank-evidence import, beginning with F9.2 (#264), Story #539, and Tests #541, #543, and #544
 - Local backup and export
 - F1.3 native-currency precision across financial workflows with clean-slate storage
+- F1.5 project-scoped planning-validation agent tooling; see Feature #683,
+  Story #684, and Tests #685-#686
 - Activity automation, beginning with a local category catalog and create,
   rename, and safe merge workflows; see [Activity automation plan](activity-automation-plan.md).
 
@@ -82,6 +84,10 @@ graph TD
     A[Epic: Foundations and LLM Delivery Scaffolding] --> A1[Feature: Planning and Governance Artifacts]
     A --> A2[Feature: Core Architecture Decisions]
     A --> A3[Feature F1.3: Native currency precision foundation]
+    A --> A5[Feature F1.5: Planning-validation agent tooling]
+    A5 --> A51[Story: MCP workflow dispatch #684]
+    A51 --> A511[Unit Test #685]
+    A51 --> A512[Integration Test #686]
 
     B[Epic: Transaction Ingestion and Normalization] --> B1[Feature: Text, CSV, and PDF Import]
     B --> B2[Feature: Import Review and Correction]
@@ -112,6 +118,7 @@ graph TD
 - Feature: Planning and governance artifacts
 - Feature: ADR, glossary, and repo conventions
 - Feature F1.3: Native currency precision foundation
+- Feature F1.5: Planning-validation agent tooling (#683)
 - Enabler: CI, PR template, and ruleset alignment
 - Test: Governance validation and doc lint coverage
 

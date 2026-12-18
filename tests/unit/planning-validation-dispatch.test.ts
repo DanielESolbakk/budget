@@ -5,7 +5,8 @@ describe("planning validation dispatch", () => {
   it("sends the selected issues to the repository's planning workflow", async () => {
     const request = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
 
-    await dispatchPlanningValidation([677, 678], "synthetic-token", request);
+    await expect(dispatchPlanningValidation([677, 678], "synthetic-token", request))
+      .resolves.toEqual({ runId: null });
 
     expect(request).toHaveBeenCalledExactlyOnceWith(
       "https://api.github.com/repos/DanielESolbakk/budget/actions/workflows/planning-validation.yml/dispatches",
@@ -24,6 +25,7 @@ describe("planning validation dispatch", () => {
     const request = vi.fn<typeof fetch>();
 
     await expect(dispatchPlanningValidation([1, 0], "synthetic-token", request)).rejects.toThrow();
+    await expect(dispatchPlanningValidation([], "synthetic-token", request)).rejects.toThrow();
     expect(request).not.toHaveBeenCalled();
   });
 

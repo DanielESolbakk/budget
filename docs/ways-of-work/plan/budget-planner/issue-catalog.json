@@ -32,6 +32,30 @@
       "parentKeys": ["E1"]
     },
     {
+      "key": "F1.5",
+      "type": "feature",
+      "title": "Dispatch planning validation through project agent tools",
+      "parentKeys": ["E1"]
+    },
+    {
+      "key": "S1.5.1",
+      "type": "story",
+      "title": "Start planning validation from a project-scoped MCP tool",
+      "parentKeys": ["F1.5"]
+    },
+    {
+      "key": "T1.5.1.1",
+      "type": "test",
+      "title": "Verify planning-validation dispatch policy and failures",
+      "parentKeys": ["S1.5.1"]
+    },
+    {
+      "key": "T1.5.1.2",
+      "type": "test",
+      "title": "Verify planning-validation MCP protocol and startup",
+      "parentKeys": ["S1.5.1"]
+    },
+    {
       "key": "EN1.1",
       "type": "enabler",
       "title": "CI, PR template, and ruleset maintenance",
