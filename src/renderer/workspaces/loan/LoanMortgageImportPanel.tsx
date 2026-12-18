@@ -268,7 +268,7 @@ function attachmentMessage(
     return "Loan attachment has not been confirmed.";
   }
   if (attachment.status === "identity-check-unavailable") return null;
-  return "Loan attachment cannot be verified because the identifiers conflict.";
+  return "Loan attachment cannot be verified because the identity or currency conflicts.";
 }
 
 function sourcePageIdentityMessage(
@@ -949,6 +949,7 @@ export function LoanMortgageImportPanel({
     try {
       const result = await window.budgetApi.mortgageImport.confirmUndo(undoPreview.previewId);
       onMortgageDataChanged();
+      setStatus(null);
       setUndoPreview(null);
       setLocallyUndoneVersionId(undoPreview.selectedVersionId);
       setUndoStatus(
@@ -1363,10 +1364,23 @@ export function LoanMortgageImportPanel({
     scheduleMappingCandidateKey(candidate) === selectedMappingCandidateKey
   ) ?? mappingCandidates[0];
   const targetName = isNewSourceOnlyTarget ? "this new loan" : loanLabel ?? "this loan";
+  const hasBlockingSourceConflict = preview?.reviewState === "identity-conflict" ||
+    preview?.reviewState === "source-date-conflict";
   const requiredReviewSteps: {
     readonly message: string;
     readonly target: "continuity" | "actions";
   }[] = [];
+  if (preview?.reviewState === "identity-conflict") {
+    requiredReviewSteps.push({
+      message: "Cancel this review. Choose files for the selected loan, or select a different loan before importing.",
+      target: "actions",
+    });
+  } else if (preview?.reviewState === "source-date-conflict") {
+    requiredReviewSteps.push({
+      message: "Cancel this review, then choose files with matching source dates.",
+      target: "actions",
+    });
+  }
   if (preview?.reviewState === "unsupported" && mappingCandidates.length > 0) {
     requiredReviewSteps.push({
       message: "Next: map the repayment schedule columns.",
@@ -1394,13 +1408,13 @@ export function LoanMortgageImportPanel({
       target: "actions",
     });
   }
-  if (hasTermDifferences && !acknowledgeTermDifferences) {
+  if (!hasBlockingSourceConflict && hasTermDifferences && !acknowledgeTermDifferences) {
     requiredReviewSteps.push({
       message: "Next: review and acknowledge differences from saved loan terms.",
       target: "actions",
     });
   }
-  if (preview?.continuityDecisionRequired && continuityDecision === null) {
+  if (!hasBlockingSourceConflict && preview?.continuityDecisionRequired && continuityDecision === null) {
     requiredReviewSteps.push({
       message: "Next: complete the evidence continuity decision.",
       target: "continuity",
@@ -1456,7 +1470,7 @@ export function LoanMortgageImportPanel({
   const missingPeriodCount = countRefreshPeriods("Missing future coverage");
   const uncertainAnnualCount = countRefreshPeriods("Annual coverage unknown");
   const precisionChangeCount = countRefreshPeriods("Schedule precision changed");
-  const refreshSummary = preview?.refreshComparison == null
+  const refreshSummary = hasBlockingSourceConflict || preview?.refreshComparison == null
     ? null
     : refreshRows.length === 0
       ? "No comparable schedule periods are available."
@@ -1980,7 +1994,17 @@ export function LoanMortgageImportPanel({
                     {nextReviewAction}
                   </p>
                 )}
-                {activeEvidence?.sourceAsOfDateIso != null &&
+                {hasBlockingSourceConflict && (
+                  <button
+                    className="action-secondary"
+                    disabled={isWorking}
+                    onClick={() => void cancelImport()}
+                    type="button"
+                  >
+                    Cancel review and return to file selection
+                  </button>
+                )}
+                {!hasBlockingSourceConflict && activeEvidence?.sourceAsOfDateIso != null &&
                   (preview.sourceAsOfDateIso === null ||
                     preview.sourceAsOfDateIso < activeEvidence.sourceAsOfDateIso) && (
                   <p className="loan-mortgage-import-note">
@@ -2273,7 +2297,11 @@ export function LoanMortgageImportPanel({
                   aria-label="Mortgage refresh comparison"
                 >
                   <h6>Mortgage refresh comparison</h6>
-                  <p role="status">{mortgageRefreshMessage(preview.refreshComparison)}</p>
+                  <p role="status">
+                    {hasBlockingSourceConflict
+                      ? "Comparison is unavailable until the source conflict is resolved."
+                      : mortgageRefreshMessage(preview.refreshComparison)}
+                  </p>
                   {preview.refreshComparison.detailChanges !== undefined && (
                     <ul>
                       {preview.refreshComparison.detailChanges.map((change) => {
@@ -2324,7 +2352,7 @@ export function LoanMortgageImportPanel({
                       />
                     </details>
                   )}
-                  {refreshRows.length === 0 && (
+                  {!hasBlockingSourceConflict && refreshRows.length === 0 && (
                     <p className="loan-mortgage-import-note">
                       No comparable schedule periods were found.
                     </p>
@@ -2335,6 +2363,7 @@ export function LoanMortgageImportPanel({
                 <fieldset
                   id={`mortgage-continuity-decision-${preview.previewId}`}
                   className="loan-mortgage-continuity-decision"
+                  disabled={isWorking || hasBlockingSourceConflict}
                 >
                   <legend>Evidence continuity decision</legend>
                   <label>
@@ -2424,16 +2453,18 @@ export function LoanMortgageImportPanel({
                       </select>
                     </div>
                   )}
-                  {availableRelatedLoans.length === 0 && (
+                  {!hasBlockingSourceConflict && availableRelatedLoans.length === 0 && (
                     <p className="loan-mortgage-import-note">
                       To choose replacement or additional borrowing, first add the other loan.
                     </p>
                   )}
-                  <p className="loan-mortgage-import-note">
-                    This decision is recorded with the evidence; it does not rewrite loan terms
-                    or delete prior versions.
-                  </p>
-                  {preview.refreshComparison?.status !== "comparable" && (
+                  {!hasBlockingSourceConflict && (
+                    <p className="loan-mortgage-import-note">
+                      This decision is recorded with the evidence; it does not rewrite loan terms
+                      or delete prior versions.
+                    </p>
+                  )}
+                  {!hasBlockingSourceConflict && preview.refreshComparison?.status !== "comparable" && (
                     <p className="loan-mortgage-import-note">
                       Comparable overlap is unavailable. Start a new evidence baseline instead
                       of treating this as a same-loan refresh.

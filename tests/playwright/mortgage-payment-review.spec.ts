@@ -134,6 +134,18 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(loanObligation).toContainText("Planned principal");
   await expect(loanObligation).toContainText("Planned interest");
   await expect(loanObligation).toContainText("Planned fee");
+  const obligationWidths = await loanObligation.evaluate((item) => {
+    const value = item.querySelector(".mortgage-cash-event-values");
+    if (value === null) throw new Error("Expected the mortgage obligation amounts.");
+    return {
+      row: item.getBoundingClientRect().width,
+      amounts: value.getBoundingClientRect().width,
+    };
+  });
+  expect(obligationWidths.amounts).toBeGreaterThanOrEqual(obligationWidths.row * 0.9);
+  expect(await window.evaluate(() =>
+    document.documentElement.scrollWidth <= document.documentElement.clientWidth
+  )).toBe(true);
   await review.getByRole("button", { name: "Reject payment proposal", exact: true }).click();
   await expect(review.getByRole("status")).toContainText("Payment proposal rejected.");
   await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);

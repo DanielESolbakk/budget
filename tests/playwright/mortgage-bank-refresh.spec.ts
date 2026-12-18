@@ -215,8 +215,11 @@ test("refresh preview compares changed periods and requires an explicit continui
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 1/ })).toBeVisible();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toBeVisible();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toContainText("Currently selected evidence");
+  await expect(history).toContainText("Evidence version 2 saved.");
   await history.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
   await history.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
+  await expect(history).toContainText("The previous mortgage evidence version is active again.");
+  await expect(history).not.toContainText("Evidence version 2 saved.");
   await window.reload();
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Refresh mortgage");
@@ -580,10 +583,75 @@ test("refresh blocks a different loan part without allowing a same-loan decision
     name: "Same loan refresh",
     exact: true,
   })).toBeDisabled();
+  await expect(preview.getByRole("radio", {
+    name: "Start a new evidence baseline",
+    exact: true,
+  })).toBeDisabled();
+  await expect(preview).not.toContainText("Start a new evidence baseline instead");
+  await expect(preview).not.toContainText("No comparable schedule periods");
+  await expect(preview).toContainText("Comparison is unavailable until the source conflict is resolved.");
+  await expect(preview).toContainText("Choose files for the selected loan");
   await expect(preview.getByRole("button", {
     name: "Accept mortgage evidence",
     exact: true,
   })).toBeDisabled();
+  const chooseDifferentFiles = preview.getByRole("region", {
+    name: "Mortgage evidence review summary",
+    exact: true,
+  }).getByRole("button", {
+    name: "Cancel review and return to file selection",
+    exact: true,
+  });
+  await expect(chooseDifferentFiles).toBeVisible();
+  await chooseDifferentFiles.click();
+  await expect(preview).toBeHidden();
+  await expect(panel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  })).toBeVisible();
+});
+
+test("currency conflict does not claim matching loan identifiers conflict", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Currency conflict mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const files = [
+    "rogaland-2026-11-mortgage-details-dated.html",
+    "rogaland-2026-11-mortgage-schedule.html",
+  ].map((name) => {
+    const path = join(dirname(databasePath), `euro-${name}`);
+    writeFileSync(path, readFileSync(join(fixtures, name), "utf8").replace("<dd>NOK</dd>", "<dd>EUR</dd>"));
+    return path;
+  });
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, files);
+  const loan = loans.loan("Currency conflict mortgage");
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  await loan.getByRole("region", {
+    name: "Mortgage evidence import for Currency conflict mortgage",
+  }).getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = loan.getByRole("region", {
+    name: "Mortgage evidence preview for Currency conflict mortgage",
+  });
+  await expect(preview).toContainText("identity or currency conflicts");
+  await expect(preview).not.toContainText("identifiers conflict");
+  await expect(preview.getByRole("button", { name: "Accept mortgage evidence", exact: true })).toBeDisabled();
 });
 
 test("accepting evidence for another loan keeps the first loan's evidence active", async ({
@@ -798,6 +866,14 @@ test("contradictory paired source dates cannot replace accepted evidence", async
   await expect(preview).toContainText(
     "Source dates conflict. Review the conflicting dates before accepting evidence."
   );
+  await expect(preview).not.toContainText("No comparable schedule periods");
+  await expect(preview).not.toContainText("a source date is missing");
+  await expect(preview).toContainText("Comparison is unavailable until the source conflict is resolved.");
+  await expect(preview.getByRole("radio", {
+    name: "Start a new evidence baseline",
+    exact: true,
+  })).toBeDisabled();
+  await expect(preview).not.toContainText("This evidence will be saved separately");
   await expect(preview.getByRole("button", {
     name: "Accept mortgage evidence",
     exact: true,
