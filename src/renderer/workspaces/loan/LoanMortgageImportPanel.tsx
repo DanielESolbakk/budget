@@ -2170,7 +2170,14 @@ export function LoanMortgageImportPanel({
               <details
                 className="loan-mortgage-source-review"
                 aria-label="Source details and checks"
-                open={!isNewSourceOnlyTarget}
+                open={!isNewSourceOnlyTarget && !(
+                  preview.refreshComparison !== null &&
+                  ["schedule-checks-passed", "details-checks-passed", "paired-schedule-checks-passed"]
+                    .includes(preview.reviewState) &&
+                  preview.excludedSchedulePeriodKeys.length === 0 &&
+                  preview.missingSchedulePeriodKeys.length === 0 &&
+                  preview.unidentifiedScheduleRowCount === 0
+                )}
               >
                 <summary role="button">View source details and checks</summary>
                 {isNewSourceOnlyTarget && (
@@ -2416,6 +2423,11 @@ export function LoanMortgageImportPanel({
                         ))}
                       </select>
                     </div>
+                  )}
+                  {availableRelatedLoans.length === 0 && (
+                    <p className="loan-mortgage-import-note">
+                      To choose replacement or additional borrowing, first add the other loan.
+                    </p>
                   )}
                   <p className="loan-mortgage-import-note">
                     This decision is recorded with the evidence; it does not rewrite loan terms

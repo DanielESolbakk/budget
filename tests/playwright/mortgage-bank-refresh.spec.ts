@@ -170,6 +170,11 @@ test("refresh preview compares changed periods and requires an explicit continui
     name: "Mortgage refresh comparison",
     exact: true,
   });
+  const sourceDetails = refreshPreview.getByLabel("Source details and checks", { exact: true });
+  await expect(sourceDetails).not.toHaveAttribute("open");
+  await sourceDetails.getByText("View source details and checks", { exact: true }).click();
+  await expect(sourceDetails.getByText("Schedule consistency: valid.")).toBeVisible();
+  await sourceDetails.getByText("View source details and checks", { exact: true }).click();
   const changeComparisonLink = reviewSummary.getByRole("link", {
     name: "Jump to change comparison",
     exact: true,
@@ -192,6 +197,11 @@ test("refresh preview compares changed periods and requires an explicit continui
     name: "Accept mortgage evidence",
     exact: true,
   });
+  await expect(refreshPreview.getByRole("radio", { name: "Replacement loan", exact: true })).toBeDisabled();
+  await expect(refreshPreview.getByText(
+    "To choose replacement or additional borrowing, first add the other loan.",
+    { exact: true }
+  )).toBeVisible();
   await expect(acceptButton).toBeDisabled();
   await refreshPreview.getByRole("radio", {
     name: "Same loan refresh",
@@ -221,6 +231,7 @@ test("rolling schedule coverage is not presented as changed payments", async ({
   electronApp,
   window,
 }) => {
+  await window.setViewportSize({ width: 390, height: 844 });
   await window.clock.install({ time: new Date("2026-12-21T12:00:00.000Z") });
   await appShell.openWorkspace("Loans");
   const loans = new LoanRegistryPage(window);
@@ -275,6 +286,11 @@ test("rolling schedule coverage is not presented as changed payments", async ({
   await expect(summary).toContainText("1 expired past period");
   const comparison = preview.getByRole("region", { name: "Mortgage refresh comparison", exact: true });
   await expect(comparison.getByRole("row", { name: /2027-01 Added future coverage/ })).toBeVisible();
+  const periods = comparison.getByRole("region", { name: "Mortgage refresh periods", exact: true });
+  await expect(periods).toContainText("The new schedule extends beyond the previous evidence.");
+  await expect.poll(() => periods.evaluate((element) =>
+    element.scrollWidth - element.clientWidth
+  )).toBeLessThanOrEqual(1);
   const expiredRow = comparison.getByRole("row", { name: /2026-11 Expired past window/, includeHidden: true });
   await expect(expiredRow).toBeHidden();
   await comparison.getByText("Show 1 expired past period", { exact: true }).click();
