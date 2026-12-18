@@ -972,6 +972,64 @@ test("reviews saved bank pages together while keeping unverifiable periods out o
   expect(accepted).toMatchObject([{
     monthlyObligationIdentities: [{ year: 2026, month: 12 }],
   }]);
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  const loan = new LoanRegistryPage(window).loan("Saved bank mortgage");
+  await expect(loan).toContainText("Incomplete");
+  await expect(loan).toContainText("No balance recorded");
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const paymentReview = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await paymentReview.getByLabel("Payment account").selectOption({ label: "Brukskonto" });
+  await paymentReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(paymentReview).toContainText("Currency is unknown for a bank period or an account transaction.");
+  await expect(paymentReview).toContainText("No payment proposals are available.");
+});
+
+test("retains only the verified mortgage period after a partial import and reload", async ({
+  appShell, electronApp, window,
+}, testInfo) => {
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const identity = "<dl><dt>Utskriftsdato</dt><dd>21.11.2026</dd><dt>Lånenummer</dt><dd>loan-123</dd><dt>Lånevaluta</dt><dd>NOK</dd></dl>";
+  const paths = [
+    "rogaland-2026-11-mortgage-details-rate-card.html",
+    "rogaland-2026-11-mortgage-schedule-bank-layout.html",
+  ].map((file) => {
+    const path = testInfo.outputPath(file);
+    writeFileSync(path, readFileSync(join(fixtures, file), "utf8").replace("</body>", `${identity}</body>`));
+    return path;
+  });
+  await electronApp.evaluate((_, selectedPaths: string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, paths);
+  await appShell.openWorkspace("Loans");
+  await window.getByRole("button", { name: "Import loan from file", exact: true }).click();
+  const panel = window.getByRole("region", { name: "Import loan from file", exact: true });
+  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await panel.getByLabel("Loan label", { exact: true }).fill("Partial mortgage");
+  await panel.getByLabel("Currency code", { exact: true }).fill("NOK");
+  await panel.getByRole("button", { name: "Review imported loan", exact: true }).click();
+  const preview = window.getByRole("region", { name: "Mortgage evidence preview for Partial mortgage", exact: true });
+  await preview.getByRole("button", { name: "Confirm files for Partial mortgage", exact: true }).click();
+  await preview.getByRole("checkbox", {
+    name: "Import only the verified figures; leave the rest unknown.", exact: true,
+  }).check();
+  await preview.getByRole("button", { name: "Import loan", exact: true }).click();
+  await expect(preview).toBeHidden();
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  const loan = new LoanRegistryPage(window).loan("Partial mortgage");
+  await expect(loan).toContainText("Incomplete");
+  await expect(loan).toContainText("No balance recorded");
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const paymentReview = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await paymentReview.getByLabel("Payment account").selectOption({ label: "Brukskonto" });
+  await paymentReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  const obligations = paymentReview.getByRole("region", { name: "Mortgage obligations review" });
+  await expect(obligations).toContainText("Bank period 2026-12");
+  await expect(obligations).toContainText("Scheduled 1");
+  await expect(obligations).not.toContainText("Bank period 2026-11");
+  await expect(paymentReview).toContainText("The bank did not supply an exact due date");
 });
 
 test("canceling a mortgage preview does not persist evidence or change the loan", async ({
