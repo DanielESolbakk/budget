@@ -550,7 +550,11 @@ describe("mortgage bank refresh recovery", () => {
           accountCheckpoints: 1,
         },
       });
-      service.confirmUndo(undo.previewId);
+      expect(service.listEvidenceSummaries()).toMatchObject([{ id: accepted.id, isActive: true }]);
+      expect(database.loadLedgerSnapshotData().transactions).toEqual([bookedTransaction]);
+      const freshUndo = service.previewUndo(accepted.loanId);
+      const undoEvent = service.confirmUndo(freshUndo.previewId);
+      expect(service.confirmUndo(freshUndo.previewId)).toEqual(undoEvent);
 
       expect(database.listSourceOnlyLoanRecords(household.id)).toMatchObject([{
         id: accepted.loanId,

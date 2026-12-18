@@ -1026,6 +1026,7 @@ test("retains only the verified mortgage period after a partial import and reloa
   await paymentReview.getByLabel("Payment account").selectOption({ label: "Brukskonto" });
   await paymentReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
   const obligations = paymentReview.getByRole("region", { name: "Mortgage obligations review" });
+  await expect(obligations.getByRole("listitem")).toHaveCount(1);
   await expect(obligations).toContainText("Bank period 2026-12");
   await expect(obligations).toContainText("Scheduled 1");
   await expect(obligations).not.toContainText("Bank period 2026-11");
