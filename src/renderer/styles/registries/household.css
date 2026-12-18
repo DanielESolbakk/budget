@@ -597,6 +597,8 @@
 
 .household-workspace .loan-mortgage-import-review-link:focus-visible,
 .household-workspace .loan-mortgage-import-note[role="status"]:focus,
+.household-workspace .loan-mortgage-evidence-undo > [role="status"]:focus,
+.household-workspace .loan-mortgage-evidence-undo > [role="alert"]:focus,
 .household-workspace .loan-mortgage-layout-mapping:focus,
 .household-workspace .loan-mortgage-mapping-sample:focus-visible,
 .household-workspace .loan-mortgage-import-actions:focus {

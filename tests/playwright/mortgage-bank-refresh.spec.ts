@@ -1044,11 +1044,17 @@ test("confirming the last affected period leaves the result visible", async ({
   const review = evidence.getByRole("region", { name: "Mortgage periods needing reconciliation", exact: true });
   await review.getByRole("button", { name: "Confirm reviewed period 2026-11", exact: true }).click();
   await expect(review).toContainText("Bank period 2026-12 needs review");
-  await review.getByRole("button", { name: "Confirm reviewed period 2026-12", exact: true }).click();
+  const confirmLast = review.getByRole("button", { name: "Confirm reviewed period 2026-12", exact: true });
+  await confirmLast.focus();
+  await window.keyboard.press("Enter");
   await expect(review).toHaveCount(0);
-  await expect(evidence.getByRole("status")).toContainText(
+  const status = evidence.getByRole("status");
+  await expect(status).toContainText(
     "Bank period 2026-12 is available for payment review. No payment was confirmed."
   );
+  await expect(status).toBeFocused();
+  await window.keyboard.press("Tab");
+  await expect(evidence.getByRole("button", { name: "Review mortgage evidence undo", exact: true })).toBeFocused();
   await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
   await change.getByLabel("Effective date", { exact: true }).fill("2026-12-10");
   await change.getByLabel("Change type", { exact: true }).selectOption("rate-change");
@@ -1056,6 +1062,70 @@ test("confirming the last affected period leaves the result visible", async ({
   await change.getByRole("button", { name: "Save loan change", exact: true }).click();
   await expect(review).toContainText("Bank period 2026-12 needs review");
   await expect(evidence.getByRole("status")).toHaveCount(0);
+});
+
+test("a stale period confirmation keeps keyboard focus on the error", async ({
+  appShell, electronApp, window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  const label = "Stale period mortgage";
+  await loans.addLoan({
+    label, principal: "100000", annualInterestRate: "5", termYears: "25",
+    paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, [
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ]);
+  const loan = loans.loan(label);
+  const changes = loan.getByRole("region", { name: `Real-world loan changes for ${label}`, exact: true });
+  await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  const change = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
+  await change.getByLabel("Effective date", { exact: true }).fill("2026-11-15");
+  await change.getByLabel("Change type", { exact: true }).selectOption("rate-change");
+  await change.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await change.getByRole("button", { name: "Save loan change", exact: true }).click();
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  await loan.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = loan.getByRole("region", { name: `Mortgage evidence preview for ${label}`, exact: true });
+  await preview.getByRole("button", { name: `Confirm attachment to ${label}`, exact: true }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+  const evidence = loan.getByRole("region", { name: `Mortgage evidence for ${label}`, exact: true });
+  const confirm = evidence.getByRole("button", { name: "Confirm reviewed period 2026-11", exact: true });
+  await expect(confirm).toBeVisible();
+  await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const summary = (await api.mortgageImport.listEvidenceSummaries()).find((item) => item.isActive);
+    const candidate = summary?.reconciliationCandidates.find((item) => item.schedulePeriodKey === "2026-11");
+    if (summary === undefined || candidate === undefined) throw new Error("Expected a reconcilable period.");
+    await api.mortgageImport.reconcileInvalidatedPeriod({ loanId: summary.loanId, ...candidate });
+  });
+  await confirm.focus();
+  await window.keyboard.press("Enter");
+  const alert = evidence.getByRole("alert");
+  await expect(alert).toContainText("Mortgage period changed or is not eligible");
+  await expect(alert).toBeFocused();
+
+  const next = evidence.getByRole("button", { name: "Confirm reviewed period 2026-12", exact: true });
+  const undo = evidence.getByRole("button", { name: "Review mortgage evidence undo", exact: true });
+  await next.focus();
+  await next.evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement)) throw new Error("Expected a period confirmation button.");
+    const region = button.closest('section[aria-label^="Mortgage evidence for"]');
+    const undoButton = Array.from(region?.querySelectorAll("button") ?? [])
+      .find((item) => item.textContent?.trim() === "Review mortgage evidence undo");
+    if (undoButton === undefined) throw new Error("Expected the undo review button.");
+    button.click();
+    undoButton.focus();
+  });
+  await expect(evidence.getByRole("status")).toContainText("Bank period 2026-12 is available");
+  await expect(undo).toBeFocused();
 });
 
 test("loan change corrections stay visible and invalidate only affected evidence periods after reload", async ({

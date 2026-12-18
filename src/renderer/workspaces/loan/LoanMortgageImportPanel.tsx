@@ -870,6 +870,9 @@ export function LoanMortgageImportPanel({
     sourceVersionId: string;
     schedulePeriodKey: string;
   } | null>(null);
+  const periodReconciliationTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  const periodReconciliationStatusRef = React.useRef<HTMLParagraphElement>(null);
+  const periodReconciliationErrorRef = React.useRef<HTMLParagraphElement>(null);
   const [isReconcilingPeriod, setIsReconcilingPeriod] = React.useState(false);
   const [locallyUndoneVersionId, setLocallyUndoneVersionId] = React.useState<string | null>(null);
   const contextKey = JSON.stringify([
@@ -897,9 +900,11 @@ export function LoanMortgageImportPanel({
   const hasEvidenceHistory = evidenceSummaries.length > 0;
 
   async function reconcileSchedulePeriod(
-    candidate: MortgageEvidenceAcceptanceSummary["reconciliationCandidates"][number]
+    candidate: MortgageEvidenceAcceptanceSummary["reconciliationCandidates"][number],
+    trigger: HTMLButtonElement
   ): Promise<void> {
     if (loanId === undefined || isReconcilingPeriod) return;
+    periodReconciliationTriggerRef.current = document.activeElement === trigger ? trigger : null;
     setIsReconcilingPeriod(true);
     setPeriodReconciliationError(null);
     setPeriodReconciliationStatus(null);
@@ -988,6 +993,15 @@ export function LoanMortgageImportPanel({
       setIsUndoWorking(false);
     }
   }
+
+  React.useEffect(() => {
+    const trigger = periodReconciliationTriggerRef.current;
+    if (isReconcilingPeriod || trigger === null) return;
+    if (document.activeElement === document.body || document.activeElement === trigger) {
+      (periodReconciliationErrorRef.current ?? periodReconciliationStatusRef.current)?.focus();
+    }
+    periodReconciliationTriggerRef.current = null;
+  }, [isReconcilingPeriod, periodReconciliationError, periodReconciliationStatus, evidenceSummaries]);
 
   React.useEffect(() => {
     if (undoPreview === null && undoError === staleUndoMessage && !isUndoWorking) {
@@ -1658,12 +1672,16 @@ export function LoanMortgageImportPanel({
                 periodReconciliationStatus.sourceVersionId === activeEvidence.id &&
                 !activeEvidence.invalidatedSchedulePeriodKeys.includes(periodReconciliationStatus.schedulePeriodKey) &&
                 !activeEvidence.retiredSchedulePeriodKeys.includes(periodReconciliationStatus.schedulePeriodKey) && (
-                  <p role="status">
+                  <p ref={periodReconciliationStatusRef} role="status" tabIndex={-1}>
                     Bank period {periodReconciliationStatus.schedulePeriodKey} is available for payment review.
                     {" "}No payment was confirmed.
                   </p>
                 )}
-              {periodReconciliationError !== null && <p role="alert">{periodReconciliationError}</p>}
+              {periodReconciliationError !== null && (
+                <p ref={periodReconciliationErrorRef} role="alert" tabIndex={-1}>
+                  {periodReconciliationError}
+                </p>
+              )}
               {activeEvidence.invalidatedSchedulePeriodKeys.length > 0 && (
                 <section aria-label="Mortgage periods needing reconciliation">
                   <h5>Mortgage periods affected by recorded changes</h5>
@@ -1685,7 +1703,7 @@ export function LoanMortgageImportPanel({
                             <button
                               type="button"
                               disabled={isReconcilingPeriod}
-                              onClick={() => void reconcileSchedulePeriod(candidate)}
+                              onClick={(event) => void reconcileSchedulePeriod(candidate, event.currentTarget)}
                             >
                               Confirm reviewed period {schedulePeriodKey}
                             </button>
