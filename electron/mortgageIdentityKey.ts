@@ -1,9 +1,9 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   existsSync,
+  linkSync,
   mkdirSync,
   readFileSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -19,6 +19,8 @@ interface ProtectedStringStorage {
   decryptString: (value: Buffer) => string;
 }
 
+const nativeKeyHeader = Buffer.from("budget-mortgage-dpapi-v1\0", "utf8");
+
 function decodeMortgageIdentityKey(encodedKey: string): Buffer {
   const key = Buffer.from(encodedKey, "base64");
   if (key.byteLength !== 32 || key.toString("base64") !== encodedKey) {
@@ -29,29 +31,45 @@ function decodeMortgageIdentityKey(encodedKey: string): Buffer {
 
 export function loadOrCreateMortgageIdentityFingerprinter(
   keyPath: string,
-  protectedStorage: ProtectedStringStorage
+  protectedStorage: ProtectedStringStorage,
+  nativeStorage?: ProtectedStringStorage
 ): MortgageIdentityFingerprinter {
-  if (!protectedStorage.isEncryptionAvailable()) {
-    throw new Error("Operating-system encryption is unavailable for the mortgage identity key.");
-  }
-
-  if (existsSync(keyPath)) {
+  function loadExisting(): MortgageIdentityFingerprinter {
     const encryptedKey = readFileSync(keyPath);
+    const usesNativeStorage = encryptedKey.subarray(0, nativeKeyHeader.length).equals(nativeKeyHeader);
+    const storage = usesNativeStorage ? nativeStorage : protectedStorage;
+    if (storage === undefined || !storage.isEncryptionAvailable()) {
+      throw new Error("Operating-system encryption is unavailable for the mortgage identity key.");
+    }
     return createMortgageIdentityFingerprinter(
-      decodeMortgageIdentityKey(protectedStorage.decryptString(encryptedKey))
+      decodeMortgageIdentityKey(storage.decryptString(
+        usesNativeStorage ? encryptedKey.subarray(nativeKeyHeader.length) : encryptedKey
+      ))
     );
   }
 
+  if (existsSync(keyPath)) return loadExisting();
+  const storage = nativeStorage ?? protectedStorage;
+  if (!storage.isEncryptionAvailable()) {
+    throw new Error("Operating-system encryption is unavailable for the mortgage identity key.");
+  }
   mkdirSync(dirname(keyPath), { recursive: true });
   const key = randomBytes(32);
-  const encryptedKey = protectedStorage.encryptString(key.toString("base64"));
+  const ciphertext = storage.encryptString(key.toString("base64"));
+  const encryptedKey = nativeStorage === undefined
+    ? ciphertext
+    : Buffer.concat([nativeKeyHeader, ciphertext]);
   const temporaryPath = `${keyPath}.${randomUUID()}.tmp`;
+  writeFileSync(temporaryPath, encryptedKey, { flag: "wx", mode: 0o600 });
   try {
-    writeFileSync(temporaryPath, encryptedKey, { flag: "wx", mode: 0o600 });
-    renameSync(temporaryPath, keyPath);
+    linkSync(temporaryPath, keyPath);
   } catch (error) {
-    rmSync(temporaryPath, { force: true });
+    if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+      return loadExisting();
+    }
     throw error;
+  } finally {
+    rmSync(temporaryPath, { force: true });
   }
   return createMortgageIdentityFingerprinter(key);
 }

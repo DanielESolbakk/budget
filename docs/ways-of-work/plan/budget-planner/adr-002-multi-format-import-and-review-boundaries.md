@@ -61,6 +61,8 @@ Saved Rogaland mortgage details and repayment-plan HTML use a separate evidence 
 
 Details and schedules are paired only when loan identity evidence is sufficient. Contradictory identity is rejected. Accepted evidence does not retain raw loan references or unrecognized source columns: loan references are replaced with keyed fingerprints using an operating-system-protected local key that is not included in backups. If restored evidence carries a fingerprint from another installation, the preview marks the saved-loan identity check unavailable, reveals source references only on request, and requires explicit acknowledgment before attachment. Existing manual corrections and actual checkpoints remain authoritative; disputed fields are presented with source provenance rather than silently replaced. The source-as-of date remains distinct from import time.
 
+On Windows, new fingerprint keys use current-user DPAPI directly so their protection does not depend on Chromium's first-launch preference write. Existing Electron-protected keys remain unchanged and use Electron safe storage. Unreadable keys are not replaced automatically. Key publication requires filesystem hard-link support; an interruption may leave an unselected temporary key file.
+
 This boundary reuses the loan registry, grouped IPC, backup, and household snapshot export without adding remote access or changing CSV/PDF transaction semantics. Deterministic parser file and structure limits are input-safety guardrails. Timed mortgage benchmarks, runner-profile gates, and platform-specific performance claims are outside the current Story scope.
 
 ### Review and Persistence Boundary

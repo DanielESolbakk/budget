@@ -12,22 +12,29 @@ function getRecord(value: unknown, name: string): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-test("stores the local mortgage identity key using Electron safe storage", async ({
+test("stores the local mortgage identity key using operating-system protection", async ({
   electronApp,
 }) => {
   const userDataPath = await electronApp.evaluate(({ app }) => app.getPath("userData"));
   const keyFilePath = join(userDataPath, "mortgage-identity-key.bin");
   expect(existsSync(keyFilePath)).toBe(true);
-
-  const result = await electronApp.evaluate(({ safeStorage }, ciphertextBase64: string) => {
-    const ciphertext = Buffer.from(ciphertextBase64, "base64");
-    const encodedKey = safeStorage.decryptString(ciphertext);
-    const key = Buffer.from(encodedKey, "base64");
-    return {
-      keyByteLength: key.byteLength,
-      encryptedFileContainsPlaintextKey: ciphertext.includes(key),
-    };
-  }, readFileSync(keyFilePath).toString("base64"));
+  const ciphertext = readFileSync(keyFilePath);
+  let encodedKey: string;
+  if (process.platform === "win32") {
+    const { Dpapi } = await import("@primno/dpapi");
+    const headerLength = Buffer.byteLength("budget-mortgage-dpapi-v1\0");
+    encodedKey = Buffer.from(Dpapi.unprotectData(
+      ciphertext.subarray(headerLength), null, "CurrentUser"
+    )).toString("utf8");
+  } else {
+    encodedKey = await electronApp.evaluate(({ safeStorage }, data: string) =>
+      safeStorage.decryptString(Buffer.from(data, "base64")), ciphertext.toString("base64"));
+  }
+  const key = Buffer.from(encodedKey, "base64");
+  const result = {
+    keyByteLength: key.byteLength,
+    encryptedFileContainsPlaintextKey: ciphertext.includes(key),
+  };
   expect(result).toEqual({
     keyByteLength: 32,
     encryptedFileContainsPlaintextKey: false,

@@ -13,7 +13,10 @@ import { createCategoryRepository } from "./categoryRepository.js";
 import { ensureSchema } from "./ledgerSchema.js";
 import { insertLedgerSnapshot, loadLedgerSnapshotData as readLedgerSnapshot } from "./ledgerSnapshot.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { closeSync, fstatSync, mkdirSync, openSync, statSync } from "node:fs";
+import {
+  closeSync, constants, copyFileSync, existsSync, fstatSync, linkSync, mkdirSync,
+  mkdtempSync, openSync, readSync, rmSync, rmdirSync, statSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { normalizeHouseholdSetupInput } from "../onboarding/householdSetup.js";
@@ -64,6 +67,7 @@ function defaultLocalDatabasePath(): string {
 
 const LEDGER_APPLICATION_ID = 0x42554447;
 const LEDGER_GENERATION = 1;
+const SQLITE_READONLY_ROLLBACK = 776;
 const INCOMPATIBLE_LEDGER_MESSAGE =
   "Incompatible or unsupported ledger database format. The existing file was not modified. " +
   "To start fresh, choose a different database path or move the existing file yourself.";
@@ -103,6 +107,17 @@ function reserveNewLedger(dbPath: string): number | undefined {
   }
 }
 
+function removeInitializingFile(path: string, reserved: { dev: bigint; ino: bigint }): void {
+  let current: { dev: bigint; ino: bigint };
+  try {
+    current = statSync(path, { bigint: true });
+  } catch (error) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return;
+    throw error;
+  }
+  if (current.dev === reserved.dev && current.ino === reserved.ino) rmSync(path);
+}
+
 function openReservedLedger(dbPath: string, reservation: number | undefined): DatabaseSync {
   let db: DatabaseSync | undefined;
   try {
@@ -137,6 +152,70 @@ function assertExistingSnapshot(
     ...createReportingPreferencesRepository(db),
     ...createCategoryRepository(db),
   }, { omitReportingPeriodRule: true }));
+}
+
+function hashFile(path: string): string {
+  const file = openSync(path, "r");
+  try {
+    const hash = createHash("sha256");
+    const buffer = Buffer.allocUnsafe(64 * 1024);
+    let bytesRead: number;
+    while ((bytesRead = readSync(file, buffer, 0, buffer.length, null)) > 0) {
+      hash.update(buffer.subarray(0, bytesRead));
+    }
+    return hash.digest("hex");
+  } finally {
+    closeSync(file);
+  }
+}
+
+function assertNoSuperJournal(path: string): void {
+  const file = openSync(path, "r");
+  try {
+    const size = fstatSync(file).size;
+    const trailer = Buffer.alloc(8);
+    if (size >= 16 && readSync(file, trailer, 0, trailer.length, size - trailer.length) === trailer.length &&
+      trailer.equals(Buffer.from("d9d505f920a163d7", "hex"))) {
+      throw new Error("Automatic recovery does not support a SQLite super-journal.");
+    }
+  } finally {
+    closeSync(file);
+  }
+}
+
+function assertRecoverableLedger(
+  dbPath: string,
+  fingerprinter: MortgageIdentityFingerprinter,
+  assertion: ((snapshot: LedgerSnapshotData) => void) | undefined
+): void {
+  const directory = mkdtempSync(join(dirname(dbPath), ".budget-recovery-"));
+  const copyPath = join(directory, "ledger.sqlite");
+  const journalPath = `${dbPath}-journal`;
+  const copyJournalPath = `${copyPath}-journal`;
+  try {
+    copyFileSync(dbPath, copyPath, constants.COPYFILE_EXCL);
+    copyFileSync(journalPath, copyJournalPath, constants.COPYFILE_EXCL);
+    assertNoSuperJournal(copyJournalPath);
+    const databaseHash = hashFile(copyPath);
+    const journalHash = hashFile(copyJournalPath);
+    if (hashFile(dbPath) !== databaseHash || hashFile(journalPath) !== journalHash) {
+      throw new Error("Ledger changed while checking interrupted transaction recovery.");
+    }
+    const recovered = new DatabaseSync(copyPath);
+    try {
+      assertCompatibleLedger(recovered);
+      assertExistingSnapshot(recovered, fingerprinter, assertion);
+    } finally {
+      recovered.close();
+    }
+    if (hashFile(dbPath) !== databaseHash || hashFile(journalPath) !== journalHash) {
+      throw new Error("Ledger changed while checking interrupted transaction recovery.");
+    }
+  } finally {
+    rmSync(copyJournalPath, { force: true });
+    rmSync(copyPath, { force: true });
+    rmdirSync(directory);
+  }
 }
 
 function seedIfEmpty(
@@ -405,8 +484,13 @@ export function createLocalLedgerDatabase(
   const dbPath = options.dbPath ?? defaultLocalDatabasePath();
   mkdirSync(dirname(dbPath), { recursive: true });
 
-  const reservation = reserveNewLedger(dbPath);
-  const isNewLedger = reservation !== undefined;
+  const isNewLedger = !existsSync(dbPath);
+  const initializationPath = isNewLedger ? `${dbPath}.${randomUUID()}.initializing` : dbPath;
+  const reservation = isNewLedger ? reserveNewLedger(initializationPath) : undefined;
+  const reservedFile = reservation === undefined ? undefined : fstatSync(reservation, { bigint: true });
+  if (isNewLedger && reservation === undefined) {
+    throw new Error("Unable to reserve a new ledger initialization file.");
+  }
   if (!isNewLedger) {
     let readOnly: DatabaseSync | undefined;
     try {
@@ -414,17 +498,28 @@ export function createLocalLedgerDatabase(
       assertCompatibleLedger(readOnly);
       assertExistingSnapshot(readOnly, mortgageIdentityFingerprinter, options.assertExistingSnapshot);
     } catch (error) {
-      if (error instanceof Error && "errcode" in error && typeof error.errcode === "number" &&
+      if (error instanceof Error && "errcode" in error && error.errcode === SQLITE_READONLY_ROLLBACK) {
+        readOnly?.close();
+        readOnly = undefined;
+        assertRecoverableLedger(dbPath, mortgageIdentityFingerprinter, options.assertExistingSnapshot);
+      } else if (error instanceof Error && "errcode" in error && typeof error.errcode === "number" &&
         ((error.errcode & 0xff) === 11 || (error.errcode & 0xff) === 26)) {
         throw new Error(INCOMPATIBLE_LEDGER_MESSAGE, { cause: error });
+      } else {
+        throw error;
       }
-      throw error;
     } finally {
       readOnly?.close();
     }
   }
-  const db = openReservedLedger(dbPath, reservation);
-  const { listCategories, seedCategories, createCategoryRecord, updateCategoryRecordLabel } = createCategoryRepository(db);
+  let db: DatabaseSync;
+  try {
+    db = openReservedLedger(initializationPath, reservation);
+  } catch (error) {
+    if (reservedFile !== undefined) removeInitializingFile(initializationPath, reservedFile);
+    throw error;
+  }
+  let categoryRepository = createCategoryRepository(db);
   try {
     if (!isNewLedger) {
       assertCompatibleLedger(db);
@@ -453,7 +548,7 @@ export function createLocalLedgerDatabase(
         id: string; name: string; created_at_iso: string;
       }>;
       for (const household of households) {
-        seedCategories({
+        categoryRepository.seedCategories({
           id: household.id,
           name: household.name,
           createdAtIso: household.created_at_iso,
@@ -467,8 +562,44 @@ export function createLocalLedgerDatabase(
     if (isNewLedger) db.exec("PRAGMA busy_timeout = 0");
   } catch (error) {
     db.close();
+    if (reservedFile !== undefined) removeInitializingFile(initializationPath, reservedFile);
     throw error;
   }
+
+  if (isNewLedger) {
+    db.close();
+    const initializedFile = openSync(initializationPath, "r");
+    try {
+      const initialized = fstatSync(initializedFile, { bigint: true });
+      if (reservedFile === undefined || initialized.dev !== reservedFile.dev || initialized.ino !== reservedFile.ino) {
+        throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
+      }
+      try {
+        linkSync(initializationPath, dbPath);
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "EEXIST") {
+          return createLocalLedgerDatabase(options);
+        }
+        throw error;
+      }
+      const publishedDb = openReservedLedger(dbPath, undefined);
+      try {
+        const published = statSync(dbPath, { bigint: true });
+        if (initialized.dev !== published.dev || initialized.ino !== published.ino) {
+          throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
+        }
+      } catch (error) {
+        publishedDb.close();
+        throw error;
+      }
+      db = publishedDb;
+      categoryRepository = createCategoryRepository(db);
+    } finally {
+      closeSync(initializedFile);
+      if (reservedFile !== undefined) removeInitializingFile(initializationPath, reservedFile);
+    }
+  }
+  const { listCategories, createCategoryRecord, updateCategoryRecordLabel } = categoryRepository;
 
   const {
     listMonthlyTotals,
