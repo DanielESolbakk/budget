@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "budgetPlanningValidation": {
+      "type": "stdio",
+      "command": "node",
+      "args": ["--import", "tsx", "scripts/run-planning-validation-mcp.ts"],
+      "env": {
+        "BUDGET_GITHUB_ACTIONS_TOKEN": "${BUDGET_GITHUB_ACTIONS_TOKEN}"
+      },
+      "tools": ["dispatch_planning_validation"]
+    }
+  }
+}

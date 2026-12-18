@@ -367,6 +367,30 @@ Product CI runs for non-draft pull requests targeting any branch, including stac
 - Dependabot updates and alerts are managed in GitHub repository settings.
 - Optional local hooks: [.github/hooks/README.md](.github/hooks/README.md)
 
+### Planning validation MCP
+
+The optional [project MCP configuration](.mcp.json) provides one tool to
+dispatch `planning-validation.yml` on `main` for selected issue numbers in
+`DanielESolbakk/budget`. It does not control the desktop app or read financial
+data. It sends issue numbers to GitHub only when the tool is called.
+
+1. Install the project dependencies and create a fine-grained GitHub token
+   restricted to this repository with **Actions: Read and write** permission.
+   The token grants Actions access beyond this tool's fixed workflow; the tool
+   is not a security boundary against other processes using the token.
+2. Provide the token as `BUDGET_GITHUB_ACTIONS_TOKEN` in the environment of the
+   Copilot host before it starts. Never put the token in chat, source control,
+   or the shared configuration. Review the server trust and tool approvals.
+3. Enable the project MCP server in the Copilot host, then ask the agent to
+   validate specific issue numbers. A successful dispatch only means GitHub
+   accepted the request. Use the existing GitHub Actions tools to inspect
+   each issue's result in the returned run's logs. If GitHub returns no run ID,
+   concurrent dispatches can make identification ambiguous; do not assume the
+   newest run is necessarily the one requested.
+
+On a network error, the dispatch outcome is unknown: inspect GitHub Actions
+before retrying. Workflow success alone does not establish semantic readiness.
+
 ## Public Repository Handling
 
 This repository is public.
