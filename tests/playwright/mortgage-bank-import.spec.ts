@@ -109,6 +109,8 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
   await expect(currentCheckpointSummary).toContainText("November 2026");
   await expect(currentCheckpointSummary).toContainText("1 100,00");
   await expect(currentCheckpointSummary).toContainText("99 000,00");
+  await expect(currentCheckpoint.getByText("Principal", { exact: true })).toBeVisible();
+  await currentCheckpointSummary.click();
   await expect(currentCheckpoint.getByText("Principal", { exact: true })).toBeHidden();
   await currentCheckpointSummary.click();
   await expect(currentCheckpoint.getByText("Principal", { exact: true })).toBeVisible();
@@ -607,6 +609,8 @@ test("shows full-year monthly sums beside the annual mortgage summary", async ({
     name: "Full-year monthly sums",
     exact: true,
   });
+  await expect(monthlySums).toBeVisible();
+  await yearEndSummary.click();
   await expect(monthlySums).toBeHidden();
   await yearEndSummary.click();
   await expect(monthlySums).toBeVisible();
@@ -820,7 +824,7 @@ test("imports a loan file before asking for setup and creates the loan only on a
   await expect(receivedFiles).toContainText("Repayment plan: found");
   await expect(preview.getByRole("group", {
     name: "Loan details evidence", exact: true,
-  })).toBeHidden();
+  })).toBeVisible();
   await expect(preview).toContainText("Source date not identified.");
   await expect(preview).toContainText(
     /Import time: \d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z/
@@ -934,8 +938,7 @@ test("reviews saved bank pages together while keeping unverifiable periods out o
   await expect(importButton).toBeDisabled();
   const sourceDetails = preview.getByRole("group", { name: "Source details and checks", exact: true });
   await expect(sourceDetails.getByRole("group", { name: "Loan details evidence", exact: true }))
-    .toBeHidden();
-  await preview.getByRole("button", { name: "View source details and checks", exact: true }).click();
+    .toBeVisible();
   await expect(sourceDetails).toContainText("2026-12");
   await expect(sourceDetails).toContainText("Excluded source periods: 2026, 2026-11.");
   await preview.getByRole("checkbox", {
@@ -1259,6 +1262,13 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   });
   await expect(mapping).toBeVisible();
   await expect(mapping).toContainText("2 schedule rows found");
+  await window.setViewportSize({ width: 390, height: 844 });
+  await preview.getByRole("link", { name: "Jump to column mapping" }).click();
+  await expect(mapping).toBeFocused();
+  const sample = mapping.getByRole("table", { name: "Source table sample" });
+  await expect(sample.getByRole("columnheader", { name: "Payment month" })).toBeVisible();
+  await expect(sample.getByRole("cell", { name: "Januar 2026" })).toBeVisible();
+  await expect(sample.getByRole("cell", { name: "1 100,00" })).toBeVisible();
   await mapping.getByLabel("Layout name", { exact: true }).fill("Synthetic redesigned schedule");
   await mapping.getByLabel("Period column", { exact: true }).selectOption({ label: "Payment month" });
   await mapping.getByLabel("Principal column", { exact: true })
@@ -1379,6 +1389,45 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   await expect(importPanel.getByRole("alert"))
     .toContainText("if the file has duplicate column names, choose a file with unique column names");
   await expect(importPanel.getByRole("alert")).not.toContainText("Error invoking remote method");
+  await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
+
+  const newLayoutPath = join(directory, "unfamiliar-mortgage-schedule-new-layout.html");
+  writeFileSync(newLayoutPath, renderSchedule([
+    "Payment month",
+    "Principal component",
+    "Interest charge",
+    "Service charge",
+    "Monthly amount",
+    "Remaining amount",
+  ], [
+    ["Januar 2026", "1 000,00", "90,00", "10,00", "1 100,00", "99 000,00"],
+    ["Februar 2026", "1 000,00", "89,00", "10,00", "1 099,00", "98 000,00"],
+  ]), "utf8");
+  await setMortgageFile(newLayoutPath);
+  await importPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const newMapping = preview.getByRole("region", {
+    name: "Mortgage schedule layout mapping", exact: true,
+  });
+  await newMapping.getByLabel("Layout name", { exact: true }).fill("Second layout");
+  for (const [label, column] of [
+    ["Period column", "Payment month"],
+    ["Principal column", "Principal component"],
+    ["Interest column", "Interest charge"],
+    ["Fee column (optional)", "Service charge"],
+    ["Payment column", "Monthly amount"],
+    ["Closing balance column", "Remaining amount"],
+  ] as const) {
+    await newMapping.getByLabel(label, { exact: true }).selectOption({ label: column });
+  }
+  await newMapping.getByRole("button", { name: "Preview mapped schedule", exact: true }).click();
+  await preview.getByRole("button", {
+    name: "Confirm attachment to Mapped mortgage using NOK", exact: true,
+  }).click();
+  await expect(preview).toContainText("Schedule checks passed.");
+  const mappedChecks = preview.getByRole("group", { name: "Source details and checks", exact: true });
+  await expect(mappedChecks.getByRole("group", {
+    name: "Final available source checkpoint", exact: true,
+  }).getByText("Principal", { exact: true })).toBeVisible();
   await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
 
   const stalePath = join(directory, "unfamiliar-mortgage-schedule-stale.html");

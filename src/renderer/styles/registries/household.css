@@ -493,6 +493,29 @@
   margin: 0;
 }
 
+.loan-mortgage-mapping-sample {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.loan-mortgage-mapping-sample table {
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.loan-mortgage-mapping-sample th,
+.loan-mortgage-mapping-sample td {
+  padding: 0.55rem 0.7rem;
+  border-bottom: 1px solid var(--household-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.loan-mortgage-mapping-sample thead th {
+  color: var(--household-ink);
+  background: var(--panel-soft);
+}
+
 .loan-mortgage-layout-mapping > label {
   display: grid;
   grid-template-columns: minmax(8rem, 0.4fr) minmax(0, 1fr);
@@ -532,6 +555,8 @@
 
 .household-workspace .loan-mortgage-import-review-link:focus-visible,
 .household-workspace .loan-mortgage-import-note[role="status"]:focus,
+.household-workspace .loan-mortgage-layout-mapping:focus,
+.household-workspace .loan-mortgage-mapping-sample:focus-visible,
 .household-workspace .loan-mortgage-import-actions:focus {
   outline: 3px solid var(--household-focus);
   outline-offset: 2px;

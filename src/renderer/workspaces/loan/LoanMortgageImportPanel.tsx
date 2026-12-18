@@ -538,6 +538,7 @@ function MortgageScheduleCheckpoint({
   missingMessage,
   firstYearSummary,
   payoffDates,
+  expanded,
 }: {
   readonly name: string;
   readonly row: MortgageSchedulePreviewDocument["scheduleRows"][number] | undefined;
@@ -546,12 +547,14 @@ function MortgageScheduleCheckpoint({
   readonly missingMessage: string;
   readonly firstYearSummary?: MortgageScheduleYearSummary | null;
   readonly payoffDates?: readonly Extract<MortgageDetailFieldEvidence, { readonly field: "payoffDate" }>[];
+  readonly expanded: boolean;
 }): React.JSX.Element {
   const sourceRows = sourceRowsAroundCheckpoint(scheduleRows, row);
   return (
     <details
       className="loan-mortgage-checkpoint"
       aria-label={`${name} source checkpoint`}
+      open={expanded}
     >
       <summary
         className="loan-mortgage-checkpoint-summary"
@@ -702,10 +705,12 @@ function MortgageDocumentPreview({
   document,
   currency,
   payoffDates,
+  expandCheckpoints,
 }: {
   readonly document: MortgageSchedulePreviewDocument;
   readonly currency: { readonly currencyCode: string | null; readonly label: string };
   readonly payoffDates: readonly Extract<MortgageDetailFieldEvidence, { readonly field: "payoffDate" }>[];
+  readonly expandCheckpoints: boolean;
 }): React.JSX.Element {
   const isDetails = document.role === "details";
   const sourceRows = document.scheduleRows;
@@ -774,6 +779,7 @@ function MortgageDocumentPreview({
             scheduleRows={sourceRows}
             currencyCode={currency.currencyCode}
             missingMessage="Not covered by this source."
+            expanded={expandCheckpoints}
           />
           <MortgageScheduleCheckpoint
             name="Next month"
@@ -781,6 +787,7 @@ function MortgageDocumentPreview({
             scheduleRows={sourceRows}
             currencyCode={currency.currencyCode}
             missingMessage="Not covered by this source."
+            expanded={expandCheckpoints}
           />
           <MortgageScheduleCheckpoint
             name="First year-end"
@@ -789,6 +796,7 @@ function MortgageDocumentPreview({
             currencyCode={currency.currencyCode}
             missingMessage="No annual summary or December installment is supplied for the first covered year."
             firstYearSummary={firstYearSummary}
+            expanded={expandCheckpoints}
           />
           <MortgageScheduleCheckpoint
             name="Final available"
@@ -797,6 +805,7 @@ function MortgageDocumentPreview({
             currencyCode={currency.currencyCode}
             missingMessage="Not supplied by this source."
             payoffDates={payoffDates}
+            expanded={expandCheckpoints}
           />
         </div>
       )}
@@ -833,6 +842,7 @@ export function LoanMortgageImportPanel({
   const setupRef = React.useRef<HTMLFieldSetElement>(null);
   const reviewHeadingRef = React.useRef<HTMLHeadingElement>(null);
   const [preview, setPreview] = React.useState<MortgageBankImportPreview | null>(null);
+  const [newMappingPreviewId, setNewMappingPreviewId] = React.useState<string | null>(null);
   const [scheduleMappingFields, setScheduleMappingFields] =
     React.useState<Record<string, string>>({});
   const [scheduleMappingName, setScheduleMappingName] = React.useState("");
@@ -1035,6 +1045,7 @@ export function LoanMortgageImportPanel({
     let wasCancelled = false;
     cancelledRequestIdRef.current = null;
     setPreview(null);
+    setNewMappingPreviewId(null);
     setIsWorking(true);
     setError(null);
     setStatus(null);
@@ -1142,6 +1153,7 @@ export function LoanMortgageImportPanel({
         mapping,
       });
       setPreview(mappedPreview);
+      setNewMappingPreviewId(mappedPreview.previewId);
       setAcceptPartial(false);
       setAcknowledgeTermDifferences(false);
       setStatus("The layout was saved locally and the repayment schedule was previewed again.");
@@ -1360,6 +1372,18 @@ export function LoanMortgageImportPanel({
     (continuityKind !== "same-loan" || preview.refreshComparison?.status === "comparable");
   const availableRelatedLoans = relatedLoans.filter((loan) => loan.id !== loanId);
   const mappingCandidates = preview?.mappingCandidates ?? [];
+  const expandSourceChecks = preview !== null && (
+    activeEvidence === undefined ||
+    preview.previousAcceptedVersionId === null ||
+    preview.previewId === newMappingPreviewId ||
+    !["schedule-checks-passed", "details-checks-passed", "paired-schedule-checks-passed"]
+      .includes(preview.reviewState) ||
+    (preview.validation !== null &&
+      preview.validation.status !== activeEvidence.scheduleValidationStatus) ||
+    preview.excludedSchedulePeriodKeys.length > 0 ||
+    preview.missingSchedulePeriodKeys.length > 0 ||
+    preview.unidentifiedScheduleRowCount > 0
+  );
   const selectedMappingCandidate = mappingCandidates.find((candidate) =>
     scheduleMappingCandidateKey(candidate) === selectedMappingCandidateKey
   ) ?? mappingCandidates[0];
@@ -1369,7 +1393,7 @@ export function LoanMortgageImportPanel({
   const isUnsupported = preview?.reviewState === "unsupported";
   const requiredReviewSteps: {
     readonly message: string;
-    readonly target: "continuity" | "actions";
+    readonly target: "continuity" | "mapping" | "actions";
   }[] = [];
   if (preview?.reviewState === "identity-conflict") {
     requiredReviewSteps.push({
@@ -1385,7 +1409,7 @@ export function LoanMortgageImportPanel({
   if (preview?.reviewState === "unsupported" && mappingCandidates.length > 0) {
     requiredReviewSteps.push({
       message: "Next: map the repayment schedule columns.",
-      target: "actions",
+      target: "mapping",
     });
   }
   if (preview?.reviewState === "attachment-confirmation-required") {
@@ -1529,7 +1553,9 @@ export function LoanMortgageImportPanel({
     preview?.identityReferenceDisclosure !== undefined;
   const reviewNextStepHref = nextReviewStep?.target === "continuity"
     ? `#mortgage-refresh-comparison-${preview?.previewId ?? ""}`
-    : `#mortgage-import-actions-${preview?.previewId ?? ""}`;
+    : nextReviewStep?.target === "mapping"
+      ? `#mortgage-layout-mapping-${preview?.previewId ?? ""}`
+      : `#mortgage-import-actions-${preview?.previewId ?? ""}`;
   const reviewActions = preview === null ? null : (
     <section className={isNewSourceOnlyTarget ? "loan-import-decision" : undefined}>
       {isNewSourceOnlyTarget && (
@@ -2032,13 +2058,17 @@ export function LoanMortgageImportPanel({
                 >
                   {nextReviewStep?.target === "continuity"
                     ? "Jump to change comparison"
-                    : "Jump to review actions"}
+                    : nextReviewStep?.target === "mapping"
+                      ? "Jump to column mapping"
+                      : "Jump to review actions"}
                 </a>
               </section>}
               {selectedMappingCandidate !== undefined && (
                 <section
                   className="loan-mortgage-layout-mapping"
                   aria-label="Mortgage schedule layout mapping"
+                  id={`mortgage-layout-mapping-${preview.previewId}`}
+                  tabIndex={-1}
                 >
                   <h6>Map repayment schedule columns</h6>
                   <p className="loan-mortgage-import-note">
@@ -2071,6 +2101,29 @@ export function LoanMortgageImportPanel({
                     {selectedMappingCandidate.candidate.recordCount} schedule rows found in table{" "}
                     {selectedMappingCandidate.candidate.tableIndex + 1}.
                   </p>
+                  <div
+                    className="loan-mortgage-mapping-sample"
+                    role="region"
+                    aria-label="Scroll source table sample"
+                    tabIndex={0}
+                  >
+                    <table aria-label="Source table sample">
+                      <thead>
+                        <tr>
+                          {selectedMappingCandidate.candidate.sourceHeaders.map((header, index) => (
+                            <th key={`${index}:${header}`} scope="col">{header}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedMappingCandidate.candidate.sampleRows.map((row, rowIndex) => (
+                          <tr key={rowIndex}>
+                            {row.map((value, cellIndex) => <td key={cellIndex}>{value}</td>)}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
                   <label>
                     Layout name
                     <input
@@ -2201,14 +2254,7 @@ export function LoanMortgageImportPanel({
               <details
                 className="loan-mortgage-source-review"
                 aria-label="Source details and checks"
-                open={!isNewSourceOnlyTarget && !(
-                  preview.refreshComparison !== null &&
-                  ["schedule-checks-passed", "details-checks-passed", "paired-schedule-checks-passed"]
-                    .includes(preview.reviewState) &&
-                  preview.excludedSchedulePeriodKeys.length === 0 &&
-                  preview.missingSchedulePeriodKeys.length === 0 &&
-                  preview.unidentifiedScheduleRowCount === 0
-                )}
+                open={expandSourceChecks}
               >
                 <summary role="button">View source details and checks</summary>
                 {isNewSourceOnlyTarget && (
@@ -2227,6 +2273,7 @@ export function LoanMortgageImportPanel({
                     loanCurrencyCode
                   )}
                   document={document.parsedDocument}
+                  expandCheckpoints={expandSourceChecks}
                   payoffDates={preview.documents.flatMap(({ parsedDocument }) =>
                     parsedDocument.role === "details"
                       ? parsedDocument.detailsFields.filter(
