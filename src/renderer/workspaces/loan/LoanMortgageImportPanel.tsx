@@ -46,6 +46,9 @@ interface LoanMortgageImportPanelProps {
 
 type ScheduleMappingField = keyof MortgageScheduleHeaderMapping["fieldHeaders"];
 
+const staleUndoMessage =
+  "Mortgage evidence changed. Review mortgage evidence undo again before confirming.";
+
 const scheduleMappingFieldDefinitions: readonly {
   readonly field: ScheduleMappingField;
   readonly label: string;
@@ -849,6 +852,7 @@ export function LoanMortgageImportPanel({
   const [status, setStatus] = React.useState<string | null>(null);
   const [undoPreview, setUndoPreview] = React.useState<MortgageEvidenceUndoPreview | null>(null);
   const [undoError, setUndoError] = React.useState<string | null>(null);
+  const undoReviewButtonRef = React.useRef<HTMLButtonElement>(null);
   const [undoStatus, setUndoStatus] = React.useState<string | null>(null);
   const [isUndoWorking, setIsUndoWorking] = React.useState(false);
   const [periodReconciliationError, setPeriodReconciliationError] = React.useState<string | null>(null);
@@ -962,11 +966,22 @@ export function LoanMortgageImportPanel({
         ));
       }
     } catch (failure: unknown) {
-      setUndoError(errorMessage(failure, "Unable to undo mortgage evidence."));
+      if (failure instanceof Error && failure.message.endsWith("Mortgage evidence changed after undo preview.")) {
+        setUndoPreview(null);
+        setUndoError(staleUndoMessage);
+      } else {
+        setUndoError(errorMessage(failure, "Unable to undo mortgage evidence."));
+      }
     } finally {
       setIsUndoWorking(false);
     }
   }
+
+  React.useEffect(() => {
+    if (undoPreview === null && undoError === staleUndoMessage && !isUndoWorking) {
+      undoReviewButtonRef.current?.focus();
+    }
+  }, [undoError, undoPreview, isUndoWorking]);
 
   React.useEffect(() => {
     if (preflight.requestId === undefined && preview === null && isWorking) {
@@ -1613,6 +1628,7 @@ export function LoanMortgageImportPanel({
               {undoStatus !== null && <p role="status">{undoStatus}</p>}
               {undoPreview === null ? (
                 <button
+                    ref={undoReviewButtonRef}
                     type="button"
                     disabled={isUndoWorking}
                     onClick={() => void reviewEvidenceUndo()}

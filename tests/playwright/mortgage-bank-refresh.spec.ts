@@ -1206,11 +1206,12 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   });
   await staleConfirm.focus();
   await window.keyboard.press("Enter");
-  await expect(undoReview.getByRole("alert")).toContainText("changed after undo preview");
-  await undoReview.getByRole("button", {
-    name: "Cancel undo review",
+  await expect(undoReview).toHaveCount(0);
+  await expect(loan.getByRole("alert")).toContainText("Review mortgage evidence undo again");
+  await expect(loan.getByRole("button", {
+    name: "Review mortgage evidence undo",
     exact: true,
-  }).click();
+  })).toBeFocused();
 
   await loan.getByRole("button", {
     name: "Review mortgage evidence undo",
@@ -1283,8 +1284,8 @@ test("undo review refreshes after a later balance entry and preserves the loan",
     name: "Confirm mortgage evidence undo",
     exact: true,
   }).click();
-  await expect(refreshedUndoReview.getByRole("alert")).toContainText("changed after undo preview");
-  await refreshedUndoReview.getByRole("button", { name: "Cancel undo review", exact: true }).click();
+  await expect(refreshedUndoReview).toHaveCount(0);
+  await expect(loan.getByRole("alert")).toContainText("Review mortgage evidence undo again");
   await loan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
   const linkedUndoReview = loan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
   await expect(linkedUndoReview.getByRole("region", {
