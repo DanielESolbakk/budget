@@ -378,12 +378,56 @@ export type MortgageTermComparison =
       readonly status: "matches" | "differs";
     }
   | {
-      readonly field: "nominalAnnualRateBasisPoints";
+      readonly field: "nominalAnnualRateBasisPoints" | "effectiveAnnualRateBasisPoints";
       readonly sourceLabel: string;
       readonly sourceValueBasisPoints: number;
       readonly savedValueBasisPoints: number;
       readonly status: "matches" | "differs";
     };
+
+export type MortgageManualTermField =
+  | "originalPrincipalMinor"
+  | "nominalAnnualRateBasisPoints"
+  | "effectiveAnnualRateBasisPoints";
+
+export interface MortgageManualTermCorrection {
+  readonly id: string;
+  readonly householdId: string;
+  readonly loanId: string;
+  readonly field: MortgageManualTermField;
+  readonly value: number;
+  readonly decision: "manual" | "keep-manual" | "use-bank";
+  readonly sourceVersionId: string | null;
+  readonly recordedAtIso: string;
+}
+
+export type MortgageManualTermCorrectionInput =
+  | {
+      readonly loanId: string;
+      readonly field: MortgageManualTermField;
+      readonly expectedRevision: string;
+      readonly decision: "manual";
+      readonly value: number;
+    }
+  | {
+      readonly loanId: string;
+      readonly field: MortgageManualTermField;
+      readonly expectedRevision: string;
+      readonly decision: "keep-manual" | "use-bank";
+      readonly sourceVersionId: string;
+    };
+
+export interface MortgageManualTerms {
+  readonly loanId: string;
+  readonly revision: string;
+  readonly fields: Record<MortgageManualTermField, {
+    readonly manualValue: number | null;
+    readonly sourceValue: number | null;
+    readonly sourceVersionId: string | null;
+    readonly conflict: boolean;
+  }>;
+  readonly history: readonly MortgageManualTermCorrection[];
+}
 
 export interface MortgageSchedulePreviewIdentityDisplay {
   readonly maskedLoanReference: string | null;

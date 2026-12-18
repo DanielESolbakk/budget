@@ -146,7 +146,7 @@ describe("currency-scale database boundary", () => {
       expect(before.transactions).toEqual(expect.arrayContaining(transactions));
       createBackupSnapshot({ ...before, outputPath: snapshotPath });
       const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as { metadata: { version: string } };
-      expect(snapshot.metadata.version).toBe("27");
+      expect(snapshot.metadata.version).toBe("28");
       const recovered = restoreBackupSnapshot({ snapshotPath });
       restored = createLocalLedgerDatabase({ dbPath: restoredPath });
       restored.replaceLedgerSnapshotData(recovered);

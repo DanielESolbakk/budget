@@ -32,7 +32,7 @@ import type {
   PropertyRecord,
   PropertyValuationSnapshot,
   PropertyWithValuations,
-  SourceOnlyLoanRecord,
+  SourceOnlyLoanWithBalances,
 } from "../../src/domain/types.js";
 import type { LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
@@ -73,7 +73,7 @@ export function registerRegistriesChannels({
     return loanRegistry.list();
   });
 
-  ipcMain.handle("loanRegistry:listSourceOnly", (event): SourceOnlyLoanRecord[] => {
+  ipcMain.handle("loanRegistry:listSourceOnly", (event): SourceOnlyLoanWithBalances[] => {
     assertTrustedRenderer(event);
     return loanRegistry.listSourceOnly();
   });

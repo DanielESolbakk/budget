@@ -45,6 +45,7 @@ type LedgerSnapshotReaders = Pick<LocalLedgerDatabase,
   | "listLoanChangeEvents"
   | "listMortgageEvidenceVersions"
   | "listMortgageEvidenceLifecycleEvents"
+  | "listMortgageManualTermCorrections"
   | "listMortgageBankLayoutMappings"
   | "listMortgagePaymentDecisions"
   | "listMortgageHistoricalPaymentDecisions"
@@ -198,6 +199,16 @@ export function insertLedgerSnapshot(
       event.recordedAtIso,
       JSON.stringify(event)
     );
+  }
+
+  const insertManualTermCorrection = db.prepare(`
+    INSERT INTO mortgage_manual_term_corrections
+      (id, household_id, loan_id, recorded_at_iso, correction_json)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const correction of snapshot.mortgageManualTermCorrections ?? []) {
+    insertManualTermCorrection.run(correction.id, correction.householdId, correction.loanId,
+      correction.recordedAtIso, JSON.stringify(correction));
   }
 
   const insertMortgageBankLayoutMapping = db.prepare(`
@@ -496,6 +507,7 @@ export function loadLedgerSnapshotData(
     listLoanChangeEvents,
     listMortgageEvidenceVersions,
     listMortgageEvidenceLifecycleEvents,
+    listMortgageManualTermCorrections,
     listMortgageBankLayoutMappings,
     listMortgagePaymentDecisions,
     listMortgageHistoricalPaymentDecisions,
@@ -617,6 +629,7 @@ export function loadLedgerSnapshotData(
   const sourceOnlyLoanRecords = listSourceOnlyLoanRecords(householdRow.id);
   const mortgageEvidenceVersions = listMortgageEvidenceVersions(householdRow.id);
   const mortgageEvidenceLifecycleEvents = listMortgageEvidenceLifecycleEvents(householdRow.id);
+  const mortgageManualTermCorrections = listMortgageManualTermCorrections(householdRow.id);
   const mortgageBankLayoutMappings = listMortgageBankLayoutMappings(householdRow.id);
   const mortgagePaymentDecisions = listMortgagePaymentDecisions(householdRow.id);
   const mortgageHistoricalPaymentDecisions = listMortgageHistoricalPaymentDecisions(householdRow.id);
@@ -739,6 +752,7 @@ export function loadLedgerSnapshotData(
     loanChangeEvents,
     mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents,
+    mortgageManualTermCorrections,
     mortgageBankLayoutMappings,
     mortgagePaymentDecisions,
     mortgageHistoricalPaymentDecisions,

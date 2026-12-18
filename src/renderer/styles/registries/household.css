@@ -264,6 +264,30 @@
   text-underline-offset: 0.2em;
 }
 
+.household-workspace section.loan-manual-terms {
+  margin: 1.25rem 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.household-workspace .loan-manual-terms .loan-terms dt {
+  font-size: 0.875rem;
+}
+
+.loan-manual-terms form,
+.loan-manual-terms dd > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
+}
+
+.loan-manual-terms dd > div > p {
+  flex-basis: 100%;
+}
+
 .household-workspace .property-registry-message[role="alert"],
 .household-workspace .holding-registry-message[role="alert"],
 .household-workspace .loan-field-error,
@@ -284,6 +308,20 @@
   align-items: start;
   gap: clamp(1rem, 2vw, 1.6rem);
   margin-top: 1.15rem;
+}
+
+.loan-workspace-grid.is-single-loan {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.loan-record[hidden] {
+  display: none;
+}
+
+.loan-switcher {
+  display: grid;
+  gap: 0.35rem;
+  max-width: 24rem;
 }
 
 .property-record-navigation,
@@ -407,6 +445,10 @@
 .loan-mortgage-import {
   min-width: 0;
   margin-top: 0.85rem;
+}
+
+.loan-mortgage-import > button {
+  margin: 0 0.6rem 0.5rem 0;
 }
 
 .loan-mortgage-import-panel {
@@ -1126,7 +1168,7 @@
   }
 
   .property-workspace-grid:not(.is-compact-detail-open) .property-record-detail,
-  .loan-workspace-grid:not(.is-compact-detail-open) .loan-record-detail {
+  .loan-workspace-grid:not(.is-compact-detail-open):not(.is-single-loan) .loan-record-detail {
     display: none;
   }
 

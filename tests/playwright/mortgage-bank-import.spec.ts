@@ -709,6 +709,8 @@ test("uses saved currency only after confirming the sanitized Rogaland bank layo
   }).click();
   await expect(importPanel.getByRole("status").filter({ hasText: "Evidence version 1 saved." }))
     .toBeVisible();
+  await expect(loan.getByRole("region", { name: "Manual mortgage terms" }))
+    .toContainText(/Bank evidence version 1:\s*NOK\s*100\s*000,00/);
 });
 
 test("shows and requires review of an unsupported source loan type", async ({
@@ -851,14 +853,13 @@ test("imports a loan file before asking for setup and creates the loan only on a
   }).click();
   await preview.getByRole("button", { name: "Import loan", exact: true }).click();
 
-  const sourceOnlySection = loans.section.getByRole("region", {
-    name: "Source-only loan records",
-    exact: true,
-  });
+  const sourceOnlySection = loans.loan("Rogaland mortgage");
 
   await expect(sourceOnlySection).toContainText("Rogaland mortgage");
   await expect(sourceOnlySection)
     .toContainText("No actual balance or complete loan terms are recorded.");
+  await expect(loans.section.getByRole("combobox", { name: "Switch loan", exact: true }))
+    .toHaveCount(0);
   const acceptedEvidence = await window.evaluate(() => (
     globalThis as typeof globalThis & { budgetApi: BudgetApi }
   ).budgetApi.mortgageImport.listEvidenceSummaries());
@@ -901,6 +902,18 @@ test("imports a loan file before asking for setup and creates the loan only on a
     documentRoles: ["details", "schedule"],
     attachment: { status: "confirmed" },
   }]);
+  const balanceForm = loans.balanceForm("Rogaland mortgage");
+  await balanceForm.getByLabel("Effective date", { exact: true }).fill("2026-11-22");
+  await balanceForm.getByLabel("Actual balance on this date", { exact: true }).fill("125000");
+  await balanceForm.getByRole("button", { name: "Add balance", exact: true }).click();
+  await expect(sourceOnlySection.getByRole("status")
+    .filter({ hasText: "Actual balance added" })).toBeVisible();
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.expandLoanDetails("Rogaland mortgage");
+  await expect(loans.balanceHistory("Rogaland mortgage")).toContainText("2026-11-22");
+  await expect(loans.balanceHistory("Rogaland mortgage")).toContainText(/NOK\s+125\s*000,00/);
+  await expect(loans.loan("Rogaland mortgage")).toContainText("Incomplete");
 });
 
 test("reviews saved bank pages together while keeping unverifiable periods out of the loan import", async ({
@@ -1083,6 +1096,47 @@ test("canceling while mortgage evidence is being read stops the pending preview"
   }]);
 });
 
+test("a delayed mortgage preview stays with its loan when switching", async ({
+  appShell,
+  electronApp,
+  window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  const loanInput = {
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly" as const,
+    currencyCode: "NOK",
+  };
+  await loans.addLoan({ ...loanInput, label: "First mortgage" });
+  await loans.addLoan({ ...loanInput, label: "Second mortgage" });
+  await electronApp.evaluate((_, path: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([path]);
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DELAY_MS"] = "1500";
+  }, join(process.cwd(), "tests", "fixtures", "synthetic", "rogaland-2026-11-mortgage-details.html"));
+  await loans.selectLoan("First mortgage");
+  const first = loans.loan("First mortgage");
+  await first.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  await first.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  await expect(first.getByRole("button", { name: "Cancel reading mortgage evidence" })).toBeVisible();
+  const switcher = loans.section.getByRole("combobox", { name: "Switch loan", exact: true });
+  await switcher.selectOption({ label: "Second mortgage" });
+  await switcher.focus();
+  const firstPreview = window.locator('[aria-label="Mortgage evidence preview for First mortgage"]');
+  await expect(firstPreview).toHaveCount(1);
+  await expect(firstPreview).toBeHidden();
+  await expect(switcher).toBeFocused();
+  await expect(loans.loan("Second mortgage").getByRole("region", {
+    name: /Mortgage evidence preview/,
+  })).toHaveCount(0);
+  await loans.selectLoan("First mortgage");
+  await expect(firstPreview).toBeVisible();
+});
+
 test("canceling a first-import read allows a fresh file selection", async ({
   appShell,
   electronApp,
@@ -1178,7 +1232,8 @@ test("unsupported HTML cannot create an incomplete loan", async ({
     globalThis as typeof globalThis & { budgetApi: BudgetApi }
   ).budgetApi.loanRegistry.listSourceOnly());
   expect(sourceOnlyLoans).toEqual([]);
-  await expect(loans.sourceOnlyLoans).toHaveCount(0);
+  await expect(loans.section.getByText("No loans have been recorded.", { exact: true }))
+    .toBeVisible();
 });
 
 test("maps an unfamiliar repayment schedule and reuses the layout after columns are reordered", async ({

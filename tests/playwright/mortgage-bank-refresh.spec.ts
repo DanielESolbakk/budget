@@ -19,6 +19,54 @@ test("loan records have a navigable heading hierarchy", async ({ appShell, windo
   })).toBeVisible();
 });
 
+test("a manual correction survives bank evidence and can be explicitly kept", async ({
+  appShell, electronApp, window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Conflicting mortgage", principal: "105000", annualInterestRate: "5",
+    termYears: "25", paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, [join(fixtures, "rogaland-2026-11-mortgage-details-dated.html")]);
+  const loan = loans.loan("Conflicting mortgage");
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  await loan.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = loan.getByRole("region", { name: "Mortgage evidence preview for Conflicting mortgage" });
+  await preview.getByRole("button", { name: "Confirm attachment to Conflicting mortgage" }).click();
+  await preview.getByLabel("I reviewed the source differences. Saved loan terms and actual balances remain unchanged.").check();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  const terms = loan.getByRole("region", { name: "Manual mortgage terms" });
+  await expect(terms).toContainText(/105\s?000,00/);
+  await expect(terms).toContainText(/Bank evidence version 1: NOK 100\s?000,00/);
+  await terms.getByRole("button", { name: "Keep manual original principal" }).click();
+  await expect(terms.getByRole("status")).toContainText("saved");
+  await expect(terms.getByRole("button", { name: "Edit original principal" })).toBeFocused();
+  await terms.getByText("Manual correction history").click();
+  await expect(terms).toContainText("kept manual value from bank evidence version 1");
+  await terms.getByRole("button", { name: "Edit original principal" }).click();
+  await terms.getByLabel("Original principal").fill("107000");
+  await terms.getByRole("button", { name: "Save original principal" }).click();
+  await expect(terms.getByRole("button", { name: "Use bank original principal" })).toBeVisible();
+  await terms.getByRole("button", { name: "Use bank original principal" }).click();
+  await expect(terms).toContainText(/100\s?000,00/);
+  await terms.getByRole("button", { name: "Edit original principal" }).click();
+  await terms.getByLabel("Original principal").fill("107000");
+  await terms.getByRole("button", { name: "Save original principal" }).click();
+  await loan.getByRole("button", { name: "Review mortgage evidence undo" }).click();
+  await loan.getByRole("button", { name: "Confirm mortgage evidence undo" }).click();
+  await expect(terms).toContainText(/107\s?000,00/);
+  await expect(terms).not.toContainText("Bank evidence version 1:");
+  await appShell.openWorkspace("Properties");
+  await appShell.openWorkspace("Loans");
+  await expect(loans.loan("Conflicting mortgage").getByRole("region", { name: "Manual mortgage terms" }))
+    .toContainText(/107\s?000,00/);
+});
+
 test("an unsupported saved page explains recovery without changing active evidence", async ({
   appShell, databasePath, electronApp, window,
 }) => {
@@ -466,7 +514,7 @@ test("a source-only loan change survives reload and exports with its evidence", 
     exact: true,
   }).click();
   await preview.getByRole("button", { name: "Import loan", exact: true }).click();
-  const changes = loans.sourceOnlyLoans.getByRole("region", {
+  const changes = loans.loan("Source-only mortgage").getByRole("region", {
     name: "Real-world loan changes for Source-only mortgage",
     exact: true,
   });
@@ -517,6 +565,12 @@ test("a source-only loan change survives reload and exports with its evidence", 
   await relatedForm.getByLabel("Replacement loan (optional)").selectOption({ label: "Source-only mortgage" });
   await relatedForm.getByRole("button", { name: "Save loan change", exact: true }).click();
   await expect(relatedChanges).toContainText("Refinancing effective 2026-12-01");
+  await loans.selectLoan("Source-only mortgage");
+  await expect(changes).toContainText("Rate change 5.25% effective 2026-12-01");
+  await expect(loans.loan("Source-only mortgage"))
+    .toContainText("No actual balance or complete loan terms are recorded.");
+  await loans.selectLoan("Related mortgage");
+  await expect(relatedChanges).toContainText("Refinancing effective 2026-12-01");
   await appShell.openWorkspace("Data safety");
   const exportSection = window.getByRole("region", { name: "Loan and mortgage history export" });
   const outputPath = join(dirname(databasePath), "loan-history.json");
@@ -549,7 +603,8 @@ test("a source-only loan change survives reload and exports with its evidence", 
   await exportSection.getByRole("button", { name: "Export loan history JSON", exact: true }).click();
   await expect(exportSection.getByRole("alert")).toContainText("active database");
   await appShell.openWorkspace("Loans");
-  await expect(loans.sourceOnlyLoans).toContainText("Source-only mortgage");
+  await loans.selectLoan("Source-only mortgage");
+  await expect(changes).toContainText("Rate change 5.25% effective 2026-12-01");
 });
 
 test("refresh blocks a different loan part without allowing a same-loan decision", async ({
@@ -1669,7 +1724,7 @@ test("undoing a source-only first import preserves the loan and later protected 
       accountCheckpoints: checkpoints.length,
     };
   });
-  const sourceOnly = loans.sourceOnlyLoans;
+  const sourceOnly = loans.loan("Source-only undo mortgage");
   const evidencePanel = sourceOnly.getByRole("region", {
     name: "Mortgage evidence for Source-only undo mortgage",
     exact: true,
@@ -1694,6 +1749,17 @@ test("undoing a source-only first import preserves the loan and later protected 
       protectedRecords.accountCheckpoints === 1 ? "" : "s"
     }.`
   );
+  await loans.addBalance("Source-only undo mortgage", {
+    effectiveDate: "2026-11-21",
+    amount: "99000",
+  });
+  await undoReview.getByRole("button", {
+    name: "Confirm mortgage evidence undo",
+    exact: true,
+  }).click();
+  await expect(sourceOnly.getByRole("alert")).toContainText("Review mortgage evidence undo again");
+  await reviewUndo.click();
+  await expect(undoReview).toContainText("1 actual balance entry will remain unchanged");
   await undoReview.getByRole("button", {
     name: "Confirm mortgage evidence undo",
     exact: true,
@@ -1715,6 +1781,7 @@ test("undoing a source-only first import preserves the loan and later protected 
   expect(persisted.sourceOnlyLoans).toMatchObject([{
     label: "Source-only undo mortgage",
     recordStatus: "source-only",
+    balances: [{ effectiveDateIso: "2026-11-21", amountMinor: 9_900_000 }],
   }]);
   expect(persisted.evidence).toMatchObject([{ isActive: false }]);
   expect(persisted.transactions.some(

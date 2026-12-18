@@ -149,6 +149,10 @@ export function buildBackupSnapshot(input: LedgerSnapshotData): BackupSnapshot {
       left.recordedAtIso.localeCompare(right.recordedAtIso) ||
       left.id.localeCompare(right.id)
   );
+  const mortgageManualTermCorrections = [...(input.mortgageManualTermCorrections ?? [])]
+    .sort((left, right) =>
+      left.recordedAtIso.localeCompare(right.recordedAtIso) || left.id.localeCompare(right.id)
+    );
   const mortgageBankLayoutMappings = [
     ...(input.mortgageBankLayoutMappings ?? []),
   ].sort((left, right) =>
@@ -201,6 +205,7 @@ export function buildBackupSnapshot(input: LedgerSnapshotData): BackupSnapshot {
     loanChangeEvents,
     mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents,
+    mortgageManualTermCorrections,
     mortgageBankLayoutMappings,
     mortgagePaymentDecisions: [...(input.mortgagePaymentDecisions ?? [])]
       .sort((left, right) => left.sequence - right.sequence),

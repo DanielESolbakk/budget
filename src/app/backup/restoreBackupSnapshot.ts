@@ -73,7 +73,7 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     snapshot.metadata.version === "22" ||
     snapshot.metadata.version === "23" ||
     snapshot.metadata.version === "24" ||
-    snapshot.metadata.version === "25" ||
+    snapshot.metadata.version === "25" || snapshot.metadata.version === "27" ||
     snapshot.metadata.version === SNAPSHOT_VERSION
       ? { categories: snapshot.categories }
       : {}),
@@ -88,7 +88,7 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     snapshot.metadata.version === "22" ||
     snapshot.metadata.version === "23" ||
     snapshot.metadata.version === "24" ||
-    snapshot.metadata.version === "25" ||
+    snapshot.metadata.version === "25" || snapshot.metadata.version === "27" ||
     snapshot.metadata.version === SNAPSHOT_VERSION
       ? { recoveryHistory: snapshot.recoveryHistory }
       : {}),
@@ -114,6 +114,7 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     loanChangeEvents: snapshot.loanChangeEvents,
     mortgageEvidenceVersions: snapshot.mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents: snapshot.mortgageEvidenceLifecycleEvents,
+    mortgageManualTermCorrections: snapshot.mortgageManualTermCorrections,
     mortgageBankLayoutMappings: snapshot.mortgageBankLayoutMappings,
     mortgagePaymentDecisions: snapshot.mortgagePaymentDecisions,
     mortgageHistoricalPaymentDecisions: snapshot.mortgageHistoricalPaymentDecisions,

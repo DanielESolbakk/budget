@@ -7,8 +7,9 @@ import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
+import { mortgageSourceTermValue } from "../../src/domain/mortgageManualTerms.js";
 import { exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
-import { SNAPSHOT_VERSION } from "../../src/domain/backup/snapshotContract.js";
+import { SNAPSHOT_VERSION, type BackupSnapshot } from "../../src/domain/backup/snapshotContract.js";
 import {
   createMortgageEvidenceAcceptanceSummary,
   createMortgageBankImportService,
@@ -88,6 +89,216 @@ function getRecord(value: unknown, name: string): Record<string, unknown> {
 }
 
 describe("bounded mortgage HTML file reads", () => {
+  it("preserves explicit manual term corrections across bank refresh, undo and backup", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-manual-correction-"));
+    const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+    const restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+    try {
+      database.createInitialHouseholdAndAccount({
+        householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+      });
+      const householdId = database.loadRuntimeMetadata()?.household.id;
+      if (householdId === undefined) throw new Error("Expected a household.");
+      database.createSourceOnlyLoanRecord({
+        id: "incomplete-mortgage",
+        householdId,
+        label: "Rogaland mortgage",
+        currencyCode: "NOK",
+        createdAtIso: "2026-01-01T00:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+        recordStatus: "source-only",
+      });
+      const service = createMortgageBankImportService(database, {
+        now: () => new Date("2026-02-01T12:00:00.000Z"),
+      });
+      const initial = service.getManualTerms("incomplete-mortgage");
+      service.saveManualTermCorrection({
+        loanId: "incomplete-mortgage",
+        field: "originalPrincipalMinor",
+        value: 10_500_000,
+        expectedRevision: initial.revision,
+        decision: "manual",
+      });
+      const afterCorrection = service.getManualTerms("incomplete-mortgage");
+      expect(afterCorrection.fields.originalPrincipalMinor.manualValue).toBe(10_500_000);
+      expect(afterCorrection.fields.nominalAnnualRateBasisPoints.manualValue).toBeNull();
+      expect(() => service.saveManualTermCorrection({
+        loanId: "incomplete-mortgage",
+        field: "originalPrincipalMinor",
+        value: 10_600_000,
+        expectedRevision: initial.revision,
+        decision: "manual",
+      })).toThrow(/changed/i);
+
+      const detailsPath = join(directory, "details.html");
+      writeFileSync(detailsPath, VALID_DETAILS_HTML, "utf8");
+      const preview = await service.previewFiles({
+        filePaths: [detailsPath],
+        target: { kind: "existing", loanId: "incomplete-mortgage" },
+        attachmentConfirmed: true,
+      });
+      expect(preview.termComparisons).toContainEqual(expect.objectContaining({
+        field: "originalPrincipalMinor",
+        sourceValueMinor: 10_000_000,
+        savedValueMinor: 10_500_000,
+        status: "differs",
+      }));
+      const accepted = service.acceptPreview(preview.previewId, false, true);
+      const source = database.listMortgageEvidenceVersions(householdId, "incomplete-mortgage")[0];
+      if (source === undefined) throw new Error("Expected source evidence.");
+      const ambiguousSource = {
+        ...source,
+        documents: source.documents.map((document) => ({
+          ...document,
+          parsedDocument: {
+            ...document.parsedDocument,
+            detailsFields: [
+              ...document.parsedDocument.detailsFields,
+              {
+                field: "originalPrincipalMinor" as const,
+                amountMinor: null,
+                sourceLabel: "Original principal",
+                sourceValue: "unknown",
+              },
+            ],
+          },
+        })),
+      };
+      expect(mortgageSourceTermValue(ambiguousSource, "originalPrincipalMinor", "NOK")).toBeNull();
+      const confirmedCurrencySource = {
+        ...source,
+        attachment: { status: "confirmed" as const, verification: "explicit-user-attachment" as const },
+        documents: source.documents.map((document) => ({
+          ...document,
+          parsedDocument: {
+            ...document.parsedDocument,
+            identityEvidence: { ...document.parsedDocument.identityEvidence, currencyCode: null, currencyValues: [] },
+          },
+        })),
+      };
+      expect(mortgageSourceTermValue(confirmedCurrencySource, "originalPrincipalMinor", "NOK"))
+        .toBe(10_000_000);
+      expect(mortgageSourceTermValue({
+        ...confirmedCurrencySource,
+        attachment: { status: "verified", verification: "matching-identifiers" },
+      }, "originalPrincipalMinor", "NOK")).toBeNull();
+      const conflicted = service.getManualTerms("incomplete-mortgage");
+      expect(conflicted.fields.originalPrincipalMinor).toMatchObject({
+        manualValue: 10_500_000,
+        sourceValue: 10_000_000,
+        sourceVersionId: accepted.id,
+        conflict: true,
+      });
+      const kept = service.saveManualTermCorrection({
+        loanId: "incomplete-mortgage",
+        field: "originalPrincipalMinor",
+        expectedRevision: conflicted.revision,
+        decision: "keep-manual",
+        sourceVersionId: accepted.id,
+      });
+      expect(kept.fields.originalPrincipalMinor).toMatchObject({
+        manualValue: 10_500_000,
+        sourceValue: 10_000_000,
+        conflict: false,
+      });
+      expect(() => service.saveManualTermCorrection({
+        loanId: "incomplete-mortgage",
+        field: "originalPrincipalMinor",
+        expectedRevision: kept.revision,
+        // @ts-expect-error Exercise an invalid runtime decision.
+        decision: "invented",
+        sourceVersionId: accepted.id,
+      })).toThrow(/decision/i);
+      const acceptanceEvent = database.listMortgageEvidenceLifecycleEvents(householdId, "incomplete-mortgage")
+        .find((event) => event.kind === "accept");
+      const [manualEvent, keptEvent] = kept.history;
+      if (acceptanceEvent === undefined || manualEvent === undefined || keptEvent === undefined) {
+        throw new Error("Expected manual, acceptance and resolution events.");
+      }
+      expect(manualEvent.recordedAtIso < acceptanceEvent.recordedAtIso).toBe(true);
+      expect(acceptanceEvent.recordedAtIso < keptEvent.recordedAtIso).toBe(true);
+      service.saveManualTermCorrection({
+        loanId: "incomplete-mortgage",
+        field: "originalPrincipalMinor",
+        expectedRevision: kept.revision,
+        decision: "use-bank",
+        sourceVersionId: accepted.id,
+      });
+      const resolved = service.getManualTerms("incomplete-mortgage");
+      expect(resolved.fields.originalPrincipalMinor).toMatchObject({
+        manualValue: 10_000_000,
+        sourceVersionId: accepted.id,
+        conflict: false,
+      });
+      service.confirmUndo(service.previewUndo("incomplete-mortgage").previewId);
+      expect(service.getManualTerms("incomplete-mortgage")
+        .fields.originalPrincipalMinor.manualValue).toBe(10_000_000);
+      expect(database.listMortgageEvidenceVersions(householdId, "incomplete-mortgage")[0]?.id)
+        .toBe(accepted.id);
+
+      const snapshotPath = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      const restoredTerms = createMortgageBankImportService(restored).getManualTerms("incomplete-mortgage");
+      expect(restoredTerms.fields.originalPrincipalMinor.manualValue).toBe(10_000_000);
+      expect(restoredTerms.history).toHaveLength(3);
+      expect(createLoanRegistry(restored).list()).toEqual([]);
+      const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as BackupSnapshot;
+      const keepEvent = snapshot.mortgageManualTermCorrections.find((event) => event.decision === "keep-manual");
+      if (keepEvent === undefined) throw new Error("Expected a keep-manual decision.");
+      const forged = {
+        ...snapshot,
+        mortgageManualTermCorrections: snapshot.mortgageManualTermCorrections.map((event) =>
+          event.id === keepEvent.id ? { ...event, value: 10_400_000 } : event),
+      };
+      writeFileSync(snapshotPath, JSON.stringify(forged), "utf8");
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/manual term corrections/i);
+      writeFileSync(snapshotPath, JSON.stringify({
+        ...snapshot,
+        metadata: { ...snapshot.metadata, version: "27" },
+        mortgageManualTermCorrections: [],
+        mortgageEvidenceVersions: snapshot.mortgageEvidenceVersions.map((version) => ({
+          ...version,
+          termComparisons: [{
+            field: "effectiveAnnualRateBasisPoints", sourceLabel: "Effective rate",
+            sourceValueBasisPoints: 525, savedValueBasisPoints: 525, status: "matches",
+          }],
+        })),
+      }), "utf8");
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/mortgage evidence versions/i);
+      writeFileSync(snapshotPath, JSON.stringify({
+        ...snapshot,
+        metadata: { ...snapshot.metadata, version: "27" },
+        mortgageManualTermCorrections: [],
+        loanBalanceSnapshots: [{
+          id: "balance", loanId: "incomplete-mortgage", amountMinor: 9_000_000,
+          currencyCode: "NOK", effectiveDateIso: "2026-02-01",
+          recordedAtIso: "2026-02-01T12:00:00.000Z",
+        }],
+      }), "utf8");
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/loan balance/i);
+      const { mortgageManualTermCorrections: _omitted, ...missingHistory } = snapshot;
+      writeFileSync(snapshotPath, JSON.stringify(missingHistory), "utf8");
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/collections/i);
+      writeFileSync(snapshotPath, JSON.stringify({
+        ...snapshot, mortgageEvidenceLifecycleEvents: [null],
+      }), "utf8");
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/mortgage evidence lifecycle/i);
+      writeFileSync(snapshotPath, JSON.stringify({
+        ...snapshot,
+        mortgageManualTermCorrections: snapshot.mortgageManualTermCorrections.map((event) =>
+          event.id === keepEvent.id
+            ? { ...event, recordedAtIso: event.recordedAtIso.replace("Z", "+14:00") }
+            : event),
+      }), "utf8");
+      expect(() => restoreBackupSnapshot({ snapshotPath })).toThrow(/manual term corrections/i);
+    } finally {
+      database.close();
+      restored.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("accepts verified monthly periods from a paired annual-summary bank layout without guessing missing facts", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-grouped-pair-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
@@ -1336,6 +1547,35 @@ describe("bounded mortgage HTML file reads", () => {
       });
       expect(loans.list()[0]?.principalMinor).toBe(300_000_000);
       expect(loans.list()[0]?.balances[0]?.amountMinor).toBe(9_800_000);
+
+      database.createSourceOnlyLoanRecord({
+        id: "incomplete-term-conflict",
+        householdId: "household-mortgage-term-conflict",
+        label: "Incomplete mortgage",
+        currencyCode: "NOK",
+        createdAtIso: "2026-11-21T12:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+        recordStatus: "source-only",
+      });
+      createLoanRegistry(database, { createId: () => "incomplete-balance" }).appendBalance({
+        loanId: "incomplete-term-conflict",
+        effectiveDateIso: "2026-11-21",
+        amountMinor: 9_800_000,
+      });
+      const incompletePreview = await service.previewFiles({
+        filePaths: [detailsFilePath, scheduleFilePath],
+        target: { kind: "existing", loanId: "incomplete-term-conflict" },
+        attachmentConfirmed: true,
+      });
+      expect(incompletePreview.termComparisons).toEqual([{
+        field: "remainingPrincipalMinor",
+        sourceLabel: "Restgjeld",
+        sourceValueMinor: 9_900_000,
+        savedValueMinor: 9_800_000,
+        currencyCode: "NOK",
+        savedEffectiveDateIso: "2026-11-21",
+        status: "differs",
+      }]);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

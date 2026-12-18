@@ -16,6 +16,7 @@ type LoanHistoryExportSource = Pick<LocalLedgerDatabase,
   | "listLoanChangeEvents"
   | "listMortgageEvidenceVersions"
   | "listMortgageEvidenceLifecycleEvents"
+  | "listMortgageManualTermCorrections"
   | "listMortgageBankLayoutMappings"
   | "listMortgagePaymentDecisions"
   | "listMortgageHistoricalPaymentDecisions"
@@ -149,10 +150,12 @@ export function exportLoanHistoryToFile(
     version: 1,
     loanRecords,
     sourceOnlyLoanRecords,
-    loanBalanceSnapshots: loanRecords.flatMap((loan) => ledger.listLoanBalanceSnapshots(loan.id)),
+    loanBalanceSnapshots: [...loanRecords, ...sourceOnlyLoanRecords]
+      .flatMap((loan) => ledger.listLoanBalanceSnapshots(loan.id)),
     loanChangeEvents: ledger.listLoanChangeEvents(householdId),
     mortgageEvidenceVersions: ledger.listMortgageEvidenceVersions(householdId),
     mortgageEvidenceLifecycleEvents: ledger.listMortgageEvidenceLifecycleEvents(householdId),
+    mortgageManualTermCorrections: ledger.listMortgageManualTermCorrections(householdId),
     mortgageBankLayoutMappings: ledger.listMortgageBankLayoutMappings(householdId),
     mortgagePaymentDecisions: ledger.listMortgagePaymentDecisions(householdId),
     mortgageHistoricalPaymentDecisions: ledger.listMortgageHistoricalPaymentDecisions(householdId),

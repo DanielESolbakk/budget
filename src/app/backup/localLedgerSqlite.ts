@@ -668,6 +668,8 @@ export function createLocalLedgerDatabase(
     appendLoanChangeEvent,
     listLoanChangeEvents,
     getMortgageEvidenceRevision,
+    listMortgageManualTermCorrections,
+    appendMortgageManualTermCorrection,
     appendMortgageEvidenceVersion,
     listMortgageEvidenceLifecycleEvents,
     appendMortgageEvidencePeriodReconciliationEvent,
@@ -744,6 +746,7 @@ export function createLocalLedgerDatabase(
       listLoanChangeEvents,
       listMortgageEvidenceVersions,
       listMortgageEvidenceLifecycleEvents,
+      listMortgageManualTermCorrections,
       listMortgageBankLayoutMappings,
       listMortgagePaymentDecisions,
       listMortgageHistoricalPaymentDecisions,
@@ -778,6 +781,7 @@ export function createLocalLedgerDatabase(
         DELETE FROM loan_balance_snapshots;
         DELETE FROM loan_change_events;
         DELETE FROM mortgage_evidence_lifecycle_events;
+        DELETE FROM mortgage_manual_term_corrections;
         DELETE FROM mortgage_payment_decisions;
         DELETE FROM mortgage_historical_payment_decisions;
         DELETE FROM mortgage_evidence_versions;
@@ -1014,6 +1018,8 @@ export function createLocalLedgerDatabase(
     appendLoanChangeEvent,
     listLoanChangeEvents,
     getMortgageEvidenceRevision,
+    listMortgageManualTermCorrections,
+    appendMortgageManualTermCorrection,
     appendMortgageEvidenceVersion,
     listMortgageEvidenceLifecycleEvents,
     appendMortgageEvidencePeriodReconciliationEvent,

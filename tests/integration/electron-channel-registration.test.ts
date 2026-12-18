@@ -730,6 +730,24 @@ describe("Electron channel registration and live ledger wiring", () => {
         ],
       });
       expect(invoke("mortgageImport:listEvidenceSummaries")).toEqual([accepted]);
+      const manualTerms = getRecord(invoke("mortgageImport:getManualTerms", accepted.loanId), "manual terms");
+      const correction = {
+        loanId: accepted.loanId,
+        field: "nominalAnnualRateBasisPoints",
+        expectedRevision: manualTerms["revision"],
+        decision: "manual",
+        value: 525,
+      };
+      await expect(invoke("mortgageImport:saveManualTermCorrection", correction))
+        .resolves.toMatchObject({
+          fields: { nominalAnnualRateBasisPoints: { manualValue: 525 } },
+        });
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:saveManualTermCorrection", {
+        ...correction, decision: "unknown",
+      }))).rejects.toThrow(/decision/i);
+      await expect(Promise.resolve().then(() => invoke("mortgageImport:saveManualTermCorrection", {
+        ...correction, value: -1,
+      }))).rejects.toThrow(/value/i);
       const ledger = createLocalLedgerDatabase({ dbPath });
       let accountId: string;
       try {

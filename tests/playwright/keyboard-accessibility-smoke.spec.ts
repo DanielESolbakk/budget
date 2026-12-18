@@ -249,16 +249,21 @@ test.describe("Keyboard accessibility smoke", () => {
     await expect(loans.loan("Keyboard mortgage")).toBeFocused();
 
     await window.setViewportSize({ width: 390, height: 844 });
-    await expect(loans.backToLoanListButton).toBeVisible();
-    await loans.backToLoanListButton.focus();
-    await window.keyboard.press("Enter");
-    await expect(loans.loanNavigation).toBeVisible();
-    const keyboardMortgageButton = loans.loanNavigation.getByRole("button", {
-      name: "Select loan Keyboard mortgage",
-      exact: true,
+    await expect(loans.backToLoanListButton).toHaveCount(0);
+    await loans.addLoan({
+      label: "Second mortgage",
+      principal: "100000",
+      annualInterestRate: "5",
+      termYears: "5",
+      paymentAmount: "2000",
+      paymentFrequency: "monthly",
+      currencyCode: "NOK",
     });
-    await keyboardMortgageButton.focus();
-    await window.keyboard.press("Enter");
+    const switchLoan = loans.section.getByRole("combobox", { name: "Switch loan", exact: true });
+    await expect(switchLoan).toBeVisible();
+    await switchLoan.focus();
+    await window.keyboard.press("Home");
+    await expect(switchLoan).toBeFocused();
     await expect(loans.loan("Keyboard mortgage")).toBeVisible();
   });
 

@@ -279,6 +279,8 @@ export function resolveRendererBudgetApi(
       correctChange: desktopOnlyAction,
     },
     mortgageImport: {
+      getManualTerms: desktopOnlyAction,
+      saveManualTermCorrection: desktopOnlyAction,
       previewFiles: desktopOnlyAction,
       assignTarget: desktopOnlyAction,
       applyScheduleMapping: desktopOnlyAction,

@@ -52,6 +52,7 @@ import type {
   MortgageEvidenceUndoEvent,
   MortgageEvidenceVersionInput,
   MortgageBankLayoutMapping,
+  MortgageManualTermCorrection,
 } from "../../shared/mortgageBankEvidence.js";
 import type { MortgageIdentityFingerprinter } from "../../domain/import/mortgageIdentityFingerprint.js";
 import type { MortgagePaymentDecision } from "../../domain/import/mortgagePaymentDecisions.js";
@@ -134,6 +135,14 @@ export interface LocalLedgerDatabase {
   appendLoanChangeEvent: (event: LoanChangeHistoryEntry) => void;
   listLoanChangeEvents: (householdId: string, loanId?: string) => LoanChangeHistoryEntry[];
   getMortgageEvidenceRevision: (loanId: string, householdId: string) => string | null;
+  listMortgageManualTermCorrections: (
+    householdId: string, loanId?: string
+  ) => MortgageManualTermCorrection[];
+  appendMortgageManualTermCorrection: (
+    correction: MortgageManualTermCorrection,
+    expectedLoanRevision: string,
+    validateCurrent: () => void
+  ) => void;
   appendMortgageEvidenceVersion: (
     input: MortgageEvidenceVersionInput,
     expectedLoanRevision: string | null,

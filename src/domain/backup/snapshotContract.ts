@@ -32,13 +32,14 @@ import type {
   MortgageEvidenceLifecycleEvent,
   MortgageEvidenceVersion,
   MortgageBankLayoutMapping,
+  MortgageManualTermCorrection,
 } from "../../shared/mortgageBankEvidence.js";
 
 /** Snapshot format version – increment when the serialized recovery contract changes. */
-export const SNAPSHOT_VERSION = "27" as const;
+export const SNAPSHOT_VERSION = "28" as const;
 
 export type SnapshotVersion =
-  | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13" | "14" | "15" | "16" | "17" | "18" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26" | typeof SNAPSHOT_VERSION;
+  | "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "10" | "11" | "12" | "13" | "14" | "15" | "16" | "17" | "18" | "19" | "20" | "21" | "22" | "23" | "24" | "25" | "26" | "27" | typeof SNAPSHOT_VERSION;
 
 export interface ImportOperationSnapshot {
   importJobId: string;
@@ -103,6 +104,7 @@ export interface BackupSnapshot {
   loanChangeEvents: LoanChangeHistoryEntry[];
   mortgageEvidenceVersions: MortgageEvidenceVersion[];
   mortgageEvidenceLifecycleEvents: MortgageEvidenceLifecycleEvent[];
+  mortgageManualTermCorrections: MortgageManualTermCorrection[];
   mortgageBankLayoutMappings: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions: MortgagePaymentDecision[];
   mortgageHistoricalPaymentDecisions: MortgageHistoricalPaymentDecision[];
@@ -141,6 +143,7 @@ export interface LedgerSnapshotData {
   loanChangeEvents?: LoanChangeHistoryEntry[];
   mortgageEvidenceVersions?: MortgageEvidenceVersion[];
   mortgageEvidenceLifecycleEvents?: MortgageEvidenceLifecycleEvent[];
+  mortgageManualTermCorrections?: MortgageManualTermCorrection[];
   mortgageBankLayoutMappings?: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions?: MortgagePaymentDecision[];
   mortgageHistoricalPaymentDecisions?: MortgageHistoricalPaymentDecision[];
@@ -232,6 +235,7 @@ export interface RestoreSnapshotOutput {
   loanChangeEvents: LoanChangeHistoryEntry[];
   mortgageEvidenceVersions: MortgageEvidenceVersion[];
   mortgageEvidenceLifecycleEvents: MortgageEvidenceLifecycleEvent[];
+  mortgageManualTermCorrections: MortgageManualTermCorrection[];
   mortgageBankLayoutMappings: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions: MortgagePaymentDecision[];
   mortgageHistoricalPaymentDecisions: MortgageHistoricalPaymentDecision[];
