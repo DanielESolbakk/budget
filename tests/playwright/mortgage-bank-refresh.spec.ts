@@ -288,6 +288,8 @@ test("rolling schedule coverage is not presented as changed payments", async ({
   await expect(comparison.getByRole("row", { name: /2027-01 Added future coverage/ })).toBeVisible();
   const periods = comparison.getByRole("region", { name: "Mortgage refresh periods", exact: true });
   await expect(periods).toContainText("The new schedule extends beyond the previous evidence.");
+  await expect(periods.getByRole("columnheader", { name: "Period", exact: true })).toHaveCount(1);
+  await expect(periods.getByRole("columnheader", { name: "Details", exact: true })).toHaveCount(1);
   await expect.poll(() => periods.evaluate((element) =>
     element.scrollWidth - element.clientWidth
   )).toBeLessThanOrEqual(1);
@@ -572,6 +574,8 @@ test("refresh blocks a different loan part without allowing a same-loan decision
   await expect(preview).toContainText(
     "The document identity or currency conflicts with the selected loan."
   );
+  await expect(preview.getByLabel("Source details and checks", { exact: true }))
+    .toHaveAttribute("open");
   await expect(preview.getByRole("radio", {
     name: "Same loan refresh",
     exact: true,
