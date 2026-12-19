@@ -2833,6 +2833,23 @@ describe("mortgage reconciliation", () => {
       const laterVersion = restoredImporter.acceptPreview(
         laterPreview.previewId, true, false, { kind: "same-loan" }
       );
+      const manualTerms = restoredImporter.getManualTerms(laterVersion.loanId);
+      restoredImporter.saveManualTermCorrection({
+        loanId: laterVersion.loanId,
+        field: "originalPrincipalMinor",
+        value: 10_500_000,
+        expectedRevision: manualTerms.revision,
+        decision: "manual",
+      });
+      database.appendImportJobAndTransactions({
+        id: "later-import", householdId: "household-a", sourceType: "csv",
+        sourceName: "synthetic-later.csv", startedAtIso: "2026-02-04T00:00:00.000Z",
+      }, [{
+        id: "later-booked-payment", householdId: "household-a", accountId: "account-a",
+        bookedAtIso: "2026-02-04", amountMinor: -105_000, currencyCode: "NOK",
+        merchantRaw: "Synthetic lender", sourceReference: "later-payment",
+        sourceType: "csv", importJobId: "later-import",
+      }]);
       const laterLoans = createLoanRegistry(database, {
         createId: (() => { let id = 0; return () => `later-loan-change-${++id}`; })(),
         now: () => new Date("2026-12-31T12:00:00.000Z"),
@@ -2842,11 +2859,30 @@ describe("mortgage reconciliation", () => {
         effectiveDateIso: "2026-01-30",
         change: { kind: "rate-change", annualInterestRateBasisPoints: 550 },
       });
+      const laterReconciliation = restoredImporter.listEvidenceSummaries()
+        .find((entry) => entry.id === laterVersion.id)?.reconciliationCandidates
+        .find((entry) => entry.schedulePeriodKey === "2026-01");
+      if (laterReconciliation === undefined) throw new Error("Expected a dependent review of the later source.");
+      const dependentDecision = restoredImporter.reconcileInvalidatedPeriod({
+        loanId: laterVersion.loanId,
+        ...laterReconciliation,
+      });
+      const beforeBlockedUndo = database.loadLedgerSnapshotData();
+      const cancelledUndo = restoredImporter.previewUndo(refreshedVersion.loanId);
+      expect(cancelledUndo.conflicts).toContainEqual({
+        kind: "predecessor-invalid", periodKeys: ["2026-01"],
+      });
+      expect(restoredImporter.cancelUndoPreview(cancelledUndo.previewId)).toBe(true);
+      expect(() => restoredImporter.confirmUndo(cancelledUndo.previewId)).toThrow(/not found or has expired/i);
+      expect(database.loadLedgerSnapshotData()).toEqual(beforeBlockedUndo);
       const blockedUndo = restoredImporter.previewUndo(refreshedVersion.loanId);
       expect(blockedUndo.conflicts).toContainEqual({
         kind: "predecessor-invalid", periodKeys: ["2026-01"],
       });
       expect(() => restoredImporter.confirmUndo(blockedUndo.previewId)).toThrow(/resolve.*loan change/i);
+      expect(database.loadLedgerSnapshotData()).toEqual(beforeBlockedUndo);
+      expect(restoredImporter.listEvidenceSummaries().find((entry) => entry.id === laterVersion.id)
+        ?.isActive).toBe(true);
       const correction = laterLoans.correctChange({
         action: "void",
         loanId: refreshedVersion.loanId,
@@ -2868,6 +2904,24 @@ describe("mortgage reconciliation", () => {
       expect(database.getTransactionById("payment-a")).toMatchObject({
         bookedAtIso: "2026-02-01", amountMinor: -110000,
       });
+      expect(database.getTransactionById("later-booked-payment")).toMatchObject({
+        bookedAtIso: "2026-02-04", amountMinor: -105_000,
+      });
+      expect(restoredImporter.getManualTerms(laterVersion.loanId).fields.originalPrincipalMinor.manualValue)
+        .toBe(10_500_000);
+      expect(database.loadLedgerSnapshotData().mortgageEvidenceLifecycleEvents).toContainEqual(dependentDecision);
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: databasePath });
+      const reopenedImporter = createMortgageBankImportService(database);
+      expect(reopenedImporter.listEvidenceSummaries().find((entry) => entry.id === refreshedVersion.id))
+        .toMatchObject({ isActive: true, invalidatedSchedulePeriodKeys: [] });
+      expect(reopenedImporter.getManualTerms(laterVersion.loanId).fields.originalPrincipalMinor.manualValue)
+        .toBe(10_500_000);
+      expect(database.getTransactionById("later-booked-payment")?.amountMinor).toBe(-105_000);
+      const reopenedEvents = database.loadLedgerSnapshotData().mortgageEvidenceLifecycleEvents;
+      expect(reopenedEvents).toContainEqual(dependentDecision);
+      expect(() => reopenedImporter.confirmUndo(undo.previewId)).toThrow(/not found or has expired/i);
+      expect(database.loadLedgerSnapshotData().mortgageEvidenceLifecycleEvents).toEqual(reopenedEvents);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
