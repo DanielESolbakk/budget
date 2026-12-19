@@ -2088,6 +2088,14 @@ test("resolves a later change before undo while retaining manual terms and booke
     const beforeReplay = await restartedWindow.evaluate(() => (
       globalThis as typeof globalThis & { budgetApi: BudgetApi }
     ).budgetApi.mortgageImport.listEvidenceSummaries());
+    expect(beforeReplay).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        versionNumber: 1,
+        isActive: true,
+        documentRoles: expect.arrayContaining(["details", "schedule"]),
+        scheduleValidationStatus: "valid",
+      }),
+    ]));
     await restartedApp.evaluate((_, selectedPaths: readonly string[]) => {
       process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
       process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
