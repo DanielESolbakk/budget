@@ -42,8 +42,7 @@ export function buildCsvRow(
   transaction: Transaction,
   context: CsvExportContext = {}
 ): ExportCsvRow {
-  const currencyCode = transaction.currencyCode ??
-    context.accounts?.find((account) => account.id === transaction.accountId)?.currencyCode;
+  const currencyCode = transaction.currencyCode;
   const conversion = currencyCode === undefined
     ? undefined
     : convertCurrencyAmount({

@@ -39,7 +39,7 @@ export function createImportHistoryRepository(db: DatabaseSync): ImportHistoryRe
       for (const job of legacyJobs) {
         const transactions = db.prepare(`
           SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-            currency_code, source_type, source_reference, category_id, import_job_id,
+            currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id,
             category_allocations_json
           FROM transactions
           WHERE import_job_id = ?
@@ -77,7 +77,7 @@ export function createImportHistoryRepository(db: DatabaseSync): ImportHistoryRe
     const readCategoryIds = createCategoryIdReader(db);
     const transactions = db.prepare(`
       SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-        currency_code, source_type, source_reference, category_id, import_job_id,
+        currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id,
         category_allocations_json
       FROM transactions
       WHERE import_job_id = ?
@@ -99,7 +99,7 @@ export function createImportHistoryRepository(db: DatabaseSync): ImportHistoryRe
         bookedAtIso: transaction.bookedAtIso,
         amountMinor: transaction.amountMinor,
         merchantRaw: transaction.merchantRaw,
-        currencyCode: transaction.currencyCode ?? "NOK",
+        currencyCode: transaction.currencyCode,
         reason: baselines.has(transaction.id) ? "changed-after-import" : "baseline-unavailable",
       };
     });
@@ -187,7 +187,7 @@ export function createImportHistoryRepository(db: DatabaseSync): ImportHistoryRe
 
     const transactions = db.prepare(`
       SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw,
-        currency_code, source_type, source_reference, category_id, import_job_id,
+        currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id,
         category_allocations_json
       FROM transactions
       WHERE import_job_id = ?
@@ -240,7 +240,7 @@ export function createImportHistoryRepository(db: DatabaseSync): ImportHistoryRe
               bookedAtIso: transaction.bookedAtIso,
               amountMinor: transaction.amountMinor,
               merchantRaw: transaction.merchantRaw,
-              currencyCode: transaction.currencyCode ?? "NOK",
+              currencyCode: transaction.currencyCode,
               reason: baselineJson === undefined ? "baseline-unavailable" : "changed-after-import",
             });
           }
@@ -268,7 +268,7 @@ export function createImportHistoryRepository(db: DatabaseSync): ImportHistoryRe
             bookedAtIso: transaction.bookedAtIso,
             amountMinor: transaction.amountMinor,
             merchantRaw: transaction.merchantRaw,
-            currencyCode: transaction.currencyCode ?? "NOK",
+            currencyCode: transaction.currencyCode,
             reason: baselines.has(transaction.id) ? "changed-after-import" : "baseline-unavailable",
           });
         }

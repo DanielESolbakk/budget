@@ -83,6 +83,7 @@ describe("mortgage payment decisions", () => {
     const reviewed: MortgagePaymentDecision = {
       ...confirmed, id: "decision-2", sequence: 2, action: "reconfirm",
       sourceVersionId: "version-b", obligationRevision: "new-obligation-revision",
+      transactionRevision: "new-transaction-revision",
     };
     expect(getActiveMortgagePaymentDecisions([confirmed, reviewed])).toEqual([reviewed]);
     expect(() => assessMortgagePaymentDecisions([
@@ -105,6 +106,26 @@ describe("mortgage payment decisions", () => {
 
     expect(assessMortgagePaymentDecisions([confirmed, reversed]).unavailableTransactionIds)
       .toEqual(["payment-a", "refund-a"]);
+  });
+
+  it("rejects a reversal tied to an outdated payment revision or account", () => {
+    const confirmed: MortgagePaymentDecision = { ...rejected, action: "confirm" };
+    const reversal: MortgagePaymentDecision = {
+      ...confirmed,
+      id: "decision-2",
+      sequence: 2,
+      action: "reverse",
+      reversalOfDecisionId: confirmed.id,
+      reversalTransactionId: "refund-a",
+      reversalTransactionRevision: "refund-revision-a",
+    };
+
+    expect(() => assessMortgagePaymentDecisions([
+      confirmed, { ...reversal, transactionRevision: "corrected-transaction-revision" },
+    ])).toThrow(/reversal/i);
+    expect(() => assessMortgagePaymentDecisions([
+      confirmed, { ...reversal, accountId: "account-b" },
+    ])).toThrow(/reversal/i);
   });
 
   it("rejects an unlink that claims different account or accepted evidence", () => {

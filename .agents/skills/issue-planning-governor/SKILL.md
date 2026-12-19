@@ -14,9 +14,9 @@ Govern Feature, Story, Enabler, and Test planning, not implementation. Epics are
 
 ## Rules
 
-- Never delete; close only for completed criteria or a linked successor.
+- Never delete. Close for completed criteria, a linked successor, or an owner-approved cancellation as not planned. Before closing a cancelled issue, provide its link and reason, obtain explicit owner approval, and record the rationale.
 - `planning-invalid` blocks readiness. Repair only after a fresh failure, at most twice. Timeout or permission failure stops the validation run; unresolved blockers stop assignment, not planning.
-- Use GitHub MCP, never `gh`; inspect available Actions tools rather than assuming capabilities. Issue-record updates need no PR; repository-file changes do.
+- Use GitHub MCP, never `gh`; inspect Actions tools rather than assuming capabilities. Issue-record updates need no PR; repository-file changes do.
 - Serialize GitHub MCP issue writes. Never parallelize issue creation; verify each created issue before creating the next.
 - Keep transaction content local; add no cloud processing, telemetry, or analytics.
 - Use `- #NUMBER` references in structured sections; ban uncertainty in tasks, criteria, and validation commands.

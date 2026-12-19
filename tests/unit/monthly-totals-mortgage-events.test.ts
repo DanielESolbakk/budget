@@ -31,6 +31,7 @@ describe("MonthlyTotalsSection mortgage events", () => {
         mortgageCashEvents: [{
           householdId: "household-a",
           loanId: "loan-a",
+          loanLabel: "Home mortgage",
           loanPartId: null,
           periodStartIso: "2026-01-01",
           periodEndExclusiveIso: "2026-02-01",
@@ -80,6 +81,7 @@ describe("MonthlyTotalsSection mortgage events", () => {
     })).replace(/\s/g, " ");
 
     expect(markup).toContain("Scheduled mortgage obligations");
+    expect(markup).toContain("Home mortgage");
     expect(markup).toContain("1 250,00 kr");
     expect(markup).toContain("Booked −1 250,00 kr on 2026-02-02");
     expect(markup).toContain("Planned principal 1 000,00 kr");
@@ -87,9 +89,29 @@ describe("MonthlyTotalsSection mortgage events", () => {
     expect(markup).toContain("Planned fee 10,00 kr");
     expect(markup).toContain("Partial statement coverage");
     expect(markup).toContain("Scheduled obligations are separate from recorded transaction totals.");
+    expect(markup).toContain("Booked total −1 250,00 kr.");
+    expect(markup).toContain("Remaining 0,00 kr.");
+    expect(markup).toContain("Difference 0,00 kr.");
     expect(markup).toContain("0,00 kr");
 
     const event = viewContract.snapshot.mortgageCashEvents[0]!;
+    const multipleLoans: ReadyDashboardViewContract = {
+      ...viewContract,
+      snapshot: {
+        ...viewContract.snapshot,
+        mortgageCashEvents: [
+          event,
+          { ...event, loanId: "loan-b", loanLabel: "Cabin mortgage", obligationId: "obligation-b" },
+        ],
+      },
+    };
+    const multipleLoansMarkup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: multipleLoans,
+      refreshKey: 0,
+    }));
+    expect(multipleLoansMarkup).toContain("Home mortgage");
+    expect(multipleLoansMarkup).toContain("Cabin mortgage");
+
     const unknownComponents: ReadyDashboardViewContract = {
       ...viewContract,
       snapshot: {
@@ -132,6 +154,9 @@ describe("MonthlyTotalsSection mortgage events", () => {
       refreshKey: 0,
     }));
     expect(pendingMarkup).toContain("Pending bank observation (not booked)");
+    expect(pendingMarkup).toContain("Booked amount unknown.");
+    expect(pendingMarkup).toContain("Remaining unknown.");
+    expect(pendingMarkup).toContain("Difference unknown.");
     expect(pendingMarkup).not.toContain("Booked −1");
 
     const relinked: ReadyDashboardViewContract = {

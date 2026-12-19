@@ -163,6 +163,7 @@ describe("csv-import-runtime-helpers", () => {
           amounts: [],
           rows: [],
           fullyReconciled: false,
+          hasUnknownCurrency: false,
         },
       };
 

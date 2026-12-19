@@ -109,7 +109,7 @@ describe("same-merchant propagation preview", () => {
           merchantRaw: "Rema   1000",
           accountName: "Brukskonto",
           amountMinor: -710,
-          currencyCode: "NOK",
+          currencyCode: undefined,
           proposedCategoryId: "groceries",
         },
         {

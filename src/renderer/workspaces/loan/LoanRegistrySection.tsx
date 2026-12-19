@@ -52,6 +52,8 @@ export function LoanRegistrySection({
   refreshRevision,
   onViewProperty,
   onMortgageDataChanged,
+  requestedMortgageReview,
+  onMortgageReviewRequestHandled,
 }: LoanRegistrySectionProps): React.JSX.Element {
   const [loans, setLoans] = React.useState<LoanWithBalances[]>([]);
   const [sourceOnlyLoans, setSourceOnlyLoans] = React.useState<SourceOnlyLoanWithBalances[]>([]);
@@ -80,6 +82,7 @@ export function LoanRegistrySection({
   >({});
   const loanRecordRefs = React.useRef<Record<string, HTMLElement | null>>({});
   const focusSelectedLoanIdRef = React.useRef<string | null>(null);
+  const processedMortgageReviewRequestIdRef = React.useRef<number | null>(null);
   const addLoanButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const restoreAddLoanFocusRef = React.useRef(false);
 
@@ -99,6 +102,28 @@ export function LoanRegistrySection({
     loanRecord.scrollIntoView({ block: "start" });
     loanRecord.focus();
   }, [isLoanFormOpen, loans, selectedLoanId, sourceOnlyLoans]);
+
+  React.useEffect(() => {
+    if (!isActive || isLoading || requestedMortgageReview === null ||
+        processedMortgageReviewRequestIdRef.current === requestedMortgageReview.requestId) return;
+    processedMortgageReviewRequestIdRef.current = requestedMortgageReview.requestId;
+    const loanExists = loans.some((loan) => loan.id === requestedMortgageReview.loanId) ||
+      sourceOnlyLoans.some((loan) => loan.id === requestedMortgageReview.loanId);
+    if (!loanExists) {
+      setLoadError("The requested loan is no longer available. Return to the overview and choose an existing loan.");
+      onMortgageReviewRequestHandled(requestedMortgageReview.requestId);
+      return;
+    }
+    focusSelectedLoanIdRef.current = requestedMortgageReview.loanId;
+    setSelectedLoanId(requestedMortgageReview.loanId);
+  }, [
+    isActive,
+    isLoading,
+    loans,
+    onMortgageReviewRequestHandled,
+    requestedMortgageReview,
+    sourceOnlyLoans,
+  ]);
 
   React.useEffect(() => {
     if (!isActive) return;
@@ -697,6 +722,10 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
+                    openPaymentReviewRequestId={requestedMortgageReview?.loanId === loan.id
+                      ? requestedMortgageReview.requestId
+                      : null}
+                    onPaymentReviewRequestHandled={onMortgageReviewRequestHandled}
                     relatedLoans={[...loans, ...sourceOnlyLoans]}
                     properties={properties}
                     evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
@@ -844,6 +873,88 @@ export function LoanRegistrySection({
           </div>
           </div>
         </>
+      )}
+      {sourceOnlyLoans.length > 0 && (
+        <div
+          role="region"
+          className="loan-source-only-records"
+          aria-label="Source-only loan records"
+        >
+          <h3>Source-only loans</h3>
+          <ul className="loan-source-only-list">
+            {sourceOnlyLoans.map((loan) => {
+              const linkedProperty = loan.propertyId === undefined
+                ? undefined
+                : properties.find((property) => property.id === loan.propertyId);
+              return (
+                <li className="loan-source-only-record" key={loan.id}>
+                  <div className="loan-source-only-heading">
+                    <h4>{loan.label}</h4>
+                    <span>Source-only</span>
+                  </div>
+                  <dl className="loan-terms">
+                    <div>
+                      <dt>Currency</dt>
+                      <dd>{loan.currencyCode}</dd>
+                    </div>
+                    <div>
+                      <dt>Property</dt>
+                      <dd>{linkedProperty?.label ?? "No property linked"}</dd>
+                    </div>
+                  </dl>
+                  <p>No actual balance or complete loan terms are recorded.</p>
+                  {mortgageEvidenceSummaries.some((version) => version.loanId === loan.id) && (
+                    <ul className="loan-mortgage-evidence-history">
+                      {mortgageEvidenceSummaries
+                        .filter((version) => version.loanId === loan.id)
+                        .map((version) => {
+                          const differenceSummary = mortgageTermDifferenceSummary(version);
+                          const invalidatedSummary = mortgageInvalidatedPeriodSummary(version);
+                          return (
+                            <li key={version.id}>
+                              Evidence version {version.versionNumber} ·{" "}
+                              {version.sourceAsOfDateIso ?? "Source date not identified"} · imported{" "}
+                              {version.importedAtIso} ·{" "}
+                              {version.attachment.status === "confirmed"
+                                ? "Attachment confirmed by user"
+                                : "Attachment verified by identifiers"}
+                              {differenceSummary === null ? "" : ` · ${differenceSummary}`}
+                              {invalidatedSummary === null ? "" : ` · ${invalidatedSummary}`}
+                            </li>
+                          );
+                        })}
+                    </ul>
+                  )}
+                  <LoanMortgageImportPanel
+                    loanId={loan.id}
+                    loanLabel={loan.label}
+                    loanCurrencyCode={loan.currencyCode}
+                    openPaymentReviewRequestId={requestedMortgageReview?.loanId === loan.id
+                      ? requestedMortgageReview.requestId
+                      : null}
+                    onPaymentReviewRequestHandled={onMortgageReviewRequestHandled}
+                    relatedLoans={[...loans, ...sourceOnlyLoans]}
+                    properties={properties}
+                    evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
+                      summary.loanId === loan.id
+                    )}
+                    actualBalanceCount={0}
+                    onAccepted={onMortgageEvidenceAccepted}
+                    onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
+                    onMortgageDataChanged={onMortgageDataChanged}
+                  />
+                  <LoanChangeHistoryPanel
+                    loanId={loan.id}
+                    loanLabel={loan.label}
+                    currencyCode={loan.currencyCode}
+                    relatedLoans={[...loans, ...sourceOnlyLoans]}
+                    onChangeSaved={refreshMortgageEvidenceSummaries}
+                  />
+                </li>
+              );
+            })}
+          </ul>
+        </div>
       )}
     </section>
   );

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isCurrencyCode } from "../types.js";
 import type {
   ImportedTransactionStatus,
   PendingTransactionObservation,
@@ -561,6 +562,12 @@ export function parseRogalandStatementText(
     };
   }
 
+  const statedCurrencies = new Set(lines.slice(0, tableHeaderIndex).flatMap((line) => {
+    const match = /^\s*Valuta\s*:\s*([A-Z]{3})\s*$/i.exec(line);
+    return match === null ? [] : [match[1]!.toUpperCase()];
+  }));
+  const statedCurrency = statedCurrencies.size === 1 ? [...statedCurrencies][0] : undefined;
+  const currencyCode = isCurrencyCode(statedCurrency) ? statedCurrency : undefined;
   const transactionLines = lines.slice(tableHeaderIndex + 1).filter((l) => l.trim().length > 0);
 
   const idPrefix = options.idPrefix ?? "pdf";
@@ -590,14 +597,16 @@ export function parseRogalandStatementText(
         };
       }
       if (error !== undefined) {
-        sourceRows.push({ lineNumber, currencyCode: "NOK" });
+        sourceRows.push({ lineNumber, ...(currencyCode === undefined ? {} : { currencyCode }) });
         unresolvedRows.push({ lineNumber, rawRow: line.trim(), errors: [error] });
       }
       continue;
     }
 
     const [, rawDate = "", rawDescription = "", rawAmount = ""] = match;
-    const sourceRow: PdfTextSourceRow = { lineNumber, currencyCode: "NOK" };
+    const sourceRow: PdfTextSourceRow = {
+      lineNumber, ...(currencyCode === undefined ? {} : { currencyCode }),
+    };
     sourceRows.push(sourceRow);
     const sourceAmount = parseNorwegianAmount(rawAmount);
     if (sourceAmount !== null) sourceRow.amountMinor = toMinorUnits(sourceAmount);
@@ -645,7 +654,7 @@ export function parseRogalandStatementText(
       bookedAtIso,
       amountMinor: toMinorUnits(amount),
       merchantRaw: description,
-      currencyCode: "NOK",
+      ...(currencyCode === undefined ? {} : { currencyCode }),
       sourceType: "pdf",
     };
 

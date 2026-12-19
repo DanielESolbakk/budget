@@ -546,12 +546,12 @@ test.describe("local dated exchange-rate workflow", () => {
       await loadReportButton.focus();
       await window.keyboard.press("Enter");
       const euroTransaction = report.getByRole("group", { name: "Synthetic EUR income" });
-      await expect(euroTransaction).toContainText("EUR 100,00");
+      await expect(euroTransaction).toContainText(/100,00\s*EUR/);
       await expect(euroTransaction).toContainText("NOK 1 150,00");
       await expect(euroTransaction)
         .toContainText("Rate 11.50 NOK per EUR — 2026-05-01, Synthetic manual rate");
       await expect(report).toContainText("NOK subtotal incomplete");
-      await expect(report).toContainText(/SEK\s*[−-]50,00/);
+      await expect(report).toContainText(/[−-]50,00\s*SEK/);
       const sekWithoutRate = report.getByRole("group", { name: "Synthetic SEK expense" });
       await expect(sekWithoutRate).toContainText("NOK conversion incomplete");
       await expect(sekWithoutRate).not.toContainText(/NOK\s*[−-]\s*50,00/);
@@ -578,7 +578,7 @@ test.describe("local dated exchange-rate workflow", () => {
       await window.keyboard.press("Enter");
 
       const kronaTransaction = report.getByRole("group", { name: "Synthetic SEK expense" });
-      await expect(kronaTransaction).toContainText(/SEK\s*[−-]50,00/);
+      await expect(kronaTransaction).toContainText(/[−-]50,00\s*SEK/);
       await expect(kronaTransaction).toContainText(/NOK\s*[−-]52,50/);
       await expect(kronaTransaction)
         .toContainText("Rate 1.05 NOK per SEK — 2026-05-01, Synthetic monthly reference");

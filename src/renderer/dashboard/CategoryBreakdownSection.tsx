@@ -44,8 +44,8 @@ export function CategoryBreakdownSection({ viewContract }: CategoryBreakdownSect
   return (
     <section aria-label="Category Breakdown">
       <h2>Category Breakdown</h2>
-      {(viewContract.snapshot.currencyReport?.incompleteCurrencies.length ?? 0) > 0 && (
-        <p className="field-help">Known NOK amounts only. Transactions missing dated exchange rates are excluded.</p>
+      {viewContract.snapshot.currencyReport?.nokSubtotalMinor === null && (
+        <p className="field-help">Known NOK amounts only. Transactions with unknown currency or missing dated exchange rates are excluded.</p>
       )}
       {categoryBreakdown.entries.length === 0 ? (
         <p>No category amounts can be converted to NOK yet.</p>

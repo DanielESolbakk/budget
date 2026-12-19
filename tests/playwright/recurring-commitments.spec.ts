@@ -1,6 +1,7 @@
 import { test as baseTest, expect } from "./fixtures/electron.js";
 import type { Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { dirname, join } from "node:path";
 import { buildBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
@@ -299,6 +300,18 @@ test.describe("local recurring commitment workflow", () => {
     })).toHaveCount(1);
     await expect(occurrence).toContainText("Paid on time");
     await expect(occurrence).not.toContainText("Past due");
+    const raw = new DatabaseSync(databasePath);
+    try {
+      raw.prepare("UPDATE transactions SET currency_code = NULL WHERE id = ?")
+        .run("transaction-electricity");
+    } finally {
+      raw.close();
+    }
+    await recurring.refresh();
+    await expect(occurrence).toContainText("Linked currency needs review");
+    await expect(occurrence).toContainText("This existing link is retained");
+    await expect(occurrence).not.toContainText("Paid on time");
+    await expect(occurrence.getByRole("button", { name: "Link payment" })).toHaveCount(0);
     await window.setViewportSize({ width: 390, height: 844 });
     await expect(occurrence).toBeVisible();
     await expectNoHorizontalOverflow(window);

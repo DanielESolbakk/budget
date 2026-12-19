@@ -15,12 +15,16 @@ import type { ExportCsvSummary } from "../app/exportCsv.js";
 import type { LoanHistoryExportResult } from "../app/exportLoanHistory.js";
 import type {
   MortgagePaymentDecisionRequest,
+  MortgageCurrencyConfirmationRequest,
   MortgageManualPaymentDecisionRequest,
   MortgageHistoricalPaymentCandidate,
   MortgageHistoricalPaymentPreview,
   MortgageHistoricalPaymentRequest,
   MortgagePaymentReversalCandidate,
   MortgageReconciliationPreview,
+  MortgagePaymentScope,
+  MortgagePaymentScopeSetting,
+  MortgageImportReviewHint,
 } from "../shared/mortgageCashEvents.js";
 import type { MortgagePaymentDecision } from "../domain/import/mortgagePaymentDecisions.js";
 import type { MortgageHistoricalPaymentDecision } from "../domain/import/mortgageHistoricalPaymentDecisions.js";
@@ -226,7 +230,15 @@ export interface MortgageImportApi {
     input: MortgageEvidencePeriodReconciliationRequest
   ) => Promise<MortgageEvidencePeriodReconciliationEvent>;
   previewUndo: (loanId: string) => Promise<MortgageEvidenceUndoPreview>;
-  previewPayments: (input: { loanId: string; accountId: string; manualPage?: number }) => Promise<MortgageReconciliationPreview>;
+  getPaymentScope: (loanId: string) => Promise<MortgagePaymentScope | null>;
+  reviewImportedPayments: (importJobId: string) => Promise<readonly MortgageImportReviewHint[]>;
+  savePaymentScope: (input: {
+    loanId: string; accountId: string; scope: MortgagePaymentScopeSetting["scope"];
+  }) => Promise<MortgagePaymentScope>;
+  previewPayments: (input: {
+    loanId: string; accountId: string; manualPage?: number; showRejected?: boolean; searchWindowDays?: 3 | 14;
+  }) => Promise<MortgageReconciliationPreview>;
+  confirmPaymentCurrency: (input: MortgageCurrencyConfirmationRequest) => Promise<Transaction>;
   previewHistoricalPayments: (input: MortgageHistoricalPaymentRequest) => Promise<MortgageHistoricalPaymentPreview>;
   confirmHistoricalPayment: (
     input: MortgageHistoricalPaymentRequest & { candidate: MortgageHistoricalPaymentCandidate }
@@ -234,6 +246,7 @@ export interface MortgageImportApi {
   unlinkHistoricalPayment: (input: { loanId: string; decisionId: string }) => Promise<MortgageHistoricalPaymentDecision>;
   confirmPayment: (input: MortgagePaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
   confirmManualPayment: (input: MortgageManualPaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
+  rejectManualPayment: (input: MortgageManualPaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
   rejectPayment: (input: MortgagePaymentDecisionRequest) => Promise<MortgagePaymentDecision>;
   reconfirmPayment: (
     input: MortgagePaymentDecisionRequest & { decisionId: string }
@@ -591,8 +604,16 @@ const budgetApi: BudgetApi = {
       ipcRenderer.invoke("mortgageImport:reconcileInvalidatedPeriod", input),
     previewUndo: (loanId) =>
       ipcRenderer.invoke("mortgageImport:previewUndo", { loanId }),
+    getPaymentScope: (loanId) =>
+      ipcRenderer.invoke("mortgageImport:getPaymentScope", { loanId }),
+    reviewImportedPayments: (importJobId) =>
+      ipcRenderer.invoke("mortgageImport:reviewImportedPayments", { importJobId }),
+    savePaymentScope: (input) =>
+      ipcRenderer.invoke("mortgageImport:savePaymentScope", input),
     previewPayments: (input) =>
       ipcRenderer.invoke("mortgageImport:previewPayments", input),
+    confirmPaymentCurrency: (input) =>
+      ipcRenderer.invoke("mortgageImport:confirmPaymentCurrency", input),
     previewHistoricalPayments: (input) =>
       ipcRenderer.invoke("mortgageImport:previewHistoricalPayments", input),
     confirmHistoricalPayment: (input) =>
@@ -603,6 +624,8 @@ const budgetApi: BudgetApi = {
       ipcRenderer.invoke("mortgageImport:confirmPayment", input),
     confirmManualPayment: (input) =>
       ipcRenderer.invoke("mortgageImport:confirmManualPayment", input),
+    rejectManualPayment: (input) =>
+      ipcRenderer.invoke("mortgageImport:rejectManualPayment", input),
     rejectPayment: (input) =>
       ipcRenderer.invoke("mortgageImport:rejectPayment", input),
     reconfirmPayment: (input) =>

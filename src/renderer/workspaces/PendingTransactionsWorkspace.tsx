@@ -3,7 +3,7 @@ import {
   isCurrencyCode,
   type PendingTransactionObservation,
 } from "../../domain/types.js";
-import { formatCurrencyAmount } from "../formatCurrencyAmount.js";
+import { formatRecordedCurrencyAmount } from "../formatCurrencyAmount.js";
 
 type PendingTransactionsState =
   | { status: "loading" }
@@ -21,13 +21,13 @@ interface PendingTransactionsWorkspaceProps {
 }
 
 function formatAmount(observation: PendingTransactionObservation): string {
-  const currencyCode = observation.currencyCode ?? "NOK";
+  const currencyCode = observation.currencyCode;
   const amount = observation.amountMinor / 100;
-  if (!isCurrencyCode(currencyCode)) {
+  if (currencyCode !== undefined && !isCurrencyCode(currencyCode)) {
     return `${amount.toFixed(2)} ${currencyCode}`;
   }
 
-  return formatCurrencyAmount(observation.amountMinor, currencyCode);
+  return formatRecordedCurrencyAmount(observation.amountMinor, currencyCode);
 }
 
 function formatDate(value: string): string {

@@ -363,6 +363,11 @@ export interface Transaction {
   amountMinor: number;
   merchantRaw: string;
   currencyCode?: string;
+  currencyConfirmation?: {
+    actor: "user";
+    confirmedAtIso: string;
+    previous?: Array<{ currencyCode: string; confirmedAtIso: string }>;
+  };
   sourceType?: "csv" | "pdf" | "manual";
   merchantAlias?: string;
   sourceReference?: string;
@@ -483,7 +488,7 @@ export interface SameMerchantPropagationCandidate {
   merchantRaw: string;
   accountName: string;
   amountMinor: number;
-  currencyCode: CurrencyCode;
+  currencyCode: CurrencyCode | undefined;
   proposedCategoryId: string;
 }
 
@@ -515,6 +520,8 @@ export interface ManualEntryInput {
   bookedAtIso: string;
   /** Transaction amount in minor units (integer, may be negative for expenses). */
   amountMinor: number;
+  /** Currency explicitly supplied with the amount, when known. */
+  currencyCode?: CurrencyCode;
   /** Raw merchant or description text as entered by the user. */
   merchantRaw: string;
   /** Optional category identifier. */
@@ -526,6 +533,7 @@ export type ManualEntryValidationErrorCode =
   | "INVALID_ACCOUNT_ID"
   | "INVALID_BOOKED_AT_ISO"
   | "INVALID_AMOUNT_MINOR_INTEGER"
+  | "INVALID_CURRENCY_CODE"
   | "INVALID_MERCHANT_RAW"
   | "INVALID_CATEGORY_ID";
 
@@ -591,6 +599,12 @@ export function validateManualEntryInput(input: ManualEntryInput): ManualEntryIn
     throw new ManualEntryValidationException({
       code: "INVALID_AMOUNT_MINOR_INTEGER",
       message: `amountMinor must be an integer: ${input.amountMinor}`,
+    });
+  }
+  if (input.currencyCode !== undefined && !isCurrencyCode(input.currencyCode)) {
+    throw new ManualEntryValidationException({
+      code: "INVALID_CURRENCY_CODE",
+      message: "currencyCode must be a supported currency code when provided.",
     });
   }
   if (!input.merchantRaw.trim()) {
@@ -1074,7 +1088,7 @@ export interface RecurringCommitmentPaymentCandidate {
 export interface RecurringCommitmentScheduleOccurrence extends RecurringCommitmentOccurrence {
   description: string;
   dueStatus: "upcoming" | "due" | "past-due";
-  paymentStatus: "matched" | "unmatched";
+  paymentStatus: "matched" | "unmatched" | "currency-review";
   nativeAmountMinor: number | null;
   nativeCurrencyCode: CurrencyCode;
   nokAmountMinor: number | null;

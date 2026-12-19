@@ -160,7 +160,8 @@ Avoid inventing near-duplicates for the same concept.
 
 ## Available Tooling
 
-- Prefer GitHub MCP for issue and pull-request operations. Check actual tool availability and authentication; do not assume Git CLI or Actions tools are unavailable. Local Git operations do not bypass server-side branch protection.
+- Use the built-in GitHub MCP server in VS Code for authorized GitHub operations. Discover the tool for the exact operation before reporting that a capability is unavailable; a missing operation on one server or alias does not mean GitHub MCP is unavailable. Do not bypass an authentication failure by switching aliases.
+- Check actual Git CLI and Actions-tool availability rather than assuming either is unavailable. Local Git operations do not bypass server-side branch protection.
 - Before batching GitHub MCP reads, wait for one minimal read to complete successfully. If a call returns `MCP authentication required`, an OAuth redirect/callback error, or another authentication failure, stop launching calls to that server and do not retry through another GitHub MCP alias. Report the blocker once; resume only after the user confirms authentication is fixed. Treat an explicitly reported unresolved failure as still active in later sessions.
 
 ## Agent Instruction Entry Points

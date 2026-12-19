@@ -90,7 +90,7 @@ export function queryHouseholdDashboardData(
     totalMinor: snapshot.monthlyTotals.netMinor,
   }));
   const incompleteCurrencyMonths = snapshots
-    .filter((snapshot) => snapshot.currencyReport?.incompleteCurrencies.length)
+    .filter((snapshot) => snapshot.currencyReport?.nokSubtotalMinor === null)
     .map((snapshot) => snapshot.selectedYearMonth);
   const missingRateMonths = getForecastHistoryWindow(monthlyTotals)
     .map(({ yearMonth }) => yearMonth)
@@ -143,11 +143,13 @@ export function queryHouseholdDashboardView(
         if (event.periodStartIso >= range.endDateExclusiveIso ||
             event.periodEndExclusiveIso <= range.startDateIso) continue;
         const previous = mortgageCashEventsById.get(event.obligationId);
-        const eventPriority = settlementPriority[event.settlement.status] * 4 +
-          (event.coverage.status === "complete" ? 2 : event.coverage.status === "partial" ? 1 : 0);
+        const eventPriority = settlementPriority[event.settlement.status] * 8 +
+          (event.coverage.status === "complete" ? 4 : event.coverage.status === "partial" ? 2 : 0) +
+          (event.cashScope.accountIds.includes(account.id) ? 1 : 0);
         const previousPriority = previous === undefined ? -1 :
-          settlementPriority[previous.settlement.status] * 4 +
-          (previous.coverage.status === "complete" ? 2 : previous.coverage.status === "partial" ? 1 : 0);
+          settlementPriority[previous.settlement.status] * 8 +
+          (previous.coverage.status === "complete" ? 4 : previous.coverage.status === "partial" ? 2 : 0) +
+          (previous.cashScope.accountIds.length > 0 ? 1 : 0);
         if (eventPriority > previousPriority) mortgageCashEventsById.set(event.obligationId, event);
       }
     }

@@ -42,6 +42,7 @@ export interface RecurringCommitmentService {
 interface ResolvedPayment {
   candidate: RecurringCommitmentPaymentCandidate;
   observation: RecurringCommitmentPaymentObservation;
+  currencyVerified: boolean;
   transactionId?: string;
   pendingObservationId?: string;
 }
@@ -115,6 +116,7 @@ function resolvePayment(
         description: transaction.merchantRaw,
         status: "confirmed",
       },
+      currencyVerified: transaction.currencyCode !== undefined,
       transactionId: transaction.id,
     };
   }
@@ -129,6 +131,7 @@ function resolvePayment(
       candidate.id === pending.reconciledTransactionId
     );
     if (transaction === undefined || transaction.amountMinor >= 0) return undefined;
+    const bookedCurrencyCode = transaction.currencyCode ?? currencyCode;
     return {
       candidate: {
         id: pending.id,
@@ -142,10 +145,12 @@ function resolvePayment(
         id: pending.id,
         occurrenceDateIso: transaction.bookedAtIso.slice(0, 10),
         amountMinor: Math.abs(transaction.amountMinor),
-        currencyCode,
+        currencyCode: bookedCurrencyCode,
         description: transaction.merchantRaw,
         status: "confirmed",
       },
+      currencyVerified: transaction.currencyCode !== undefined &&
+        (pending.currencyCode === undefined || pending.currencyCode === transaction.currencyCode),
       transactionId: transaction.id,
       pendingObservationId: pending.id,
     };
@@ -167,6 +172,7 @@ function resolvePayment(
       description: pending.merchantRaw,
       status: "pending",
     },
+    currencyVerified: pending.currencyCode !== undefined,
     pendingObservationId: pending.id,
   };
 }
@@ -207,7 +213,8 @@ function convertOccurrence(
     ...(resolvedPayment === undefined
       ? {}
       : { linkedPaymentDateIso: resolvedPayment.observation.occurrenceDateIso }),
-    ...(resolvedPayment === undefined
+    ...(resolvedPayment === undefined || !resolvedPayment.currencyVerified ||
+        resolvedPayment.observation.currencyCode !== occurrence.currencyCode
       ? {}
       : { observedPaymentAmountMinor: resolvedPayment.observation.amountMinor }),
     isEstimate: occurrence.isEstimate || (conversion?.isEstimate ?? false),
@@ -417,6 +424,7 @@ export function createRecurringCommitmentService(
     for (const commitment of commitments) {
       const commitmentLinks = paymentLinks.filter((link) => link.commitmentId === commitment.id);
       const paymentObservations: RecurringCommitmentPaymentObservation[] = [];
+      const confirmedPayments: ResolvedPayment[] = [];
       for (const link of commitmentLinks) {
         const payment = resolvePayment(
           link.transactionId,
@@ -428,7 +436,10 @@ export function createRecurringCommitmentService(
         if (payment === undefined) continue;
         if (payment.transactionId !== undefined) linkedPaymentIds.add(payment.transactionId);
         if (payment.pendingObservationId !== undefined) linkedPaymentIds.add(payment.pendingObservationId);
-        paymentObservations.push(payment.observation);
+        if (payment.observation.status === "confirmed") confirmedPayments.push(payment);
+        if (payment.currencyVerified && payment.observation.currencyCode === commitment.currencyCode) {
+          paymentObservations.push(payment.observation);
+        }
 
         const pending = payment.pendingObservationId === undefined
           ? undefined
@@ -440,7 +451,14 @@ export function createRecurringCommitmentService(
         }
       }
 
-      const priceChange = commitment.status === "ended"
+      const latestPayments = confirmedPayments.sort((left, right) =>
+        left.observation.occurrenceDateIso.localeCompare(right.observation.occurrenceDateIso) ||
+        left.observation.id.localeCompare(right.observation.id)
+      ).slice(-2);
+      const priceChange = commitment.status === "ended" ||
+          latestPayments.some((payment) =>
+            !payment.currencyVerified || payment.observation.currencyCode !== commitment.currencyCode
+          )
         ? null
         : getRecurringCommitmentPriceChange(paymentObservations, commitment);
       if (priceChange !== null) {
@@ -480,7 +498,11 @@ export function createRecurringCommitmentService(
           occurrence,
           commitment.description,
           dueStatus,
-          payment === undefined ? "unmatched" : "matched",
+          payment === undefined
+            ? "unmatched"
+            : payment.currencyVerified && payment.observation.currencyCode === commitment.currencyCode
+              ? "matched"
+              : "currency-review",
           rates,
           payment
         ));
@@ -498,7 +520,7 @@ export function createRecurringCommitmentService(
       ) {
         continue;
       }
-      const currencyCode = transaction.currencyCode ?? accountCurrencies.get(transaction.accountId);
+      const currencyCode = transaction.currencyCode;
       if (currencyCode === undefined || !activeCurrencyCodes.has(currencyCode)) continue;
       paymentCandidates.push({
         id: transaction.id,
@@ -519,7 +541,7 @@ export function createRecurringCommitmentService(
       ) {
         continue;
       }
-      const currencyCode = observation.currencyCode ?? accountCurrencies.get(observation.accountId);
+      const currencyCode = observation.currencyCode;
       if (currencyCode === undefined || !activeCurrencyCodes.has(currencyCode)) continue;
       paymentCandidates.push({
         id: observation.id,
