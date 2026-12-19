@@ -18,6 +18,44 @@ import type {
 } from "../../src/domain/types.js";
 import type { MortgageBankLayoutMapping } from "../../src/shared/mortgageBankEvidence.js";
 
+function addProtectedRecords(
+  database: ReturnType<typeof createLocalLedgerDatabase>,
+  householdId: string,
+  accountId: string
+) {
+  const importJob: ImportJob = {
+    id: "protected-import",
+    householdId,
+    sourceType: "csv",
+    sourceName: "protected-synthetic.csv",
+    startedAtIso: "2026-11-21T12:05:00.000Z",
+  };
+  const transaction: Transaction = {
+    id: "protected-payment",
+    householdId,
+    accountId,
+    bookedAtIso: "2026-11-20T00:00:00.000Z",
+    amountMinor: -110_000,
+    merchantRaw: "Synthetic mortgage payment",
+    currencyCode: "NOK",
+    sourceType: "csv",
+    sourceReference: "synthetic-row-1",
+    importJobId: importJob.id,
+  };
+  const checkpoint: AccountBalanceCheckpoint = {
+    id: "protected-checkpoint",
+    accountId,
+    dateIso: "2026-11-20",
+    currencyCode: "NOK",
+    balanceMinor: 9_000_000,
+    source: "Synthetic statement",
+    recordedAtIso: "2026-11-21T12:05:00.000Z",
+  };
+  database.appendImportJobAndTransactions(importJob, [transaction]);
+  database.appendAccountBalanceCheckpoint(checkpoint);
+  return { transaction, checkpoint };
+}
+
 describe("mortgage bank refresh recovery", () => {
   it("requires confirmation before replacing an existing loan-history export", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-overwrite-"));
@@ -421,7 +459,7 @@ describe("mortgage bank refresh recovery", () => {
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
     let id = 0;
     try {
-      const { household } = database.createInitialHouseholdAndAccount({
+      const { household, account } = database.createInitialHouseholdAndAccount({
         householdName: "Synthetic household",
         accountName: "Current",
         currencyCode: "NOK",
@@ -452,6 +490,7 @@ describe("mortgage bank refresh recovery", () => {
         attachmentConfirmed: true,
       });
       const baseline = service.acceptPreview(baselinePreview.previewId);
+      const { transaction, checkpoint } = addProtectedRecords(database, household.id, account.id);
       const conflictingSchedulePath = join(directory, "conflicting-schedule.html");
       writeFileSync(
         conflictingSchedulePath,
@@ -477,6 +516,8 @@ describe("mortgage bank refresh recovery", () => {
         .toEqual([baseline]);
       expect(service.listEvidenceSummaries().filter((summary) => summary.isActive))
         .toMatchObject([{ id: baseline.id }]);
+      expect(database.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+      expect(database.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
@@ -1265,7 +1306,7 @@ describe("mortgage bank refresh recovery", () => {
     let timestamp = Date.parse("2026-11-21T12:00:00.000Z");
 
     try {
-      const { household } = database.createInitialHouseholdAndAccount({
+      const { household, account } = database.createInitialHouseholdAndAccount({
         householdName: "Synthetic household",
         accountName: "Current",
         currencyCode: "NOK",
@@ -1303,6 +1344,7 @@ describe("mortgage bank refresh recovery", () => {
         attachmentConfirmed: true,
       });
       service.acceptPreview(preview.previewId);
+      const { transaction, checkpoint } = addProtectedRecords(database, household.id, account.id);
 
       loans.recordChange({
         loanId,
@@ -1339,6 +1381,8 @@ describe("mortgage bank refresh recovery", () => {
 
       expect(service.listEvidenceSummaries()[0]?.invalidatedSchedulePeriodKeys)
         .toEqual(["2026-11", "2026-12"]);
+      expect(database.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+      expect(database.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
       expect(loans.listChanges(loanId)).toHaveLength(2);
       expect(getEffectiveLoanChangeRecords(loans.listChanges(loanId))).toMatchObject([
         { effectiveDateIso: "2026-11-15", change: { annualInterestRateBasisPoints: 500 } },
@@ -1430,7 +1474,7 @@ describe("mortgage bank refresh recovery", () => {
       let databaseIsOpen = true;
 
       try {
-        const { household } = database.createInitialHouseholdAndAccount({
+        const { household, account } = database.createInitialHouseholdAndAccount({
           householdName: "Synthetic household",
           accountName: "Current",
           currencyCode: "NOK",
@@ -1478,6 +1522,7 @@ describe("mortgage bank refresh recovery", () => {
           .filter((document) => document.role === "schedule")
           .flatMap((document) => document.parsedDocument.scheduleRows);
         expect(originalScheduleRows).not.toHaveLength(0);
+        const { transaction, checkpoint } = addProtectedRecords(database, household.id, account.id);
 
         const extraRepayment = registry.recordChange({
           loanId,
@@ -1493,6 +1538,8 @@ describe("mortgage bank refresh recovery", () => {
         });
         expect(service.listEvidenceSummaries()[0]?.invalidatedSchedulePeriodKeys)
           .toEqual(["2026-12"]);
+        expect(database.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+        expect(database.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
 
         const closure = registry.recordChange({
           loanId,
@@ -1509,6 +1556,8 @@ describe("mortgage bank refresh recovery", () => {
           correction,
           closure,
         ]);
+        expect(database.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+        expect(database.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
         const persistedVersion = database.listMortgageEvidenceVersions(
           household.id, loanId
         ).find((version) => version.id === accepted.id);
@@ -1539,6 +1588,8 @@ describe("mortgage bank refresh recovery", () => {
         });
         const restored = restoreBackupSnapshot({ snapshotPath });
         expect(restored.loanChangeEvents).toEqual([extraRepayment, correction, closure]);
+        expect(restored.transactions).toEqual([transaction]);
+        expect(restored.accountBalanceCheckpoints).toEqual([checkpoint]);
         expect(restored.mortgageEvidenceVersions.find(
           (version) => version.id === accepted.id
         )?.documents
