@@ -1130,6 +1130,7 @@ test("a stale period confirmation keeps keyboard focus on the error", async ({
 
 test("loan change corrections stay visible and invalidate only affected evidence periods after reload", async ({
   appShell,
+  databasePath,
   electronApp,
   window,
 }) => {
@@ -1182,6 +1183,55 @@ test("loan change corrections stay visible and invalidate only affected evidence
   }).click();
   await expect(preview).toBeHidden();
 
+  const protectedTransactionId = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const context = await api.accounts.getCurrent();
+    const account = context?.accounts[0];
+    if (context === null || account === undefined) throw new Error("Expected a local account.");
+    const result = await api.import.addManualTransaction({
+      householdId: context.householdId,
+      accountId: account.id,
+      bookedAtIso: "2026-11-20",
+      amountMinor: -110_000,
+      merchantRaw: "Synthetic protected mortgage payment",
+    });
+    if (!result.ok) throw new Error(`Manual transaction was not added: ${result.reason}`);
+    return result.transaction.id;
+  });
+  const readProtectedTransaction = () => window.evaluate(async (transactionId) => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    return (await api.review.list()).find((entry) => entry.id === transactionId);
+  }, protectedTransactionId);
+  const protectedTransaction = await readProtectedTransaction();
+  expect(protectedTransaction).toMatchObject({
+    id: protectedTransactionId,
+    amountMinor: -110_000,
+    merchantRaw: "Synthetic protected mortgage payment",
+  });
+  const readOriginalSchedule = () => {
+    const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    try {
+      return database.loadLedgerSnapshotData().mortgageEvidenceVersions
+        ?.find((version) => version.versionNumber === 1)?.documents
+        .find((document) => document.role === "schedule")?.parsedDocument.scheduleRows;
+    } finally {
+      database.close();
+    }
+  };
+  const originalSchedule = readOriginalSchedule();
+  expect(originalSchedule).toMatchObject([
+    {
+      period: { granularity: "monthly", year: 2026, month: 11 },
+      principalMinor: 100_000, interestMinor: 9_000, feeMinor: 1_000,
+      paymentMinor: 110_000, projectedClosingBalanceMinor: 9_900_000,
+    },
+    {
+      period: { granularity: "monthly", year: 2026, month: 12 },
+      principalMinor: 100_000, interestMinor: 8_900, feeMinor: 1_000,
+      paymentMinor: 109_900, projectedClosingBalanceMinor: 9_800_000,
+    },
+  ]);
+
   const changePanel = loan.getByRole("region", {
     name: "Real-world loan changes for Change history mortgage",
     exact: true,
@@ -1200,6 +1250,8 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
 
   await expect(changePanel).toContainText("Rate change 5.25% effective 2026-12-01");
+  await expect(loan).toContainText("Review needed for periods: 2026-12");
+  expect(await readProtectedTransaction()).toEqual(protectedTransaction);
   const recordedTime = changePanel.locator("time").filter({ hasText: /\d/ });
   await expect(recordedTime).toHaveCount(2);
   await expect(recordedTime.nth(1)).toHaveText(/\d{2}\.\d{2}\.\d{4}.*\d{2}:\d{2}/);
@@ -1230,6 +1282,8 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await expect(changePanel).toContainText("Rate change 5.25% effective 2026-12-01");
   await expect(changePanel).toContainText("Rate change 5% effective 2026-11-15");
   await expect(loan).toContainText("Review needed for periods: 2026-11, 2026-12");
+  expect(await readProtectedTransaction()).toEqual(protectedTransaction);
+  expect(readOriginalSchedule()).toEqual(originalSchedule);
   await expect(loan).toContainText(
     "A newer download alone does not verify a recorded loan change."
   );
@@ -1282,6 +1336,10 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await loans.selectLoan("Change history mortgage");
   const periodReloadedLoan = loans.loan("Change history mortgage");
   await expect(periodReloadedLoan).toContainText("Review needed for periods: 2026-12");
+  await expect(periodReloadedLoan).toContainText("Rate change 5.25% effective 2026-12-01");
+  await expect(periodReloadedLoan).toContainText("Rate change 5% effective 2026-11-15");
+  expect(await readProtectedTransaction()).toEqual(protectedTransaction);
+  expect(readOriginalSchedule()).toEqual(originalSchedule);
   const reloadedPeriodReview = periodReloadedLoan.getByRole("region", {
     name: "Mortgage periods needing reconciliation",
     exact: true,
@@ -1295,21 +1353,6 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await loans.addBalance("Change history mortgage", {
     effectiveDate: "2026-11-21",
     amount: "99000",
-  });
-  const protectedTransactionId = await window.evaluate(async () => {
-    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
-    const context = await api.accounts.getCurrent();
-    const account = context?.accounts[0];
-    if (context === null || account === undefined) throw new Error("Expected a local account.");
-    const result = await api.import.addManualTransaction({
-      householdId: context.householdId,
-      accountId: account.id,
-      bookedAtIso: "2026-11-20",
-      amountMinor: -110_000,
-      merchantRaw: "Synthetic protected mortgage payment",
-    });
-    if (!result.ok) throw new Error(`Manual transaction was not added: ${result.reason}`);
-    return result.transaction.id;
   });
   await window.reload();
   await appShell.openWorkspace("Loans");

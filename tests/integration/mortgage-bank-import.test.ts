@@ -1662,6 +1662,25 @@ describe("bounded mortgage HTML file reads", () => {
     const databasePath = join(directory, "ledger.sqlite");
     const detailsFilePath = join(directory, "details.html");
     const scheduleFilePath = join(directory, "schedule.html");
+    const bookedTransaction = {
+      id: "protected-payment",
+      householdId: "household-mortgage-reference",
+      accountId: "account-mortgage-reference",
+      bookedAtIso: "2026-11-20T00:00:00.000Z",
+      amountMinor: -110_000,
+      merchantRaw: "Synthetic mortgage payment",
+      currencyCode: "NOK",
+      sourceType: "manual",
+    } as const;
+    const checkpoint = {
+      id: "protected-checkpoint",
+      accountId: "account-mortgage-reference",
+      dateIso: "2026-11-20",
+      currencyCode: "NOK",
+      balanceMinor: 9_000_000,
+      source: "Synthetic statement",
+      recordedAtIso: "2026-11-21T12:05:00.000Z",
+    };
     writeFileSync(detailsFilePath, VALID_DETAILS_HTML, "utf8");
     writeFileSync(scheduleFilePath, VALID_SCHEDULE_HTML, "utf8");
     const database = createLocalLedgerDatabase({
@@ -1678,13 +1697,14 @@ describe("bounded mortgage HTML file reads", () => {
           name: "Current",
           currencyCode: "NOK",
         }],
-        transactions: [],
+        transactions: [bookedTransaction],
         importJobs: [],
         monthlyCategoryTargets: [],
       },
     });
 
     try {
+      database.appendAccountBalanceCheckpoint(checkpoint);
       const loans = createLoanRegistry(database, {
         createId: () => "loan-reference-stable",
         now: () => new Date("2026-11-21T12:00:00.000Z"),
@@ -1710,10 +1730,15 @@ describe("bounded mortgage HTML file reads", () => {
         target: { kind: "existing", loanId: loan.id },
         attachmentConfirmed: true,
       });
-      service.acceptPreview(initialPreview.previewId);
+      const initialEvidence = service.acceptPreview(initialPreview.previewId);
 
       const conflictingSchedule = VALID_SCHEDULE_HTML.replaceAll("loan-123", "loan-456");
       const conflictVariants = [
+        {
+          name: "the paired pages identify different loans",
+          detailsHtml: VALID_DETAILS_HTML,
+          scheduleHtml: conflictingSchedule,
+        },
         {
           name: "both pages identify another loan",
           detailsHtml: VALID_DETAILS_HTML.replace("loan-123", "loan-456"),
@@ -1744,7 +1769,10 @@ describe("bounded mortgage HTML file reads", () => {
         expect(database.listMortgageEvidenceVersions(
           "household-mortgage-reference",
           loan.id
-        )).toHaveLength(1);
+        )).toEqual([initialEvidence]);
+        expect(database.loadLedgerSnapshotData().transactions).toEqual([bookedTransaction]);
+        expect(database.listAccountBalanceCheckpoints("account-mortgage-reference"))
+          .toEqual([checkpoint]);
       }
 
       writeFileSync(detailsFilePath, VALID_DETAILS_HTML, "utf8");
