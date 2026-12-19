@@ -1941,7 +1941,7 @@ test("the loan workspace records every supported effective-dated change type and
   );
 });
 
-test("resolves a later change before undo while retaining manual terms and booked data", async ({
+test("blocked mortgage evidence undo recovery explains safe cancellation and fresh correction review", async ({
   appShell, databasePath, electronApp, window,
 }) => {
   await appShell.openWorkspace("Loans");
@@ -1974,15 +1974,6 @@ test("resolves a later change before undo while retaining manual terms and booke
     }
     await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
     await expect(preview).toBeHidden();
-    if (index === 0) {
-      await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
-      const changeForm = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
-      await changeForm.getByLabel("Effective date", { exact: true }).fill("2026-12-01");
-      await changeForm.getByLabel("Change type", { exact: true }).selectOption("rate-change");
-      await changeForm.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
-      await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
-      await expect(changeForm).toBeHidden();
-    }
   }
 
   const terms = loan.getByRole("region", { name: "Manual mortgage terms", exact: true });
@@ -2003,6 +1994,61 @@ test("resolves a later change before undo while retaining manual terms and booke
     return result.transaction.id;
   });
 
+  await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
+  const changeForm = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
+  await changeForm.getByLabel("Effective date", { exact: true }).fill("2026-12-01");
+  await changeForm.getByLabel("Change type", { exact: true }).selectOption("rate-change");
+  await changeForm.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
+  await expect(changeForm).toBeHidden();
+
+  const review = loan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
+  const reviewButton = loan.getByRole("button", { name: "Review mortgage evidence undo", exact: true });
+  await reviewButton.click();
+  const conflicts = review.getByRole("region", { name: "Undo conflicts", exact: true });
+  await expect(conflicts).toContainText("Later loan change effective 2026-12-01");
+  await expect(conflicts).toContainText("Undo cannot continue while any conflict remains.");
+  await expect(conflicts).toContainText("Cancel to keep the current evidence selected.");
+  await expect(conflicts).toContainText("Keep valid loan changes.");
+  await expect(conflicts).toContainText("Correct a loan-change record only if it is inaccurate.");
+  await expect(conflicts).toContainText("A correction does not guarantee that undo will be safe.");
+  await expect(conflicts).toContainText("The previous evidence cannot be restored safely.");
+  await expect(review.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }))
+    .toBeDisabled();
+  const outcome = review.getByRole("region", { name: "Undo outcome summary", exact: true });
+  await expect(outcome).toBeVisible();
+  await expect(outcome).not.toContainText("If confirmed:");
+  await expect(outcome).not.toContainText("will be selected again.");
+  for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
+    await window.setViewportSize(viewport);
+    await expect(conflicts).toBeVisible();
+    await expect.poll(() => window.evaluate(() => (
+      document.documentElement.scrollWidth > document.documentElement.clientWidth
+    ))).toBe(false);
+  }
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    const mainWindow = BrowserWindow.getAllWindows()[0];
+    if (mainWindow === undefined) throw new Error("Expected an Electron window.");
+    mainWindow.webContents.setZoomFactor(2);
+  });
+  await expect.poll(() => window.evaluate(() => (
+    document.documentElement.scrollWidth > document.documentElement.clientWidth
+  ))).toBe(false);
+  await expect(conflicts).toBeVisible();
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    const mainWindow = BrowserWindow.getAllWindows()[0];
+    if (mainWindow === undefined) throw new Error("Expected an Electron window.");
+    mainWindow.webContents.setZoomFactor(1);
+  });
+  await review.getByRole("button", { name: "Cancel undo review", exact: true }).click();
+  await expect(review).toHaveCount(0);
+  const evidenceHistory = loan.locator("details.loan-record-details")
+    .filter({ hasText: "Imported mortgage evidence" });
+  await evidenceHistory.locator("summary").click();
+  await expect(evidenceHistory).toHaveAttribute("open", "");
+  await expect(evidenceHistory.getByRole("listitem").filter({ hasText: /^Version 2/ }))
+    .toContainText("Currently selected evidence");
+
   await changes.getByRole("button", { name: "Correct rate change effective 2026-12-01", exact: true }).click();
   const correction = changes.getByRole("form", { name: "Correct real-world loan change", exact: true });
   await correction.getByLabel("Correction action", { exact: true }).selectOption("supersede");
@@ -2011,17 +2057,19 @@ test("resolves a later change before undo while retaining manual terms and booke
   await correction.getByRole("button", { name: "Append correction", exact: true }).click();
   await expect(correction).toBeHidden();
 
-  const review = loan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
-  const reviewButton = loan.getByRole("button", { name: "Review mortgage evidence undo", exact: true });
   await reviewButton.click();
+  await expect(conflicts).toContainText("A correction does not guarantee that undo will be safe.");
   await expect(review).toContainText("Later loan change effective 2026-11-15");
   await expect(review).toContainText("Previous evidence needs review for periods: 2026-11, 2026-12");
   await expect(review.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }))
     .toBeDisabled();
   await review.getByRole("button", { name: "Cancel undo review", exact: true }).click();
   await expect(review).toHaveCount(0);
-  await loan.getByText("Imported mortgage evidence", { exact: true }).click();
-  await expect(loan.getByRole("listitem").filter({ hasText: /^Version 2/ }))
+  if (await evidenceHistory.getAttribute("open") === null) {
+    await evidenceHistory.locator("summary").click();
+  }
+  await expect(evidenceHistory).toHaveAttribute("open", "");
+  await expect(evidenceHistory.getByRole("listitem").filter({ hasText: /^Version 2/ }))
     .toContainText("Currently selected evidence");
   await changes.getByRole("button", { name: "Correct rate change effective 2026-11-15", exact: true }).click();
   await correction.getByLabel("Correction action", { exact: true }).selectOption("void");
@@ -2038,6 +2086,8 @@ test("resolves a later change before undo while retaining manual terms and booke
   await expect(correction).toBeHidden();
   await reviewButton.click();
   await expect(confirm).toBeEnabled();
+  await expect(outcome).toContainText("If confirmed: Evidence version 2 will no longer be selected.");
+  await expect(outcome).toContainText("Evidence version 1 will be selected again.");
   await confirm.click();
   await expect(loan).toContainText("The previous mortgage evidence version is active again.");
 
@@ -2046,8 +2096,11 @@ test("resolves a later change before undo while retaining manual terms and booke
   await expect(terms).toContainText(/105\s?000,00/);
   await expect(changes).toContainText("Rate change 5.25% effective 2026-12-01");
   await expect(changes).toContainText("Rate change 5% effective 2026-11-15");
-  await loan.getByText("Imported mortgage evidence", { exact: true }).click();
-  await expect(loan.getByRole("listitem").filter({ hasText: /^Version 1/ }))
+  if (await evidenceHistory.getAttribute("open") === null) {
+    await evidenceHistory.locator("summary").click();
+  }
+  await expect(evidenceHistory).toHaveAttribute("open", "");
+  await expect(evidenceHistory.getByRole("listitem").filter({ hasText: /^Version 1/ }))
     .toContainText("Currently selected evidence");
   const retained = await window.evaluate(async (id) => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
@@ -2072,12 +2125,17 @@ test("resolves a later change before undo while retaining manual terms and booke
     const restartedLoans = new LoanRegistryPage(restartedWindow);
     await restartedLoans.selectLoan(label);
     const restartedLoan = restartedLoans.loan(label);
+    const restartedEvidenceHistory = restartedLoan.locator("details.loan-record-details")
+      .filter({ hasText: "Imported mortgage evidence" });
     await expect(restartedLoan.getByRole("region", { name: "Manual mortgage terms", exact: true }))
       .toContainText(/105\s?000,00/);
     await expect(restartedLoan.getByRole("region", { name: `Real-world loan changes for ${label}`, exact: true }))
       .toContainText("Rate change 5.25% effective 2026-12-01");
-    await restartedLoan.getByText("Imported mortgage evidence", { exact: true }).click();
-    await expect(restartedLoan.getByRole("listitem").filter({ hasText: /^Version 1/ }))
+    if (await restartedEvidenceHistory.getAttribute("open") === null) {
+      await restartedEvidenceHistory.locator("summary").click();
+    }
+    await expect(restartedEvidenceHistory).toHaveAttribute("open", "");
+    await expect(restartedEvidenceHistory.getByRole("listitem").filter({ hasText: /^Version 1/ }))
       .toContainText("Currently selected evidence");
     const retainedAfterRestart = await restartedWindow.evaluate(async (id) => {
       const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
