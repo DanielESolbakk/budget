@@ -6,6 +6,7 @@ import { AppShellPage } from "./pom/AppShellPage.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
 import { PropertyRegistryPage } from "./pom/PropertyRegistryPage.js";
 import { ManualEntryPage } from "./pom/ManualEntryPage.js";
+import { RecoveryPage } from "./pom/RecoveryPage.js";
 import type { BudgetApi } from "../../src/renderer/preload.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { mortgageObligationId } from "../../src/shared/mortgageCashEvents.js";
@@ -944,7 +945,7 @@ test("accepting evidence for another loan keeps the first loan's evidence active
   })).toBeVisible();
 });
 
-test("older evidence remains separate from the active dated plan", async ({
+test("older evidence remains separate from the active dated plan after restart and replay", async ({
   appShell,
   databasePath,
   electronApp,
@@ -1012,6 +1013,62 @@ test("older evidence remains separate from the active dated plan", async ({
   await evidence.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
   await expect(evidence.getByRole("region", { name: "Mortgage evidence undo review" }))
     .toContainText("Evidence version 1 will no longer be selected.");
+
+  const beforeRestart = await window.evaluate(() => (
+    globalThis as typeof globalThis & { budgetApi: BudgetApi }
+  ).budgetApi.mortgageImport.listEvidenceSummaries());
+  expect(beforeRestart.map(({ versionNumber, isActive }) => ({ versionNumber, isActive })))
+    .toEqual(expect.arrayContaining([
+      { versionNumber: 1, isActive: true },
+      { versionNumber: 2, isActive: false },
+    ]));
+  expect(beforeRestart).toHaveLength(2);
+  expect(beforeRestart).toEqual(expect.arrayContaining([
+    expect.objectContaining({ versionNumber: 1, documentRoles: ["details"], scheduleValidationStatus: null }),
+    expect.objectContaining({ versionNumber: 2, documentRoles: ["details"], scheduleValidationStatus: null }),
+  ]));
+  await electronApp.close();
+  const restartedApp = await electron.launch({
+    args: [
+      "--lang=en-GB",
+      `--user-data-dir=${join(dirname(databasePath), "electron-profile")}`,
+      join(process.cwd(), "out", "main", "index.js"),
+    ],
+    env: { ...process.env, BUDGET_DB_PATH: databasePath, BUDGET_TEST_LEDGER_SEED: "empty", NODE_ENV: "test" },
+  });
+  try {
+    const restartedWindow = await restartedApp.firstWindow();
+    await restartedWindow.waitForLoadState("domcontentloaded");
+    const restartedShell = new AppShellPage(restartedWindow);
+    await restartedShell.openWorkspace("Loans");
+    const restartedLoans = new LoanRegistryPage(restartedWindow);
+    await restartedLoans.selectLoan("Dated mortgage");
+    const restartedLoan = restartedLoans.loan("Dated mortgage");
+    await restartedApp.evaluate((_, selectedPath: string) => {
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+    }, fixture);
+    await restartedLoan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+    const restartedPanel = restartedLoan.getByRole("region", {
+      name: "Mortgage evidence import for Dated mortgage",
+      exact: true,
+    });
+    await restartedPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+    const restartedPreview = restartedLoan.getByRole("region", {
+      name: "Mortgage evidence preview for Dated mortgage",
+      exact: true,
+    });
+    await restartedPreview.getByRole("radio", { name: "Start a new evidence baseline", exact: true }).check();
+    await restartedPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+    await expect(restartedPreview).toBeHidden();
+    await expect(restartedPanel).toContainText("Evidence was already accepted. No new version was created.");
+    const afterReplay = await restartedWindow.evaluate(() => (
+      globalThis as typeof globalThis & { budgetApi: BudgetApi }
+    ).budgetApi.mortgageImport.listEvidenceSummaries());
+    expect(afterReplay).toEqual(beforeRestart);
+  } finally {
+    await restartedApp.close();
+  }
 });
 
 test("contradictory paired source dates cannot replace accepted evidence", async ({
@@ -1463,6 +1520,15 @@ test("loan change corrections stay visible and invalidate only affected evidence
     exact: true,
   })).toHaveCount(0);
 
+  await appShell.openWorkspace("Data safety");
+  const recovery = new RecoveryPage(window);
+  const snapshotPath = join(dirname(databasePath), "mortgage-changes-backup.json");
+  await recovery.backupPathInput.fill(snapshotPath);
+  await recovery.backupCreateButton.click();
+  await expect(recovery.backupSuccess).toContainText(snapshotPath);
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Change history mortgage");
+
   await loans.addBalance("Change history mortgage", {
     effectiveDate: "2026-11-21",
     amount: "99000",
@@ -1546,6 +1612,24 @@ test("loan change corrections stay visible and invalidate only affected evidence
     .toMatchObject([{ effectiveDateIso: "2026-11-21", amountMinor: 9_900_000 }]);
   expect(persisted.transaction).toMatchObject({ id: protectedTransactionId, amountMinor: -110_000 });
   await expect(loans.loan("Change history mortgage")).toContainText("No active bank plan is selected");
+
+  await appShell.openWorkspace("Data safety");
+  await recovery.restorePathInput.fill(snapshotPath);
+  await recovery.reviewSnapshotButton.click();
+  await expect(recovery.snapshotReviewSuccess).toBeVisible();
+  window.once("dialog", async (dialog) => await dialog.accept());
+  await recovery.restoreButton.click();
+  await expect(recovery.restoreSuccess).toContainText("Restore complete.");
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Change history mortgage");
+  const restoredLoan = loans.loan("Change history mortgage");
+  await expect(restoredLoan).toContainText("Rate change 5.25% effective 2026-12-01");
+  await expect(restoredLoan).toContainText("Rate change 5% effective 2026-11-15");
+  await expect(restoredLoan).toContainText("Review needed for periods: 2026-12");
+  await expect(restoredLoan).not.toContainText("No active bank plan is selected");
+  expect(await readProtectedTransaction()).toEqual(protectedTransaction);
+  expect(readOriginalSchedule()).toEqual(originalSchedule);
 });
 
 test("hypothetical cashflow and linked property label changes leave mortgage evidence valid", async ({
@@ -2000,6 +2084,40 @@ test("resolves a later change before undo while retaining manual terms and booke
       return (await api.review.list()).some((transaction) => transaction.id === id);
     }, transactionId);
     expect(retainedAfterRestart).toBe(true);
+
+    const beforeReplay = await restartedWindow.evaluate(() => (
+      globalThis as typeof globalThis & { budgetApi: BudgetApi }
+    ).budgetApi.mortgageImport.listEvidenceSummaries());
+    await restartedApp.evaluate((_, selectedPaths: readonly string[]) => {
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+    }, [details, schedule]);
+    await restartedLoan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+    const restartedPanel = restartedLoan.getByRole("region", {
+      name: `Mortgage evidence import for ${label}`, exact: true,
+    });
+    await restartedPanel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+    const restartedPreview = restartedLoan.getByRole("region", {
+      name: `Mortgage evidence preview for ${label}`, exact: true,
+    });
+    await restartedPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+    await restartedPreview.getByRole("checkbox", {
+      name: "I reviewed the source differences. Saved loan terms and actual balances remain unchanged.",
+      exact: true,
+    }).check();
+    await restartedPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+    await expect(restartedPreview).toBeHidden();
+    await expect(restartedPanel).toContainText("Evidence was already accepted. No new version was created.");
+    const afterReplay = await restartedWindow.evaluate(() => (
+      globalThis as typeof globalThis & { budgetApi: BudgetApi }
+    ).budgetApi.mortgageImport.listEvidenceSummaries());
+    expect(afterReplay).toEqual(beforeReplay);
+    await expect(restartedLoan.getByRole("region", { name: "Manual mortgage terms", exact: true }))
+      .toContainText(/105\s?000,00/);
+    expect(await restartedWindow.evaluate(async (id) => {
+      const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+      return (await api.review.list()).some((transaction) => transaction.id === id);
+    }, transactionId)).toBe(true);
   } finally {
     await restartedApp.close();
   }
