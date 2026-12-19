@@ -302,7 +302,7 @@ test("loan closure retires later bank periods and a correction restores their va
     .toContainText("Early payoff effective 2026-11-15; amount unknown");
 });
 
-test("refresh preview compares changed periods and requires an explicit continuity decision", async ({
+test("mapped refresh compares changed periods and requires an explicit continuity decision", async ({
   appShell,
   databasePath,
   electronApp,
@@ -336,6 +336,12 @@ test("refresh preview compares changed periods and requires an explicit continui
     .replace("15.12.2050", "15.12.2051"), "utf8");
   const changedSchedulePath = join(dirname(databasePath), "changed-mortgage-schedule.html");
   const changedSchedule = readFileSync(schedulePath, "utf8")
+    .replace("<th>Termin</th>", "<th>Payment month</th>")
+    .replace("<th>Avdrag</th>", "<th>Principal component</th>")
+    .replace("<th>Renter</th>", "<th>Interest charge</th>")
+    .replace("<th>Gebyr</th>", "<th>Service charge</th>")
+    .replace("<th>Terminbeløp</th>", "<th>Total due</th>")
+    .replace("<th>Restgjeld</th>", "<th>Remaining amount</th>")
     .replace("1 000,00</td><td>89,00", "900,00</td><td>89,00")
     .replace("1 099,00</td><td>98 000,00", "999,00</td><td>98 100,00");
   writeFileSync(changedSchedulePath, changedSchedule, "utf8");
@@ -382,6 +388,24 @@ test("refresh preview compares changed periods and requires an explicit continui
 
   await setMortgageFiles([changedDetailsPath, changedSchedulePath]);
   const refreshPreview = await importMortgageFiles();
+  const mapping = refreshPreview.getByRole("region", {
+    name: "Mortgage schedule layout mapping",
+    exact: true,
+  });
+  await expect(mapping).toBeVisible();
+  await mapping.getByLabel("Layout name", { exact: true }).fill("Synthetic mapped refresh");
+  await mapping.getByLabel("Period column", { exact: true }).selectOption({ label: "Payment month" });
+  await mapping.getByLabel("Principal column", { exact: true })
+    .selectOption({ label: "Principal component" });
+  await mapping.getByLabel("Interest column", { exact: true })
+    .selectOption({ label: "Interest charge" });
+  await mapping.getByLabel("Fee column (optional)", { exact: true })
+    .selectOption({ label: "Service charge" });
+  await mapping.getByLabel("Payment column", { exact: true }).selectOption({ label: "Total due" });
+  await mapping.getByLabel("Closing balance column", { exact: true })
+    .selectOption({ label: "Remaining amount" });
+  await mapping.getByRole("button", { name: "Preview mapped schedule", exact: true }).click();
+  await expect(mapping).toHaveCount(0);
   const reviewSummary = refreshPreview.getByRole("region", {
     name: "Mortgage evidence review summary",
     exact: true,
@@ -397,10 +421,8 @@ test("refresh preview compares changed periods and requires an explicit continui
     exact: true,
   });
   const sourceDetails = refreshPreview.getByLabel("Source details and checks", { exact: true });
-  await expect(sourceDetails).not.toHaveAttribute("open");
-  await sourceDetails.getByText("View source details and checks", { exact: true }).click();
+  await expect(sourceDetails).toHaveAttribute("open");
   await expect(sourceDetails.getByText("Schedule consistency: valid.")).toBeVisible();
-  await sourceDetails.getByText("View source details and checks", { exact: true }).click();
   const changeComparisonLink = reviewSummary.getByRole("link", {
     name: "Jump to change comparison",
     exact: true,
