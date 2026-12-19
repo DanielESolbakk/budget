@@ -464,6 +464,23 @@ test("mapped refresh compares changed periods and requires an explicit continuit
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toBeVisible();
   await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ })).toContainText("Currently selected evidence");
   await expect(history).toContainText("Evidence version 2 saved.");
+  await setMortgageFiles([changedDetailsPath, changedSchedulePath]);
+  const replayPreview = await importMortgageFiles();
+  await expect(replayPreview.getByRole("region", {
+    name: "Mortgage schedule layout mapping",
+    exact: true,
+  })).toHaveCount(0);
+  await replayPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+  await replayPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(replayPreview).toBeHidden();
+  const importPanel = history.getByRole("region", {
+    name: "Mortgage evidence import for Refresh mortgage",
+    exact: true,
+  });
+  await expect(importPanel).toContainText("Evidence was already accepted. No new version was created.");
+  await expect(history.getByRole("listitem").filter({ hasText: /^Version 2/ }))
+    .toContainText("Currently selected evidence");
+  await expect(history.getByRole("listitem").filter({ hasText: /^Version 3/ })).toHaveCount(0);
   await history.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
   await history.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
   await expect(history).toContainText("The previous mortgage evidence version is active again.");
