@@ -4,7 +4,10 @@ import {
   compareMortgageBankRefreshSnapshots,
   type MortgageBankRefreshSnapshot,
 } from "../../src/domain/import/mortgageBankRefresh.js";
-import { getMortgageEvidenceLifecycleState } from "../../src/domain/import/mortgageEvidenceLifecycle.js";
+import {
+  getActiveMortgageReplacementEffectiveDates,
+  getMortgageEvidenceLifecycleState,
+} from "../../src/domain/import/mortgageEvidenceLifecycle.js";
 import type { MortgageEvidenceLifecycleEvent } from "../../src/shared/mortgageBankEvidence.js";
 import { parseRogalandMortgageHtml } from "../../src/domain/import/rogalandMortgageHtml.js";
 import { PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS } from "../../src/shared/mortgageBankEvidence.js";
@@ -154,6 +157,39 @@ describe("mortgage bank refresh comparison", () => {
   });
 
   describe("mortgage evidence lifecycle", () => {
+    it("inherits replacement retirement only through the selected same-loan chain", () => {
+      const replacement: MortgageEvidenceLifecycleEvent = {
+        kind: "accept", id: "accept-replacement", loanId: "replacement", householdId: "household-a",
+        versionId: "version-1", previousVersionId: null, previousAcceptanceEventId: null,
+        recordedAtIso: "2026-11-21T09:00:00.000Z",
+        continuityDecision: {
+          kind: "replacement", replacedLoanId: "original", effectiveDateIso: "2026-12-01",
+        },
+        acceptanceScope: { documentRoles: ["schedule"], schedulePeriodKeys: ["2026-12"] },
+      };
+      const refresh: MortgageEvidenceLifecycleEvent = {
+        ...replacement, id: "accept-refresh", versionId: "version-2",
+        previousVersionId: "version-1", previousAcceptanceEventId: replacement.id,
+        recordedAtIso: "2026-11-22T09:00:00.000Z", continuityDecision: { kind: "same-loan" },
+      };
+      const newBaseline: MortgageEvidenceLifecycleEvent = {
+        ...refresh, id: "accept-new-baseline", versionId: "version-3",
+        previousVersionId: "version-2", previousAcceptanceEventId: refresh.id,
+        recordedAtIso: "2026-11-23T09:00:00.000Z", continuityDecision: { kind: "new-baseline" },
+      };
+      const undoBaseline: MortgageEvidenceLifecycleEvent = {
+        kind: "undo", id: "undo-new-baseline", loanId: "replacement", householdId: "household-a",
+        targetAcceptanceEventId: newBaseline.id, restoredVersionId: "version-2",
+        restoredAcceptanceEventId: refresh.id, recordedAtIso: "2026-11-24T09:00:00.000Z",
+      };
+      expect(getActiveMortgageReplacementEffectiveDates([replacement, refresh], "original"))
+        .toEqual(["2026-12-01"]);
+      expect(getActiveMortgageReplacementEffectiveDates([replacement, refresh, newBaseline], "original"))
+        .toEqual([]);
+      expect(getActiveMortgageReplacementEffectiveDates([replacement, refresh, newBaseline, undoBaseline], "original"))
+        .toEqual(["2026-12-01"]);
+    });
+
     it("restores the previous selected version on undo without toggling on a repeat", () => {
       const acceptA: MortgageEvidenceLifecycleEvent = {
         kind: "accept",

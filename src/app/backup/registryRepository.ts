@@ -610,21 +610,23 @@ export function createRegistryRepository(
         throw new Error("Mortgage evidence changed after undo preview.");
       }
 
+      const householdHistory = listMortgageEvidenceLifecycleEvents(event.householdId);
       const conflicts = getMortgageUndoConflicts(
         target,
         history,
         listMortgageEvidenceVersions(event.householdId, event.loanId),
         listLoanChangeEvents(event.householdId, event.loanId),
-        getActiveMortgageReplacementEffectiveDates(
-          listMortgageEvidenceLifecycleEvents(event.householdId),
-          event.loanId
-        )
+        getActiveMortgageReplacementEffectiveDates(householdHistory, event.loanId),
+        householdHistory
       );
       if (conflicts.some((conflict) => conflict.kind === "loan-change")) {
         throw new Error("Review and resolve later loan changes before undoing mortgage evidence.");
       }
       if (conflicts.some((conflict) => conflict.kind === "predecessor-invalid")) {
         throw new Error("Previous mortgage evidence has affected periods and cannot be restored.");
+      }
+      if (conflicts.some((conflict) => conflict.kind === "dependent-replacement")) {
+        throw new Error("Resolve the dependent replacement before undoing mortgage evidence.");
       }
 
       insertMortgageEvidenceLifecycleEvent(event);

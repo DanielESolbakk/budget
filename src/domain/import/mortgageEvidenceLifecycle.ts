@@ -190,7 +190,8 @@ export function getMortgageUndoConflicts(
   history: readonly MortgageEvidenceLifecycleEvent[],
   versions: readonly MortgageEvidenceVersion[],
   changes: readonly LoanChangeHistoryEntry[],
-  replacementEffectiveDateIsos: readonly string[] = []
+  replacementEffectiveDateIsos: readonly string[] = [],
+  householdHistory: readonly MortgageEvidenceLifecycleEvent[] = history
 ): MortgageEvidenceUndoConflict[] {
   const effectiveChanges = getEffectiveLoanChangeRecords(changes);
   const conflicts: MortgageEvidenceUndoConflict[] = effectiveChanges
@@ -220,6 +221,25 @@ export function getMortgageUndoConflicts(
       )
     );
     if (periodKeys.length > 0) conflicts.push({ kind: "predecessor-invalid", periodKeys });
+  }
+  const acceptances = new Map(householdHistory
+    .filter((event): event is MortgageEvidenceAcceptanceEvent => event.kind === "accept")
+    .map((event) => [event.id, event]));
+  const currentReplacement = getReplacementDecision(acceptance, acceptances);
+  const predecessor = acceptance.previousAcceptanceEventId === null
+    ? undefined : acceptances.get(acceptance.previousAcceptanceEventId);
+  const previousReplacement = predecessor === undefined
+    ? undefined : getReplacementDecision(predecessor, acceptances);
+  const replacementChanges = currentReplacement === undefined
+    ? previousReplacement !== undefined
+    : previousReplacement === undefined ||
+      !areMortgageEvidenceContinuityDecisionsEquivalent(currentReplacement, previousReplacement);
+  if (replacementChanges) {
+    for (const replacement of getActiveMortgageReplacements(householdHistory)) {
+      if (replacement.decision.replacedLoanId === acceptance.loanId) {
+        conflicts.push({ kind: "dependent-replacement", loanId: replacement.loanId });
+      }
+    }
   }
   return conflicts;
 }
@@ -289,10 +309,30 @@ export function getMortgageEvidenceLifecycleState(
   };
 }
 
-export function getActiveMortgageReplacementEffectiveDates(
-  events: readonly MortgageEvidenceLifecycleEvent[],
-  replacedLoanId: string
-): string[] {
+type ReplacementDecision = Extract<MortgageEvidenceContinuityDecision, { kind: "replacement" }>;
+
+function getReplacementDecision(
+  acceptance: MortgageEvidenceAcceptanceEvent,
+  acceptances: ReadonlyMap<string, MortgageEvidenceAcceptanceEvent>
+): ReplacementDecision | undefined {
+  let current = acceptance;
+  const visited = new Set<string>();
+  while (current.continuityDecision.kind === "same-loan") {
+    if (visited.has(current.id)) throw new Error("Mortgage evidence acceptance history contains a cycle.");
+    visited.add(current.id);
+    if (current.previousAcceptanceEventId === null) return undefined;
+    const previous = acceptances.get(current.previousAcceptanceEventId);
+    if (previous === undefined || previous.loanId !== current.loanId) {
+      throw new Error("Previous mortgage evidence acceptance was not found.");
+    }
+    current = previous;
+  }
+  return current.continuityDecision.kind === "replacement" ? current.continuityDecision : undefined;
+}
+
+function getActiveMortgageReplacements(
+  events: readonly MortgageEvidenceLifecycleEvent[]
+): Array<{ loanId: string; decision: ReplacementDecision }> {
   const eventsByLoan = new Map<string, MortgageEvidenceLifecycleEvent[]>();
   for (const event of events) {
     const loanEvents = eventsByLoan.get(event.loanId) ?? [];
@@ -300,19 +340,27 @@ export function getActiveMortgageReplacementEffectiveDates(
     eventsByLoan.set(event.loanId, loanEvents);
   }
 
-  const dates = new Set<string>();
+  const replacements: Array<{ loanId: string; decision: ReplacementDecision }> = [];
   for (const [loanId, loanEvents] of eventsByLoan) {
     const state = getMortgageEvidenceLifecycleState(loanEvents, loanId);
-    const activeAcceptance = loanEvents.find(
-      (event): event is MortgageEvidenceAcceptanceEvent =>
-        event.kind === "accept" && event.id === state.activeAcceptanceEventId
-    );
-    if (
-      activeAcceptance?.continuityDecision.kind === "replacement" &&
-      activeAcceptance.continuityDecision.replacedLoanId === replacedLoanId
-    ) {
-      dates.add(activeAcceptance.continuityDecision.effectiveDateIso);
-    }
+    const acceptances = new Map(loanEvents
+      .filter((event): event is MortgageEvidenceAcceptanceEvent => event.kind === "accept")
+      .map((event) => [event.id, event]));
+    const activeAcceptance = state.activeAcceptanceEventId === null
+      ? undefined : acceptances.get(state.activeAcceptanceEventId);
+    if (activeAcceptance === undefined) continue;
+    const decision = getReplacementDecision(activeAcceptance, acceptances);
+    if (decision !== undefined) replacements.push({ loanId, decision });
   }
+  return replacements;
+}
+
+export function getActiveMortgageReplacementEffectiveDates(
+  events: readonly MortgageEvidenceLifecycleEvent[],
+  replacedLoanId: string
+): string[] {
+  const dates = new Set(getActiveMortgageReplacements(events)
+    .filter(({ decision }) => decision.replacedLoanId === replacedLoanId)
+    .map(({ decision }) => decision.effectiveDateIso));
   return [...dates].sort((left, right) => left.localeCompare(right));
 }

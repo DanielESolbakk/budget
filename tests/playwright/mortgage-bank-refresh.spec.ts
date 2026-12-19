@@ -3,9 +3,117 @@ import { dirname, join } from "node:path";
 import { test, expect } from "./fixtures/electron.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
 import { PropertyRegistryPage } from "./pom/PropertyRegistryPage.js";
+import { ManualEntryPage } from "./pom/ManualEntryPage.js";
 import type { BudgetApi } from "../../src/renderer/preload.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { mortgageObligationId } from "../../src/shared/mortgageCashEvents.js";
+
+test("replacement refresh and dependent undo keep the loan journey and forecast truthful", async ({
+  appShell, databasePath, electronApp, forecast, window,
+}) => {
+  await appShell.openWorkspace("Import");
+  await appShell.selectImportFormat("Manual transaction");
+  const manualEntry = new ManualEntryPage(window);
+  await manualEntry.submitEntry({
+    accountId: "sample-acc", bookedAtIso: "2026-10-15", amountNok: "-1234",
+    merchantRaw: "Synthetic household expense", categoryId: "groceries",
+  });
+  await expect(manualEntry.successStatus).toBeVisible();
+  await appShell.openWorkspace("Review");
+  await window.getByText("Plan ahead", { exact: true }).click();
+  await expect(forecast.projectedDescription).toBeVisible();
+  const forecastBefore = await forecast.section.getByRole("listitem").allTextContents();
+  expect(forecastBefore.join(" ")).toContain("2026-12");
+
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  for (const label of ["Original", "Replacement", "Successor"]) {
+    await loans.addLoan({
+      label, principal: "100000", annualInterestRate: "5", termYears: "25",
+      paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+    });
+  }
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const details = readFileSync(join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"), "utf8");
+  const paths = ["21", "22", "23"].map((day) => {
+    const path = join(dirname(databasePath), `replacement-details-${day}.html`);
+    writeFileSync(path, details.replace("21.11.2026", `${day}.11.2026`));
+    return path;
+  });
+  const schedule = join(fixtures, "rogaland-2026-11-mortgage-schedule.html");
+  async function importEvidence(label: string, day: number, decision?: "same" | "replace", replaced?: string) {
+    await loans.selectLoan(label);
+    const loan = loans.loan(label);
+    const open = loan.getByRole("button", { name: "Import mortgage evidence", exact: true });
+    if (await open.isVisible()) await open.click();
+    await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+    }, [paths[day]!, schedule]);
+    await loan.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+    const preview = loan.getByRole("region", { name: `Mortgage evidence preview for ${label}`, exact: true });
+    if (decision === undefined) {
+      await preview.getByRole("button", { name: `Confirm attachment to ${label}`, exact: true }).click();
+      const baseline = preview.getByRole("radio", { name: "Start a new evidence baseline", exact: true });
+      if (await baseline.isVisible()) await baseline.check();
+    } else if (decision === "same") {
+      await preview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+    } else {
+      await preview.getByRole("radio", { name: "Replacement loan", exact: true }).check();
+      await preview.getByLabel("Loan being replaced", { exact: true }).selectOption({ label: replaced! });
+      await preview.getByLabel("Replacement effective date", { exact: true }).fill("2026-12-01");
+    }
+    await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+    await expect(preview).toBeHidden();
+  }
+  for (const label of ["Original", "Replacement", "Successor"]) await importEvidence(label, 0);
+  await importEvidence("Replacement", 1, "replace", "Original");
+  await loans.selectLoan("Original");
+  await expect(loans.loan("Original").getByRole("region", { name: "Retired mortgage periods" }))
+    .toContainText("2026-12");
+  await importEvidence("Replacement", 2, "same");
+  await loans.selectLoan("Original");
+  await expect(loans.loan("Original").getByRole("region", { name: "Retired mortgage periods" }))
+    .toContainText("2026-12");
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Original");
+  await expect(loans.loan("Original").getByRole("region", { name: "Retired mortgage periods" }))
+    .toContainText("2026-12");
+
+  await loans.selectLoan("Replacement");
+  await loans.loan("Replacement").getByRole("button", { name: "Review mortgage evidence undo" }).click();
+  await loans.loan("Replacement").getByRole("button", { name: "Confirm mortgage evidence undo" }).click();
+  await expect(loans.loan("Replacement")).toContainText("The previous mortgage evidence version is active again.");
+  await importEvidence("Successor", 1, "replace", "Replacement");
+  await loans.selectLoan("Replacement");
+  const replacement = loans.loan("Replacement");
+  await replacement.getByRole("button", { name: "Review mortgage evidence undo" }).click();
+  const review = replacement.getByRole("region", { name: "Mortgage evidence undo review" });
+  await expect(review).toContainText("Successor");
+  await expect(review).toContainText(/review and undo its replacement evidence first/i);
+  await expect(review).toContainText(/forecast does not include bank mortgage plans/i);
+  await expect(review.getByRole("button", { name: "Confirm mortgage evidence undo" })).toBeDisabled();
+  await window.setViewportSize({ width: 390, height: 844 });
+  expect(await window.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
+  await window.setViewportSize({ width: 1280, height: 800 });
+  await review.getByRole("button", { name: "Cancel undo review" }).click();
+  await loans.selectLoan("Successor");
+  await loans.loan("Successor").getByRole("button", { name: "Review mortgage evidence undo" }).click();
+  await loans.loan("Successor").getByRole("button", { name: "Confirm mortgage evidence undo" }).click();
+  await loans.selectLoan("Replacement");
+  await replacement.getByRole("button", { name: "Review mortgage evidence undo" }).click();
+  await expect(replacement.getByRole("button", { name: "Confirm mortgage evidence undo" })).toBeEnabled();
+  await replacement.getByRole("button", { name: "Confirm mortgage evidence undo" }).click();
+  await loans.selectLoan("Original");
+  await expect(loans.loan("Original").getByRole("region", { name: "Retired mortgage periods" })).toHaveCount(0);
+  await appShell.openWorkspace("Review");
+  if (!(await forecast.projectedDescription.isVisible())) {
+    await window.getByText("Plan ahead", { exact: true }).click();
+  }
+  await expect(forecast.projectedDescription).toBeVisible();
+  await expect.poll(() => forecast.section.getByRole("listitem").allTextContents()).toEqual(forecastBefore);
+});
 
 test("loan records have a navigable heading hierarchy", async ({ appShell, window }) => {
   await appShell.openWorkspace("Loans");

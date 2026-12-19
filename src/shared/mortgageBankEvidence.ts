@@ -285,6 +285,10 @@ export type MortgageEvidenceUndoConflict =
   | {
       readonly kind: "predecessor-invalid";
       readonly periodKeys: readonly string[];
+    }
+  | {
+      readonly kind: "dependent-replacement";
+      readonly loanId: string;
     };
 
 export interface MortgageEvidenceUndoPreview {
