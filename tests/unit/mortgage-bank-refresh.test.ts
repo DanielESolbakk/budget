@@ -315,6 +315,38 @@ describe("mortgage bank refresh and lifecycle", () => {
       expect(() => getMortgageUndoConflicts(acceptB, [acceptB], [versionA, versionB], []))
         .toThrow(/previous mortgage evidence and its acceptance/i);
     });
+
+    it("blocks undo while a successor replacement depends on it and clears the conflict after successor undo", () => {
+      const replacement: MortgageEvidenceAcceptanceEvent = {
+        ...acceptB,
+        continuityDecision: {
+          kind: "replacement", replacedLoanId: "original-loan", effectiveDateIso: "2028-04-01",
+        },
+      };
+      const successor: MortgageEvidenceAcceptanceEvent = {
+        ...acceptA,
+        id: "accept-successor",
+        loanId: "successor-loan",
+        versionId: "successor-version",
+        recordedAtIso: "2028-03-11T09:00:00.000Z",
+        continuityDecision: {
+          kind: "replacement", replacedLoanId: "loan-a", effectiveDateIso: "2028-05-01",
+        },
+      };
+      const undoSuccessor: MortgageEvidenceLifecycleEvent = {
+        kind: "undo", id: "undo-successor", loanId: "successor-loan", householdId: "household-a",
+        targetAcceptanceEventId: successor.id, restoredVersionId: null, restoredAcceptanceEventId: null,
+        recordedAtIso: "2028-03-12T09:00:00.000Z",
+      };
+      const history = [acceptA, replacement];
+
+      expect(getMortgageUndoConflicts(replacement, history, [versionA, versionB], [], [], [
+        ...history, successor,
+      ])).toEqual([{ kind: "dependent-replacement", loanId: "successor-loan" }]);
+      expect(getMortgageUndoConflicts(replacement, history, [versionA, versionB], [], [], [
+        ...history, successor, undoSuccessor,
+      ])).toEqual([]);
+    });
   });
 
   it("does not collapse different mappings when the mapped values happen to match", () => {

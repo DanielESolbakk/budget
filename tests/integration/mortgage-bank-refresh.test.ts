@@ -205,6 +205,20 @@ describe("mortgage bank refresh recovery", () => {
         .toContainEqual(expect.objectContaining({ id: "replacement", responsibilityShareBasisPoints: 6_000 }));
       expect(reopened.loadLedgerSnapshotData().transactions).toEqual([transaction]);
       expect(reopened.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
+
+      const eventsAfterUndo = reopened.listMortgageEvidenceLifecycleEvents(household.id, "replacement");
+      reopened.close();
+      reopened = createLocalLedgerDatabase({ dbPath: fixture.databasePath });
+      const restarted = createMortgageBankImportService(reopened);
+      expect(() => restarted.confirmUndo(safe.previewId)).toThrow(/not found or has expired/i);
+      expect(reopened.listMortgageEvidenceLifecycleEvents(household.id, "replacement")).toEqual(eventsAfterUndo);
+      expect(restarted.listEvidenceSummaries().find(
+        (summary) => summary.loanId === "replacement" && summary.isActive
+      )?.id).toBe(undo.restoredVersionId);
+      expect(reopened.listLoanRecords(household.id))
+        .toContainEqual(expect.objectContaining({ id: "replacement", responsibilityShareBasisPoints: 6_000 }));
+      expect(reopened.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+      expect(reopened.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
     } finally {
       reopened?.close();
       fixture.close();
