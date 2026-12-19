@@ -56,7 +56,200 @@ function addProtectedRecords(
   return { transaction, checkpoint };
 }
 
+async function createReplacementChainFixture() {
+  const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-replacement-chain-"));
+  const databasePath = join(directory, "ledger.sqlite");
+  const database = createLocalLedgerDatabase({ dbPath: databasePath });
+  let databaseOpen = true;
+  const { household, account } = database.createInitialHouseholdAndAccount({
+    householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
+  });
+  for (const loanId of ["original", "replacement", "successor"]) {
+    database.createLoanRecord({
+      id: loanId, householdId: household.id, label: loanId, principalMinor: 10_000_000,
+      annualInterestRateBasisPoints: 500, termMonths: 300, paymentAmountMinor: 110_000,
+      paymentFrequency: "monthly", currencyCode: "NOK", createdAtIso: "2026-01-01T00:00:00.000Z",
+      responsibilityShareBasisPoints: 10_000,
+    });
+  }
+  let id = 0;
+  const service = createMortgageBankImportService(database, {
+    createId: () => `chain-${String(++id).padStart(4, "0")}`,
+    now: () => new Date("2026-11-25T12:00:00.000Z"),
+  });
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const details = readFileSync(join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"), "utf8");
+  const detailsPaths = ["21", "22", "23"].map((day) => {
+    const path = join(directory, `details-${day}.html`);
+    writeFileSync(path, details.replace("21.11.2026", `${day}.11.2026`), "utf8");
+    return path;
+  });
+  async function preview(loanId: string, day: number) {
+    return service.previewFiles({
+      filePaths: [detailsPaths[day]!, join(fixtures, "rogaland-2026-11-mortgage-schedule.html")],
+      target: { kind: "existing", loanId },
+      attachmentConfirmed: true,
+    });
+  }
+  for (const loanId of ["original", "replacement", "successor"]) {
+    const candidate = await preview(loanId, 0);
+    service.acceptPreview(candidate.previewId, false, false, { kind: "new-baseline" });
+  }
+  const replacement = await preview("replacement", 1);
+  service.acceptPreview(replacement.previewId, false, false, {
+    kind: "replacement", replacedLoanId: "original", effectiveDateIso: "2026-12-01",
+  });
+  return {
+    database, databasePath, household, account, service, preview,
+    retired: (loanId: string) => service.listEvidenceSummaries()
+      .find((summary) => summary.loanId === loanId && summary.isActive)?.retiredSchedulePeriodKeys,
+    closeDatabase: () => {
+      database.close();
+      databaseOpen = false;
+    },
+    close: () => {
+      if (databaseOpen) database.close();
+      rmSync(directory, { recursive: true, force: true });
+    },
+  };
+}
+
 describe("mortgage bank refresh recovery", () => {
+  it("keeps replaced periods retired across same-loan refreshes and undo", async () => {
+    const fixture = await createReplacementChainFixture();
+    try {
+      expect(fixture.retired("original")).toEqual(["2026-12"]);
+      const refresh = await fixture.preview("replacement", 2);
+      fixture.service.acceptPreview(refresh.previewId, false, false, { kind: "same-loan" });
+      expect(fixture.retired("original")).toEqual(["2026-12"]);
+      fixture.service.confirmUndo(fixture.service.previewUndo("replacement").previewId);
+      expect(fixture.retired("original")).toEqual(["2026-12"]);
+      fixture.service.confirmUndo(fixture.service.previewUndo("replacement").previewId);
+      expect(fixture.retired("original")).toEqual([]);
+    } finally {
+      fixture.close();
+    }
+  });
+
+  it("blocks undoing a replacement required by an active later replacement", async () => {
+    const fixture = await createReplacementChainFixture();
+    try {
+      const stale = fixture.service.previewUndo("replacement");
+      const successor = await fixture.preview("successor", 1);
+      fixture.service.acceptPreview(successor.previewId, false, false, {
+        kind: "replacement", replacedLoanId: "replacement", effectiveDateIso: "2026-12-01",
+      });
+      expect(() => fixture.service.confirmUndo(stale.previewId)).toThrow(/changed after undo preview/i);
+      const refresh = await fixture.preview("successor", 2);
+      fixture.service.acceptPreview(refresh.previewId, false, false, { kind: "same-loan" });
+      const blocked = fixture.service.previewUndo("replacement");
+      expect(blocked.conflicts).toContainEqual({ kind: "dependent-replacement", loanId: "successor" });
+      expect(() => fixture.service.confirmUndo(blocked.previewId)).toThrow(/replacement/i);
+      expect(fixture.retired("original")).toEqual(["2026-12"]);
+      expect(fixture.retired("replacement")).toEqual(["2026-12"]);
+
+      fixture.service.confirmUndo(fixture.service.previewUndo("successor").previewId);
+      fixture.service.confirmUndo(fixture.service.previewUndo("successor").previewId);
+      const resolved = fixture.service.previewUndo("replacement");
+      expect(resolved.conflicts).toEqual([]);
+      fixture.service.confirmUndo(resolved.previewId);
+      expect(fixture.retired("original")).toEqual([]);
+    } finally {
+      fixture.close();
+    }
+  });
+
+  it("preserves later manual and booked records while a dependent replacement blocks undo", async () => {
+    const fixture = await createReplacementChainFixture();
+    let reopened: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      const { database, household, account, service } = fixture;
+      createLoanRegistry(database).updateResponsibilityShare({
+        loanId: "replacement",
+        responsibilityShareBasisPoints: 6_000,
+      });
+      const { transaction, checkpoint } = addProtectedRecords(database, household.id, account.id);
+      const successor = await fixture.preview("successor", 1);
+      service.acceptPreview(successor.previewId, false, false, {
+        kind: "replacement", replacedLoanId: "replacement", effectiveDateIso: "2026-12-01",
+      });
+
+      const eventsBefore = database.listMortgageEvidenceLifecycleEvents(household.id, "replacement");
+      const cancelled = service.previewUndo("replacement");
+      expect(cancelled.conflicts).toContainEqual({ kind: "dependent-replacement", loanId: "successor" });
+      expect(service.cancelUndoPreview(cancelled.previewId)).toBe(true);
+      expect(() => service.confirmUndo(cancelled.previewId)).toThrow(/preview.*not found|expired/i);
+      const blocked = service.previewUndo("replacement");
+      expect(() => service.confirmUndo(blocked.previewId)).toThrow(/replacement/i);
+      expect(database.listMortgageEvidenceLifecycleEvents(household.id, "replacement"))
+        .toEqual(eventsBefore);
+      expect(database.listLoanRecords(household.id))
+        .toContainEqual(expect.objectContaining({ id: "replacement", responsibilityShareBasisPoints: 6_000 }));
+      expect(database.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+      expect(database.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
+
+      fixture.closeDatabase();
+      reopened = createLocalLedgerDatabase({ dbPath: fixture.databasePath });
+      const afterRestart = createMortgageBankImportService(reopened);
+      expect(afterRestart.previewUndo("replacement").conflicts)
+        .toContainEqual({ kind: "dependent-replacement", loanId: "successor" });
+      afterRestart.confirmUndo(afterRestart.previewUndo("successor").previewId);
+      const safe = afterRestart.previewUndo("replacement");
+      expect(safe.conflicts).toEqual([]);
+      const undo = afterRestart.confirmUndo(safe.previewId);
+      expect(afterRestart.confirmUndo(safe.previewId)).toEqual(undo);
+      expect(afterRestart.listEvidenceSummaries().find(
+        (summary) => summary.loanId === "original" && summary.isActive
+      )?.retiredSchedulePeriodKeys).toEqual([]);
+      expect(reopened.listLoanRecords(household.id))
+        .toContainEqual(expect.objectContaining({ id: "replacement", responsibilityShareBasisPoints: 6_000 }));
+      expect(reopened.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+      expect(reopened.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
+    } finally {
+      reopened?.close();
+      fixture.close();
+    }
+  });
+
+  it("allows undoing an unrelated refresh without removing its replacement dependency", async () => {
+    const fixture = await createReplacementChainFixture();
+    try {
+      const refresh = await fixture.preview("replacement", 2);
+      fixture.service.acceptPreview(refresh.previewId, false, false, { kind: "same-loan" });
+      const successor = await fixture.preview("successor", 1);
+      fixture.service.acceptPreview(successor.previewId, false, false, {
+        kind: "replacement", replacedLoanId: "replacement", effectiveDateIso: "2026-12-01",
+      });
+      const undoRefresh = fixture.service.previewUndo("replacement");
+      expect(undoRefresh.conflicts).toEqual([]);
+      fixture.service.confirmUndo(undoRefresh.previewId);
+      expect(fixture.retired("original")).toEqual(["2026-12"]);
+      expect(fixture.service.previewUndo("replacement").conflicts)
+        .toContainEqual({ kind: "dependent-replacement", loanId: "successor" });
+    } finally {
+      fixture.close();
+    }
+  });
+
+  it("blocks undo when restoring an earlier replacement would change an active chain", async () => {
+    const fixture = await createReplacementChainFixture();
+    try {
+      const baseline = await fixture.preview("replacement", 2);
+      fixture.service.acceptPreview(baseline.previewId, false, false, { kind: "new-baseline" });
+      expect(fixture.retired("original")).toEqual([]);
+      const successor = await fixture.preview("successor", 1);
+      fixture.service.acceptPreview(successor.previewId, false, false, {
+        kind: "replacement", replacedLoanId: "replacement", effectiveDateIso: "2026-12-01",
+      });
+      const blocked = fixture.service.previewUndo("replacement");
+      expect(blocked.conflicts).toContainEqual({ kind: "dependent-replacement", loanId: "successor" });
+      expect(() => fixture.service.confirmUndo(blocked.previewId)).toThrow(/replacement/i);
+      expect(fixture.retired("original")).toEqual([]);
+    } finally {
+      fixture.close();
+    }
+  });
+
   it("requires confirmation before replacing an existing loan-history export", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-loan-export-overwrite-"));
     const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });

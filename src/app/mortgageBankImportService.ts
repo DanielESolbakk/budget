@@ -2213,6 +2213,7 @@ export function createMortgageBankImportService(
       throw new Error(`Loan not found for mortgage evidence: ${loanId}`);
     }
     const ledgerSnapshot = database.loadLedgerSnapshotData();
+    const householdHistory = database.listMortgageEvidenceLifecycleEvents(householdId);
 
     const previewId = createId();
     const preview: MortgageEvidenceUndoPreview = {
@@ -2268,10 +2269,8 @@ export function createMortgageBankImportService(
         history,
         database.listMortgageEvidenceVersions(householdId, loanId),
         database.listLoanChangeEvents(householdId, loanId),
-        getActiveMortgageReplacementEffectiveDates(
-          database.listMortgageEvidenceLifecycleEvents(householdId),
-          loanId
-        )
+        getActiveMortgageReplacementEffectiveDates(householdHistory, loanId),
+        householdHistory
       ),
       protectedRecordCounts: {
         bookedTransactions: ledgerSnapshot.transactions.filter((transaction) =>

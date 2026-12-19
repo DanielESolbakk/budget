@@ -1276,8 +1276,18 @@ export function LoanMortgageImportPanel({
       );
       const alreadyAccepted = accepted.id === preview.previousAcceptedVersionId ||
         evidenceSummaries.some((summary) => summary.id === accepted.id);
+      let evidenceRefreshFailed = false;
       if (!alreadyAccepted) {
         onAccepted(accepted, isNewSourceOnlyTarget);
+        try {
+          const summaries = await window.budgetApi.mortgageImport.listEvidenceSummaries();
+          onEvidenceSummariesChanged(summaries);
+        } catch (failure: unknown) {
+          evidenceRefreshFailed = true;
+          setError(`Evidence was saved, but mortgage history could not be refreshed. Reload the Loans workspace before continuing. ${
+            errorMessage(failure, "The refresh failed.")
+          }`);
+        }
       }
       setUndoStatus(null);
       setUndoError(null);
@@ -1286,7 +1296,7 @@ export function LoanMortgageImportPanel({
         preflight.finish(preview.previewId, false);
       }
       if (isNewSourceOnlyTarget) {
-        setIsOpen(false);
+        setIsOpen(evidenceRefreshFailed);
         setSourceOnlyLabel("");
         setSourceOnlyCurrencyCode("");
         setPropertyId("");
@@ -1746,13 +1756,36 @@ export function LoanMortgageImportPanel({
                     aria-busy={isUndoWorking}
                 >
                     <h5>Review mortgage evidence undo</h5>
+                    {undoPreview.conflicts.length > 0 && (
+                      <section className="loan-mortgage-evidence-undo-summary" aria-label="Undo conflicts">
+                        <p role="status"><strong>Undo is blocked.</strong> Resolve the items below, then review undo again.</p>
+                        <ul>
+                          {undoPreview.conflicts.map((conflict) => (
+                            <li key={conflict.kind === "loan-change"
+                              ? conflict.eventId
+                              : conflict.kind === "dependent-replacement" ? conflict.loanId : conflict.kind}>
+                              {conflict.kind === "loan-change"
+                                ? `Later loan change effective ${conflict.effectiveDateIso}.`
+                                : conflict.kind === "predecessor-invalid"
+                                  ? `Previous evidence needs review for periods: ${conflict.periodKeys.join(", ")}.`
+                                  : `A later replacement depends on this loan: ${
+                                    relatedLoans.find((loan) => loan.id === conflict.loanId)?.label ?? "another loan"
+                                  }. Review and undo its replacement evidence first, including later refreshes if needed. Then review this undo again.`}
+                            </li>
+                          ))}
+                        </ul>
+                        {undoPreview.conflicts.some((conflict) => conflict.kind !== "dependent-replacement") && (
+                          <p>Do not reverse a valid loan change solely to enable undo.</p>
+                        )}
+                      </section>
+                    )}
                     <div
                       className="loan-mortgage-evidence-undo-summary"
                       role="region"
                       aria-label="Undo outcome summary"
                     >
                       <p>
-                        Evidence version {activeEvidence.versionNumber} will no longer be selected.
+                        If confirmed: Evidence version {activeEvidence.versionNumber} will no longer be selected.
                       </p>
                       {undoPreview.restoredVersionId === null ? (
                         <p>No active bank plan will remain.</p>
@@ -1794,14 +1827,6 @@ export function LoanMortgageImportPanel({
                         The household forecast does not include bank mortgage plans. Undo will not
                         change the forecast, so it may not reflect upcoming mortgage payments.
                       </p>
-                      {undoPreview.conflicts.length > 0 && (
-                        <p role="status">
-                          Undo is blocked until {undoPreview.conflicts.length} conflict{
-                            undoPreview.conflicts.length === 1 ? "" : "s"
-                          } are resolved. Review the loan change history; do not reverse a valid
-                          change solely to enable undo.
-                        </p>
-                      )}
                     </div>
                     <p>
                       Evidence roles in scope: {undoPreview.documentRoles.length === 0
@@ -1839,20 +1864,6 @@ export function LoanMortgageImportPanel({
                                       payment.reversal.bookedTransaction.currencyCode
                                     )}`}
                                 </>)}
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
-                    {undoPreview.conflicts.length > 0 && (
-                      <>
-                        <ul>
-                          {undoPreview.conflicts.map((conflict) => (
-                            <li key={conflict.kind === "loan-change"
-                              ? conflict.eventId : conflict.kind}>
-                              {conflict.kind === "loan-change"
-                                ? `Later loan change effective ${conflict.effectiveDateIso}.`
-                                : `Previous evidence needs review for periods: ${conflict.periodKeys.join(", ")}.`}
                             </li>
                           ))}
                         </ul>
