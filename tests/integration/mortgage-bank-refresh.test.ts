@@ -58,8 +58,10 @@ function addProtectedRecords(
 
 async function createReplacementChainFixture() {
   const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-replacement-chain-"));
-  const database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
-  const { household } = database.createInitialHouseholdAndAccount({
+  const databasePath = join(directory, "ledger.sqlite");
+  const database = createLocalLedgerDatabase({ dbPath: databasePath });
+  let databaseOpen = true;
+  const { household, account } = database.createInitialHouseholdAndAccount({
     householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK",
   });
   for (const loanId of ["original", "replacement", "successor"]) {
@@ -98,11 +100,15 @@ async function createReplacementChainFixture() {
     kind: "replacement", replacedLoanId: "original", effectiveDateIso: "2026-12-01",
   });
   return {
-    database, service, preview,
+    database, databasePath, household, account, service, preview,
     retired: (loanId: string) => service.listEvidenceSummaries()
       .find((summary) => summary.loanId === loanId && summary.isActive)?.retiredSchedulePeriodKeys,
-    close: () => {
+    closeDatabase: () => {
       database.close();
+      databaseOpen = false;
+    },
+    close: () => {
+      if (databaseOpen) database.close();
       rmSync(directory, { recursive: true, force: true });
     },
   };
@@ -149,6 +155,58 @@ describe("mortgage bank refresh recovery", () => {
       fixture.service.confirmUndo(resolved.previewId);
       expect(fixture.retired("original")).toEqual([]);
     } finally {
+      fixture.close();
+    }
+  });
+
+  it("preserves later manual and booked records while a dependent replacement blocks undo", async () => {
+    const fixture = await createReplacementChainFixture();
+    let reopened: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    try {
+      const { database, household, account, service } = fixture;
+      createLoanRegistry(database).updateResponsibilityShare({
+        loanId: "replacement",
+        responsibilityShareBasisPoints: 6_000,
+      });
+      const { transaction, checkpoint } = addProtectedRecords(database, household.id, account.id);
+      const successor = await fixture.preview("successor", 1);
+      service.acceptPreview(successor.previewId, false, false, {
+        kind: "replacement", replacedLoanId: "replacement", effectiveDateIso: "2026-12-01",
+      });
+
+      const eventsBefore = database.listMortgageEvidenceLifecycleEvents(household.id, "replacement");
+      const cancelled = service.previewUndo("replacement");
+      expect(cancelled.conflicts).toContainEqual({ kind: "dependent-replacement", loanId: "successor" });
+      expect(service.cancelUndoPreview(cancelled.previewId)).toBe(true);
+      expect(() => service.confirmUndo(cancelled.previewId)).toThrow(/preview.*not found|expired/i);
+      const blocked = service.previewUndo("replacement");
+      expect(() => service.confirmUndo(blocked.previewId)).toThrow(/replacement/i);
+      expect(database.listMortgageEvidenceLifecycleEvents(household.id, "replacement"))
+        .toEqual(eventsBefore);
+      expect(database.listLoanRecords(household.id))
+        .toContainEqual(expect.objectContaining({ id: "replacement", responsibilityShareBasisPoints: 6_000 }));
+      expect(database.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+      expect(database.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
+
+      fixture.closeDatabase();
+      reopened = createLocalLedgerDatabase({ dbPath: fixture.databasePath });
+      const afterRestart = createMortgageBankImportService(reopened);
+      expect(afterRestart.previewUndo("replacement").conflicts)
+        .toContainEqual({ kind: "dependent-replacement", loanId: "successor" });
+      afterRestart.confirmUndo(afterRestart.previewUndo("successor").previewId);
+      const safe = afterRestart.previewUndo("replacement");
+      expect(safe.conflicts).toEqual([]);
+      const undo = afterRestart.confirmUndo(safe.previewId);
+      expect(afterRestart.confirmUndo(safe.previewId)).toEqual(undo);
+      expect(afterRestart.listEvidenceSummaries().find(
+        (summary) => summary.loanId === "original" && summary.isActive
+      )?.retiredSchedulePeriodKeys).toEqual([]);
+      expect(reopened.listLoanRecords(household.id))
+        .toContainEqual(expect.objectContaining({ id: "replacement", responsibilityShareBasisPoints: 6_000 }));
+      expect(reopened.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+      expect(reopened.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
+    } finally {
+      reopened?.close();
       fixture.close();
     }
   });
