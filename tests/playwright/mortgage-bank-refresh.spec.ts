@@ -1981,7 +1981,19 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
   await terms.getByLabel("Original principal", { exact: true }).fill("105000");
   await terms.getByRole("button", { name: "Save original principal", exact: true }).click();
   await expect(terms).toContainText(/105\s?000,00/);
-  const transactionId = await window.evaluate(async () => {
+  await window.evaluate(async (loanLabel) => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const loan = (await api.loanRegistry.list()).find(({ label: currentLabel }) => (
+      currentLabel === loanLabel
+    ));
+    if (loan === undefined) throw new Error("Expected the mortgage loan.");
+    await api.loanRegistry.appendBalance({
+      loanId: loan.id,
+      effectiveDateIso: "2026-10-31",
+      amountMinor: 9_900_000,
+    });
+  }, label);
+  const protectedRecords = await window.evaluate(async () => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
     const context = await api.accounts.getCurrent();
     const account = context?.accounts[0];
@@ -1991,8 +2003,22 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
       amountMinor: -110_000, merchantRaw: "Synthetic protected undo payment",
     });
     if (!result.ok) throw new Error(`Could not create the protected transaction: ${result.reason}`);
-    return result.transaction.id;
+    const checkpoint = await api.accountCoverage.appendCheckpoint({
+      id: "undo-conflict-preserved-account-checkpoint",
+      accountId: account.id,
+      dateIso: "2026-10-31",
+      currencyCode: account.currencyCode,
+      balanceMinor: 9_000_000,
+      source: "Synthetic protected checkpoint",
+      recordedAtIso: "2026-11-01T12:00:00.000Z",
+    });
+    return {
+      accountId: account.id,
+      checkpointId: checkpoint.id,
+      transactionId: result.transaction.id,
+    };
   });
+  const transactionId = protectedRecords.transactionId;
 
   await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
   const changeForm = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
@@ -2001,6 +2027,36 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
   await changeForm.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
   await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
   await expect(changeForm).toBeHidden();
+
+  const captureProtectedState = async () => window.evaluate(async (recordIds) => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const loan = (await api.loanRegistry.list()).find(({ label: loanLabel }) => (
+      loanLabel === recordIds.loanLabel
+    ));
+    if (loan === undefined) throw new Error("Expected the mortgage loan.");
+    const ledger = await api.ledger.list({ pageSize: 100 });
+    const transaction = ledger.transactions.find(({ id }) => id === recordIds.transactionId);
+    if (transaction === undefined) throw new Error("Expected the protected booked transaction.");
+    const [checkpoints, changes, evidence, manualTerms] = await Promise.all([
+      api.accountCoverage.listCheckpoints(recordIds.accountId),
+      api.loanRegistry.listChanges(loan.id),
+      api.mortgageImport.listEvidenceSummaries(),
+      api.mortgageImport.getManualTerms(loan.id),
+    ]);
+    return {
+      loan,
+      transaction,
+      checkpoints,
+      changes,
+      manualTerms,
+      evidence: evidence.filter(({ loanId }) => loanId === loan.id)
+        .map(({ versionNumber, isActive }) => ({ versionNumber, isActive })),
+    };
+  }, {
+    accountId: protectedRecords.accountId,
+    loanLabel: label,
+    transactionId,
+  });
 
   const review = loan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
   const reviewButton = loan.getByRole("button", { name: "Review mortgage evidence undo", exact: true });
@@ -2040,8 +2096,29 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
     if (mainWindow === undefined) throw new Error("Expected an Electron window.");
     mainWindow.webContents.setZoomFactor(1);
   });
+  const protectedStateBeforeCancel = await captureProtectedState();
+  expect(protectedStateBeforeCancel.manualTerms.fields.originalPrincipalMinor.manualValue)
+    .toBe(10_500_000);
+  expect(protectedStateBeforeCancel.loan.balances).toContainEqual(expect.objectContaining({
+    effectiveDateIso: "2026-10-31",
+    amountMinor: 9_900_000,
+  }));
+  expect(protectedStateBeforeCancel.transaction.id).toBe(transactionId);
+  expect(protectedStateBeforeCancel.checkpoints).toContainEqual(expect.objectContaining({
+    id: protectedRecords.checkpointId,
+    balanceMinor: 9_000_000,
+  }));
+  expect(protectedStateBeforeCancel.changes).toMatchObject([{
+    effectiveDateIso: "2026-12-01",
+    change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+  }]);
+  expect(protectedStateBeforeCancel.evidence).toEqual(expect.arrayContaining([
+    { versionNumber: 1, isActive: false },
+    { versionNumber: 2, isActive: true },
+  ]));
   await review.getByRole("button", { name: "Cancel undo review", exact: true }).click();
   await expect(review).toHaveCount(0);
+  expect(await captureProtectedState()).toEqual(protectedStateBeforeCancel);
   const evidenceHistory = loan.locator("details.loan-record-details")
     .filter({ hasText: "Imported mortgage evidence" });
   await evidenceHistory.locator("summary").click();
@@ -2063,8 +2140,10 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
   await expect(review).toContainText("Previous evidence needs review for periods: 2026-11, 2026-12");
   await expect(review.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }))
     .toBeDisabled();
+  const protectedStateBeforeCorrectedCancel = await captureProtectedState();
   await review.getByRole("button", { name: "Cancel undo review", exact: true }).click();
   await expect(review).toHaveCount(0);
+  expect(await captureProtectedState()).toEqual(protectedStateBeforeCorrectedCancel);
   if (await evidenceHistory.getAttribute("open") === null) {
     await evidenceHistory.locator("summary").click();
   }
@@ -2079,7 +2158,10 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
   const confirm = review.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true });
   await expect(review).toContainText("Previous evidence needs review for periods: 2026-12");
   await expect(confirm).toBeDisabled();
+  const protectedStateBeforeRemainingConflictCancel = await captureProtectedState();
   await review.getByRole("button", { name: "Cancel undo review", exact: true }).click();
+  await expect(review).toHaveCount(0);
+  expect(await captureProtectedState()).toEqual(protectedStateBeforeRemainingConflictCancel);
   await changes.getByRole("button", { name: "Correct rate change effective 2026-12-01", exact: true }).click();
   await correction.getByLabel("Correction action", { exact: true }).selectOption("void");
   await correction.getByRole("button", { name: "Append correction", exact: true }).click();
