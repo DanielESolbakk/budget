@@ -1390,6 +1390,130 @@ describe("mortgage bank refresh recovery", () => {
     }
   });
 
+  it.each([
+    [
+      "refinancing",
+      { kind: "refinancing", replacementLoanId: null, settlementAmountMinor: null },
+    ],
+    ["early payoff", { kind: "early-payoff", payoffAmountMinor: null }],
+  ] as const)(
+    "retires a future bank period after a recorded %s without changing imported figures",
+    async (_name, closureChange) => {
+      const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-closure-"));
+      const databasePath = join(directory, "ledger.sqlite");
+      const snapshotPath = join(directory, "backup.json");
+      const database = createLocalLedgerDatabase({ dbPath: databasePath });
+      const loanId = "loan-recorded-closure";
+      let id = 0;
+      let timestamp = Date.parse("2026-11-21T12:00:00.000Z");
+
+      try {
+        const { household } = database.createInitialHouseholdAndAccount({
+          householdName: "Synthetic household",
+          accountName: "Current",
+          currencyCode: "NOK",
+        });
+        database.createLoanRecord({
+          id: loanId,
+          householdId: household.id,
+          label: "Synthetic mortgage",
+          principalMinor: 10_000_000,
+          annualInterestRateBasisPoints: 500,
+          termMonths: 300,
+          paymentAmountMinor: 110_000,
+          paymentFrequency: "monthly",
+          currencyCode: "NOK",
+          createdAtIso: "2026-01-01T00:00:00.000Z",
+          responsibilityShareBasisPoints: 10_000,
+        });
+        const registry = createLoanRegistry(database, {
+          createId: () => `closure-change-${++id}`,
+          now: () => new Date(timestamp += 1_000),
+        });
+        const service = createMortgageBankImportService(database, {
+          maxBytesPerFile: 10_000,
+          parserLimits: { maxSourceCharacters: 10_000, maxElements: 100, maxDepth: 20 },
+          createId: () => `closure-evidence-${++id}`,
+          now: () => new Date(timestamp += 1_000),
+        });
+        const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+        const preview = await service.previewFiles({
+          filePaths: [
+            join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+            join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+          ],
+          target: { kind: "existing", loanId },
+          attachmentConfirmed: true,
+        });
+        const accepted = service.acceptPreview(preview.previewId);
+        const originalVersion = database.listMortgageEvidenceVersions(
+          household.id, loanId
+        ).find((version) => version.id === accepted.id);
+        if (originalVersion === undefined) {
+          throw new Error("Expected the accepted mortgage evidence version.");
+        }
+        const originalScheduleRows = originalVersion.documents
+          .filter((document) => document.role === "schedule")
+          .flatMap((document) => document.parsedDocument.scheduleRows);
+        expect(originalScheduleRows).not.toHaveLength(0);
+
+        const extraRepayment = registry.recordChange({
+          loanId,
+          effectiveDateIso: "2026-12-01",
+          change: { kind: "extra-repayment", amountMinor: 25_000 },
+        });
+        const correction = registry.correctChange({
+          action: "supersede",
+          loanId,
+          targetEventId: extraRepayment.id,
+          effectiveDateIso: "2026-12-02",
+          change: { kind: "extra-repayment", amountMinor: 30_000 },
+        });
+        expect(service.listEvidenceSummaries()[0]?.invalidatedSchedulePeriodKeys)
+          .toEqual(["2026-12"]);
+
+        const closure = registry.recordChange({
+          loanId,
+          effectiveDateIso: "2026-12-01",
+          change: closureChange,
+        });
+        expect(closure.change).toEqual(closureChange);
+        expect(service.listEvidenceSummaries()[0]).toMatchObject({
+          invalidatedSchedulePeriodKeys: [],
+          retiredSchedulePeriodKeys: ["2026-12"],
+        });
+        expect(registry.listChanges(loanId)).toEqual([
+          extraRepayment,
+          correction,
+          closure,
+        ]);
+        const persistedVersion = database.listMortgageEvidenceVersions(
+          household.id, loanId
+        ).find((version) => version.id === accepted.id);
+        expect(persistedVersion?.documents
+          .filter((document) => document.role === "schedule")
+          .flatMap((document) => document.parsedDocument.scheduleRows))
+          .toEqual(originalScheduleRows);
+
+        createBackupSnapshot({
+          ...database.loadLedgerSnapshotData(),
+          outputPath: snapshotPath,
+        });
+        const restored = restoreBackupSnapshot({ snapshotPath });
+        expect(restored.loanChangeEvents).toEqual([extraRepayment, correction, closure]);
+        expect(restored.mortgageEvidenceVersions.find(
+          (version) => version.id === accepted.id
+        )?.documents
+          .filter((document) => document.role === "schedule")
+          .flatMap((document) => document.parsedDocument.scheduleRows))
+          .toEqual(originalScheduleRows);
+      } finally {
+        database.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
+
   it("records and corrects real loan changes through the loan registry", () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-loan-change-registry-"));
     const databasePath = join(directory, "ledger.sqlite");
