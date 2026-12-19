@@ -1758,7 +1758,9 @@ export function LoanMortgageImportPanel({
                     <h5>Review mortgage evidence undo</h5>
                     {undoPreview.conflicts.length > 0 && (
                       <section className="loan-mortgage-evidence-undo-summary" aria-label="Undo conflicts">
-                        <p role="status"><strong>Undo is blocked.</strong> Resolve the items below, then review undo again.</p>
+                        <p role="status">
+                          <strong>Undo is blocked.</strong> Undo cannot continue while any conflict remains.
+                        </p>
                         <ul>
                           {undoPreview.conflicts.map((conflict) => (
                             <li key={conflict.kind === "loan-change"
@@ -1774,8 +1776,19 @@ export function LoanMortgageImportPanel({
                             </li>
                           ))}
                         </ul>
-                        {undoPreview.conflicts.some((conflict) => conflict.kind !== "dependent-replacement") && (
-                          <p>Do not reverse a valid loan change solely to enable undo.</p>
+                        <p>
+                          Cancel to keep the current evidence selected. The loan, actual balances, booked
+                          transactions, account checkpoints and recorded loan changes will remain unchanged.
+                        </p>
+                        {undoPreview.conflicts.some((conflict) => conflict.kind === "loan-change") && (
+                          <p>
+                            Keep valid loan changes. Correct a loan-change record only if it is inaccurate.
+                            After a correction, review undo again. A correction does not guarantee that undo
+                            will be safe.
+                          </p>
+                        )}
+                        {undoPreview.conflicts.some((conflict) => conflict.kind === "predecessor-invalid") && (
+                          <p>The previous evidence cannot be restored safely.</p>
                         )}
                       </section>
                     )}
@@ -1784,15 +1797,19 @@ export function LoanMortgageImportPanel({
                       role="region"
                       aria-label="Undo outcome summary"
                     >
-                      <p>
-                        If confirmed: Evidence version {activeEvidence.versionNumber} will no longer be selected.
-                      </p>
-                      {undoPreview.restoredVersionId === null ? (
-                        <p>No active bank plan will remain.</p>
-                      ) : restoredEvidence === undefined ? (
-                        <p>A prior accepted evidence version will be selected again.</p>
-                      ) : (
-                        <p>Evidence version {restoredEvidence.versionNumber} will be selected again.</p>
+                      {undoPreview.conflicts.length === 0 && (
+                        <>
+                          <p>
+                            If confirmed: Evidence version {activeEvidence.versionNumber} will no longer be selected.
+                          </p>
+                          {undoPreview.restoredVersionId === null ? (
+                            <p>No active bank plan will remain.</p>
+                          ) : restoredEvidence === undefined ? (
+                            <p>A prior accepted evidence version will be selected again.</p>
+                          ) : (
+                            <p>Evidence version {restoredEvidence.versionNumber} will be selected again.</p>
+                          )}
+                        </>
                       )}
                       <p>
                         The loan remains; manual terms, actual balances, booked transactions,
