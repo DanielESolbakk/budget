@@ -44,7 +44,11 @@ manually entered valuations, and calculated forecasts.
 - F1.5 project-scoped planning-validation agent tooling; see Feature #683,
   Story #684, and Tests #685-#686
 - F1.4 VM-isolated desktop journey exploration for synthetic, visually
-  inspected user journeys; see [Desktop journey exploration plan](desktop-journey-exploration-plan.md).
+  inspected user journeys, using a manually rebuilt Windows 11 Enterprise
+  Evaluation guest after its 90-day period per owner-reported Microsoft
+  Support guidance; guest profile state is disposable, third-party
+  reactivation must be checked, and host sharing remains disabled. See
+  [Desktop journey exploration plan](desktop-journey-exploration-plan.md).
 - Activity automation, beginning with a local category catalog and create,
   rename, and safe merge workflows; see [Activity automation plan](activity-automation-plan.md).
 

@@ -22,6 +22,27 @@ chooses and evaluates each interaction rather than replaying a fixed script.
   drives, clipboard, drag-and-drop and enhanced-session file transfer before
   acceptance runs. Install or update tools and copy the sanitized project
   checkout into the guest as explicit setup steps.
+- Use Microsoft's [Windows 11 Enterprise Evaluation Center](https://www.microsoft.com/en-us/evalcenter/evaluate-windows-11-enterprise)
+  media for the guest. The page describes a 90-day evaluation, requires
+  registration and Microsoft-account sign-in, and states that an expired or
+  unactivated system shuts down hourly. The owner reports that Microsoft
+  Support confirmed fresh evaluation installations may be used after expiry;
+  the public page does not specify repeat-install limits. Keep that Support
+  confirmation outside the repository. After expiry, rebuild from official
+  media rather than using rearm or a snapshot to extend the evaluation. Keep
+  the project checkout, synthetic data and evidence inside the guest; do not
+  use shared folders.
+- Budget for a full guest rebuild: Windows updates, tool installation, project
+  checkout, and interactive reauthentication. A new guest loses its Windows
+  profile, AppData, registry, installed applications, local evidence and
+  potentially device-bound authentication. Recreate the environment from
+  project documentation and synthetic fixtures; do not copy host credentials
+  or VM-specific tokens into the repository. A snapshot may be used for
+  recovery within the same evaluation period, never to extend or restart it.
+- Before installing each third-party tool or signing into a service in the
+  guest, confirm its VM and repeated-activation terms. Do not assume an
+  account, subscription or activation seat permits repeated fresh guests.
+  Resolve reactivation with the provider or stop using that tool in the VM.
 - Start each journey with a fresh run-owned database, Electron profile and
   synthetic input copy. Retain evidence only in the guest by default; transfer
   a report or screenshot to the host only after explicit user approval.
@@ -69,6 +90,14 @@ chooses and evaluates each interaction rather than replaying a fixed script.
   tool updates, and project-checkout maintenance. It avoids host focus changes
   and reduces shared-desktop interference, but does not make subjective UX
   judgments or automatically provision/recover the VM.
+- Rebuilding the evaluation guest after its 90-day period is a manual
+  maintenance step. The setup procedure relies on the owner's reported
+  Microsoft Support guidance for repeated fresh evaluations; it does not claim
+  that snapshots or activation behavior reset or extend an evaluation.
+- Measure the first complete rebuild time before estimating ongoing
+  maintenance. The public evaluation page specifies 90 days, not a 90-to-360
+  day interval. Export only explicitly approved evidence before disposing of a
+  guest; regenerate synthetic app state and do not preserve real financial data.
 
 ## Implementation plan
 
