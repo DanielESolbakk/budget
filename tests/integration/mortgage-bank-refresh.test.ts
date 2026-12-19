@@ -1183,6 +1183,8 @@ describe("mortgage bank refresh recovery", () => {
     `;
     writeFileSync(scheduleFilePath, schedule, "utf8");
     const database = createLocalLedgerDatabase({ dbPath: databasePath });
+    let reopened: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+    let databaseIsOpen = true;
 
     try {
       database.createInitialHouseholdAndAccount({
@@ -1230,8 +1232,26 @@ describe("mortgage bank refresh recovery", () => {
       });
       expect(service.listEvidenceSummaries()[0]?.monthlyObligationIdentities)
         .toMatchObject([{ year: 2026, month: 2 }]);
-    } finally {
+
       database.close();
+      databaseIsOpen = false;
+      reopened = createLocalLedgerDatabase({ dbPath: databasePath });
+      const reopenedService = createMortgageBankImportService(reopened);
+      expect(reopened.listMortgageEvidenceLifecycleEvents(
+        accepted.householdId,
+        accepted.loanId
+      )[0]).toMatchObject({
+        kind: "accept",
+        acceptanceScope: {
+          documentRoles: ["schedule"],
+          schedulePeriodKeys: ["2026-02"],
+        },
+      });
+      expect(reopenedService.listEvidenceSummaries()[0]?.monthlyObligationIdentities)
+        .toEqual([{ loanId: "partial-scope-1", year: 2026, month: 2 }]);
+    } finally {
+      if (databaseIsOpen) database.close();
+      reopened?.close();
       rmSync(directory, { recursive: true, force: true });
     }
   });
@@ -1406,6 +1426,8 @@ describe("mortgage bank refresh recovery", () => {
       const loanId = "loan-recorded-closure";
       let id = 0;
       let timestamp = Date.parse("2026-11-21T12:00:00.000Z");
+      let reopenedDatabase: ReturnType<typeof createLocalLedgerDatabase> | undefined;
+      let databaseIsOpen = true;
 
       try {
         const { household } = database.createInitialHouseholdAndAccount({
@@ -1495,8 +1517,24 @@ describe("mortgage bank refresh recovery", () => {
           .flatMap((document) => document.parsedDocument.scheduleRows))
           .toEqual(originalScheduleRows);
 
+        database.close();
+        databaseIsOpen = false;
+        reopenedDatabase = createLocalLedgerDatabase({ dbPath: databasePath });
+        expect(createMortgageBankImportService(reopenedDatabase)
+          .listEvidenceSummaries().find((summary) => summary.isActive)).toMatchObject({
+          invalidatedSchedulePeriodKeys: [],
+          retiredSchedulePeriodKeys: ["2026-12"],
+        });
+        expect(reopenedDatabase.listLoanChangeEvents(household.id))
+          .toEqual([extraRepayment, correction, closure]);
+        expect(reopenedDatabase.listMortgageEvidenceVersions(household.id, loanId)
+          .find((version) => version.id === accepted.id)?.documents
+          .filter((document) => document.role === "schedule")
+          .flatMap((document) => document.parsedDocument.scheduleRows))
+          .toEqual(originalScheduleRows);
+
         createBackupSnapshot({
-          ...database.loadLedgerSnapshotData(),
+          ...reopenedDatabase.loadLedgerSnapshotData(),
           outputPath: snapshotPath,
         });
         const restored = restoreBackupSnapshot({ snapshotPath });
@@ -1508,7 +1546,8 @@ describe("mortgage bank refresh recovery", () => {
           .flatMap((document) => document.parsedDocument.scheduleRows))
           .toEqual(originalScheduleRows);
       } finally {
-        database.close();
+        if (databaseIsOpen) database.close();
+        reopenedDatabase?.close();
         rmSync(directory, { recursive: true, force: true });
       }
     }
