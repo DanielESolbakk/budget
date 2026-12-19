@@ -187,6 +187,8 @@ test("loan closure retires later bank periods and a correction restores their va
   await expect(reloaded.getByRole("region", { name: "Retired mortgage periods" })).toHaveCount(0);
   await expect(reloaded.getByRole("region", { name: "Mortgage periods needing reconciliation" })).toHaveCount(0);
   await expect(reloadedChanges).toContainText("Early payoff effective 2026-11-15");
+  await expect(reloadedChanges)
+    .toContainText("Early payoff effective 2026-11-15; amount unknown");
 });
 
 test("refresh preview compares changed periods and requires an explicit continuity decision", async ({
