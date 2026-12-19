@@ -1,6 +1,8 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { _electron as electron } from "@playwright/test";
 import { test, expect } from "./fixtures/electron.js";
+import { AppShellPage } from "./pom/AppShellPage.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
 import { PropertyRegistryPage } from "./pom/PropertyRegistryPage.js";
 import { ManualEntryPage } from "./pom/ManualEntryPage.js";
@@ -1968,6 +1970,39 @@ test("resolves a later change before undo while retaining manual terms and booke
     return (await api.review.list()).some((transaction) => transaction.id === id);
   }, transactionId);
   expect(retained).toBe(true);
+
+  await electronApp.close();
+  const restartedApp = await electron.launch({
+    args: [
+      "--lang=en-GB",
+      `--user-data-dir=${join(dirname(databasePath), "electron-profile")}`,
+      join(process.cwd(), "out", "main", "index.js"),
+    ],
+    env: { ...process.env, BUDGET_DB_PATH: databasePath, BUDGET_TEST_LEDGER_SEED: "empty", NODE_ENV: "test" },
+  });
+  try {
+    const restartedWindow = await restartedApp.firstWindow();
+    await restartedWindow.waitForLoadState("domcontentloaded");
+    const restartedShell = new AppShellPage(restartedWindow);
+    await restartedShell.openWorkspace("Loans");
+    const restartedLoans = new LoanRegistryPage(restartedWindow);
+    await restartedLoans.selectLoan(label);
+    const restartedLoan = restartedLoans.loan(label);
+    await expect(restartedLoan.getByRole("region", { name: "Manual mortgage terms", exact: true }))
+      .toContainText(/105\s?000,00/);
+    await expect(restartedLoan.getByRole("region", { name: `Real-world loan changes for ${label}`, exact: true }))
+      .toContainText("Rate change 5.25% effective 2026-12-01");
+    await restartedLoan.getByText("Imported mortgage evidence", { exact: true }).click();
+    await expect(restartedLoan.getByRole("listitem").filter({ hasText: /^Version 1/ }))
+      .toContainText("Currently selected evidence");
+    const retainedAfterRestart = await restartedWindow.evaluate(async (id) => {
+      const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+      return (await api.review.list()).some((transaction) => transaction.id === id);
+    }, transactionId);
+    expect(retainedAfterRestart).toBe(true);
+  } finally {
+    await restartedApp.close();
+  }
 });
 
 test("undo review refreshes after a later balance entry and preserves the loan", async ({
