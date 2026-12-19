@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test, expect } from "./fixtures/electron.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
+import { PropertyRegistryPage } from "./pom/PropertyRegistryPage.js";
 import type { BudgetApi } from "../../src/renderer/preload.js";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { mortgageObligationId } from "../../src/shared/mortgageCashEvents.js";
@@ -1390,6 +1391,191 @@ test("loan change corrections stay visible and invalidate only affected evidence
     .toMatchObject([{ effectiveDateIso: "2026-11-21", amountMinor: 9_900_000 }]);
   expect(persisted.transaction).toMatchObject({ id: protectedTransactionId, amountMinor: -110_000 });
   await expect(loans.loan("Change history mortgage")).toContainText("No active bank plan is selected");
+});
+
+test("hypothetical cashflow and linked property label changes leave mortgage evidence valid", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  const evaluatedAt = new Date();
+  const evaluatedAtIso = evaluatedAt.toISOString();
+  const evaluatedDateIso = evaluatedAtIso.slice(0, 10);
+  const evaluatedYearMonth = evaluatedDateIso.slice(0, 7);
+  await appShell.openPlanningTools();
+  await expect(window.getByRole("region", {
+    name: "Review workspace",
+    exact: true,
+  })).toHaveAttribute("aria-busy", "false");
+  await expect(window.getByRole("region", {
+    name: "Recurring commitments",
+    exact: true,
+    includeHidden: true,
+  })).toHaveAttribute("aria-busy", "false");
+  const ledger = createLocalLedgerDatabase({ dbPath: databasePath });
+  try {
+    const metadata = ledger.loadRuntimeMetadata();
+    const account = metadata?.accounts[0];
+    if (metadata === null || account === undefined) {
+      throw new Error("Expected the synthetic household and account.");
+    }
+    ledger.saveAccountStatementCoveragePeriod({
+      id: "mortgage-scenario-coverage",
+      accountId: account.id,
+      startDateIso: `${evaluatedYearMonth}-01`,
+      endDateIso: evaluatedDateIso,
+      currencyCode: "NOK",
+      sourceName: "synthetic-mortgage-scenario.csv",
+      sourceType: "manual",
+      confirmed: true,
+      confirmedAtIso: evaluatedAtIso,
+    });
+    ledger.appendAccountBalanceCheckpoint({
+      id: "mortgage-scenario-opening",
+      accountId: account.id,
+      dateIso: `${evaluatedYearMonth}-01`,
+      currencyCode: "NOK",
+      balanceMinor: 160_000,
+      source: "Synthetic mortgage scenario statement",
+      recordedAtIso: evaluatedAtIso,
+    });
+    ledger.appendAccountBalanceCheckpoint({
+      id: "mortgage-scenario-closing",
+      accountId: account.id,
+      dateIso: evaluatedDateIso,
+      currencyCode: "NOK",
+      balanceMinor: 190_000,
+      source: "Synthetic mortgage scenario statement",
+      recordedAtIso: evaluatedAtIso,
+    });
+    const snapshot = ledger.loadLedgerSnapshotData();
+    ledger.replaceLedgerSnapshotData({
+      ...snapshot,
+      transactions: [
+        ...snapshot.transactions,
+        {
+          id: "mortgage-scenario-current-actual",
+          householdId: metadata.household.id,
+          accountId: account.id,
+          bookedAtIso: `${evaluatedDateIso}T12:00:00.000Z`,
+          amountMinor: 30_000,
+          merchantRaw: "Synthetic mortgage scenario balance movement",
+          currencyCode: "NOK",
+          sourceType: "manual",
+        },
+      ],
+    });
+  } finally {
+    ledger.close();
+  }
+  await window.reload();
+
+  const propertyLabel = "Mortgage home";
+  const loanLabel = "Scenario mortgage";
+  await appShell.openWorkspace("Properties");
+  const properties = new PropertyRegistryPage(window);
+  await properties.addProperty(propertyLabel);
+
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: loanLabel,
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+    propertyLabel,
+  });
+
+  const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+  const files = [
+    join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"),
+    join(fixtures, "rogaland-2026-11-mortgage-schedule.html"),
+  ];
+  await electronApp.evaluate((_, selectedPaths: readonly string[]) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify(selectedPaths);
+  }, files);
+
+  const loan = loans.loan(loanLabel);
+  await loan.getByRole("button", {
+    name: "Import mortgage evidence",
+    exact: true,
+  }).click();
+  const importPanel = window.getByRole("region", {
+    name: `Mortgage evidence import for ${loanLabel}`,
+    exact: true,
+  });
+  await importPanel.getByRole("button", {
+    name: "Choose mortgage HTML files",
+    exact: true,
+  }).click();
+  const preview = window.getByRole("region", {
+    name: `Mortgage evidence preview for ${loanLabel}`,
+    exact: true,
+  });
+  await preview.getByRole("button", {
+    name: `Confirm attachment to ${loanLabel}`,
+    exact: true,
+  }).click();
+  await preview.getByRole("button", {
+    name: "Accept mortgage evidence",
+    exact: true,
+  }).click();
+  await expect(preview).toBeHidden();
+
+  const evidence = loan.getByRole("region", {
+    name: `Mortgage evidence for ${loanLabel}`,
+    exact: true,
+  });
+  await expect(loan).not.toContainText("Review needed for periods:");
+  const evidenceBeforeUnrelatedChanges = await evidence.innerText();
+
+  await appShell.openPlanningTools();
+  const scenario = window.getByRole("region", {
+    name: "Cashflow scenarios",
+    exact: true,
+  });
+  await scenario.getByLabel("Scenario adjustment type").selectOption("one-time-expense");
+  await scenario.getByLabel("Scenario amount").fill("750");
+  await scenario.getByLabel("Scenario currency").fill("NOK");
+  const scenarioDate = new Date(Date.UTC(
+    evaluatedAt.getUTCFullYear(),
+    evaluatedAt.getUTCMonth() + 1,
+    15
+  )).toISOString().slice(0, 10);
+  await scenario.getByLabel("Scenario expense date").fill(scenarioDate);
+  await scenario.getByRole("button", { name: "Add adjustment", exact: true }).click();
+  await scenario.getByRole("button", { name: "Compare scenario", exact: true }).click();
+  const comparison = scenario.getByRole("status", {
+    name: "Scenario comparison",
+    exact: true,
+  });
+  await expect(comparison).toContainText("Scenario comparison complete");
+
+  await appShell.openWorkspace("Properties");
+  await properties.changePropertyLabel(propertyLabel, "Primary home");
+  await expect(properties.property("Primary home")).toBeVisible();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan(loanLabel);
+  await loans.expandLoanDetails(loanLabel);
+
+  const updatedLoan = loans.loan(loanLabel);
+  await expect(updatedLoan).toContainText("Primary home");
+  await expect(updatedLoan).not.toContainText("Review needed for periods:");
+  await expect(updatedLoan.getByRole("region", {
+    name: `Mortgage evidence for ${loanLabel}`,
+    exact: true,
+  })).toHaveText(evidenceBeforeUnrelatedChanges);
+
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan(loanLabel);
+  await expect(loans.loan(loanLabel)).toContainText("Primary home");
+  await expect(loans.loan(loanLabel)).not.toContainText("Review needed for periods:");
 });
 
 test("the loan workspace records every supported effective-dated change type and survives reload", async ({
