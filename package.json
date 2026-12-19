@@ -66,6 +66,7 @@
     "vitest": "^4.1.8"
   },
   "dependencies": {
+    "@primno/dpapi": "2.0.1",
     "csv-parse": "^7.0.3",
     "parse5": "^8.1.1",
     "pdfjs-dist": "5.4.296",

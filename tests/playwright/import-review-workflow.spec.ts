@@ -509,6 +509,8 @@ test.describe("single statement import entry", () => {
         await expect(sourceEvidence).toBeVisible();
         await sourceEvidence.click();
         await expect(reviewRow.getByRole("list", { name: "Text statement page 1 source lines" })).toBeVisible();
+        await importReview.openCorrection(4);
+        await expect(reviewRow.getByLabel("Currency", { exact: true })).toHaveValue("");
         await importReview.correctRow(4, {
           date: "2026-05-27",
           amount: "-7.25",

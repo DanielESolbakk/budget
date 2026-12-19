@@ -15,6 +15,7 @@ export type LedgerSummary = Pick<NokCurrencySubtotals, "nativeSubtotals"> & (
     state: "partial";
     knownTotals: LedgerNokTotals;
     incompleteCurrencies: NokCurrencySubtotals["incompleteCurrencies"];
+    unknownCurrencyTransactionCount: number;
   }
 );
 
@@ -42,7 +43,7 @@ export function filterLedgerByNokAmount(
     const amount = entry.nokAmountMinor;
     if (amount === null) {
       amountFilterExclusions.transactionCount += 1;
-      excludedCurrencies.add(entry.nativeCurrencyCode);
+      excludedCurrencies.add(entry.nativeCurrencyCode ?? "Unknown currency");
       continue;
     }
     if ((filters.amountMinor === undefined || amount === filters.amountMinor) &&
@@ -73,10 +74,10 @@ export function buildLedgerSummary(
     }
   }
   const totals = { incomeMinor, expenseMinor, netMinor: incomeMinor - expenseMinor };
-  const { nativeSubtotals, incompleteCurrencies } = report;
-  return incompleteCurrencies.length === 0
+  const { nativeSubtotals, incompleteCurrencies, unknownCurrencyTransactionCount } = report;
+  return report.nokSubtotalMinor !== null
     ? { state: "complete", totals, nativeSubtotals }
-    : { state: "partial", knownTotals: totals, incompleteCurrencies, nativeSubtotals };
+    : { state: "partial", knownTotals: totals, incompleteCurrencies, unknownCurrencyTransactionCount, nativeSubtotals };
 }
 
 const filterFields = [

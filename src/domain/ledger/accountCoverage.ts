@@ -100,7 +100,7 @@ function bookedMovementsForPeriod(input: AccountCoverageAssessmentInput): number
     const transactionDate = transaction.bookedAtIso.slice(0, 10);
     if (
       transaction.accountId !== period.accountId ||
-      (transaction.currencyCode ?? period.currencyCode) !== period.currencyCode ||
+      transaction.currencyCode !== period.currencyCode ||
       transactionDate < period.startDateIso ||
       transactionDate > period.endDateIso
     ) {
@@ -124,7 +124,13 @@ export function assessAccountCoverage(
 
   const periodStatus = resolvePeriodStatus(input);
   const checkpoints = resolveCheckpointStatus(input);
-  if (checkpoints.status !== "available") {
+  const hasUnknownCurrency = input.transactions.some((transaction) => {
+    const date = transaction.bookedAtIso.slice(0, 10);
+    return transaction.accountId === input.period.accountId &&
+      transaction.currencyCode === undefined &&
+      date >= input.period.startDateIso && date <= input.period.endDateIso;
+  });
+  if (checkpoints.status !== "available" || hasUnknownCurrency) {
     return {
       coverageStatus: input.period.confirmed ? "confirmed" : "unknown",
       periodStatus,

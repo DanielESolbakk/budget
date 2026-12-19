@@ -43,6 +43,11 @@ import {
 } from "../../domain/loanChangeEvents.js";
 import { isIsoCalendarDate } from "../../domain/date/calendarDate.js";
 import {
+  isMortgageManualTermField,
+  mortgageSourceTermValue,
+  validateMortgageManualTermValue,
+} from "../../domain/mortgageManualTerms.js";
+import {
   parseRogalandMortgageSourceDate,
   validateMortgageScheduleHeaderMapping,
 } from "../../domain/import/rogalandMortgageHtml.js";
@@ -59,6 +64,7 @@ import {
   type MortgageEvidenceUndoEvent,
   type MortgageBankLayoutMapping,
   type MortgageSchedulePeriod,
+  type MortgageManualTermCorrection,
 } from "../../shared/mortgageBankEvidence.js";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
@@ -193,7 +199,8 @@ function isMortgageTermComparison(value: unknown): boolean {
       (value.savedEffectiveDateIso === undefined || isIsoCalendarDate(value.savedEffectiveDateIso)) &&
       ((value.status === "matches") === (value.sourceValueMinor === value.savedValueMinor));
   }
-  if (value.field === "nominalAnnualRateBasisPoints") {
+  if (value.field === "nominalAnnualRateBasisPoints" ||
+      value.field === "effectiveAnnualRateBasisPoints") {
     return Number.isSafeInteger(value.sourceValueBasisPoints) &&
       typeof value.sourceValueBasisPoints === "number" &&
       Number.isSafeInteger(value.savedValueBasisPoints) &&
@@ -409,6 +416,18 @@ export function validateTransactions(
       !isNonEmptyString(transaction.merchantRaw) ||
       !isOptionalString(transaction.currencyCode) ||
       (transaction.currencyCode !== undefined && !isCurrencyCode(transaction.currencyCode)) ||
+      (transaction.currencyConfirmation !== undefined &&
+        (!isRecord(transaction.currencyConfirmation) ||
+          transaction.currencyConfirmation.actor !== "user" ||
+          !isNonEmptyString(transaction.currencyConfirmation.confirmedAtIso) ||
+          Number.isNaN(Date.parse(transaction.currencyConfirmation.confirmedAtIso)) ||
+          (transaction.currencyConfirmation.previous !== undefined &&
+            (!Array.isArray(transaction.currencyConfirmation.previous) ||
+              !transaction.currencyConfirmation.previous.every((entry: unknown) =>
+                isRecord(entry) && isCurrencyCode(entry.currencyCode) &&
+                isNonEmptyString(entry.confirmedAtIso) && !Number.isNaN(Date.parse(entry.confirmedAtIso))
+              ))) ||
+          transaction.currencyCode === undefined)) ||
       !isOptionalString(transaction.sourceType) ||
       (transaction.sourceType !== undefined &&
         transaction.sourceType !== "csv" &&
@@ -1199,7 +1218,7 @@ export function validateMortgageBankLayoutMappings(
 
 export function validateLoanBalanceSnapshots(
   value: unknown[],
-  loans: LoanRecord[],
+  loans: (LoanRecord | SourceOnlyLoanRecord)[],
   snapshotPath: string
 ): asserts value is LoanBalanceSnapshot[] {
   const loanById = new Map(loans.map((loan) => [loan.id, loan]));
@@ -1225,6 +1244,72 @@ export function validateLoanBalanceSnapshots(
       invalidSnapshot(snapshotPath, "loan balance snapshots");
     }
     snapshotIds.add(balance.id);
+  }
+}
+
+export function validateMortgageManualTermCorrections(
+  value: unknown[],
+  householdId: string,
+  loans: (LoanRecord | SourceOnlyLoanRecord)[],
+  versions: MortgageEvidenceVersion[],
+  lifecycleEvents: MortgageEvidenceLifecycleEvent[],
+  snapshotPath: string
+): asserts value is MortgageManualTermCorrection[] {
+  const loansById = new Map(loans.map((loan) => [loan.id, loan]));
+  const versionsById = new Map(versions.map((version) => [version.id, version]));
+  const ids = new Set<string>();
+  const previousTimes = new Map<string, number>();
+  const manualValues = new Map<string, number>();
+  for (const raw of value) {
+    if (!isRecord(raw) || !isNonEmptyString(raw.id) || ids.has(raw.id) ||
+        raw.householdId !== householdId || !isNonEmptyString(raw.loanId) ||
+        !isMortgageManualTermField(raw.field) || typeof raw.value !== "number" ||
+        !isNonEmptyString(raw.recordedAtIso) || !raw.recordedAtIso.includes("T") ||
+        Number.isNaN(Date.parse(raw.recordedAtIso)) ||
+        new Date(raw.recordedAtIso).toISOString() !== raw.recordedAtIso ||
+        !["manual", "keep-manual", "use-bank"].includes(String(raw.decision))) {
+      invalidSnapshot(snapshotPath, "mortgage manual term corrections");
+    }
+    const loan = loansById.get(raw.loanId);
+    if (loan === undefined) invalidSnapshot(snapshotPath, "mortgage manual term corrections");
+    try {
+      validateMortgageManualTermValue(raw.field, raw.value);
+    } catch (error) {
+      throw new Error(`Invalid snapshot mortgage manual term corrections: ${snapshotPath}`, { cause: error });
+    }
+    const recordedAt = Date.parse(raw.recordedAtIso);
+    const previous = previousTimes.get(raw.loanId);
+    if (previous !== undefined && recordedAt <= previous) {
+      invalidSnapshot(snapshotPath, "mortgage manual term corrections");
+    }
+    if (raw.decision === "manual") {
+      if (raw.sourceVersionId !== null) invalidSnapshot(snapshotPath, "mortgage manual term corrections");
+    } else {
+      const version = typeof raw.sourceVersionId === "string"
+        ? versionsById.get(raw.sourceVersionId)
+        : undefined;
+      const activeVersionId = getMortgageEvidenceLifecycleState(
+        lifecycleEvents.filter((event) => event.loanId === raw.loanId &&
+          Date.parse(event.recordedAtIso) < recordedAt),
+        raw.loanId
+      ).selectedVersionId;
+      const valueKey = `${raw.loanId}:${raw.field}`;
+      const priorValue = manualValues.get(valueKey) ?? ("principalMinor" in loan
+        ? raw.field === "originalPrincipalMinor" ? loan.principalMinor
+          : raw.field === "nominalAnnualRateBasisPoints" ? loan.annualInterestRateBasisPoints : null
+        : null);
+      if (version === undefined || version.loanId !== raw.loanId || activeVersionId !== version.id ||
+          Date.parse(version.importedAtIso) > recordedAt ||
+          mortgageSourceTermValue(version, raw.field, loan.currencyCode) === null ||
+          (raw.decision === "use-bank" &&
+            mortgageSourceTermValue(version, raw.field, loan.currencyCode) !== raw.value) ||
+          (raw.decision === "keep-manual" && priorValue !== raw.value)) {
+        invalidSnapshot(snapshotPath, "mortgage manual term corrections");
+      }
+    }
+    manualValues.set(`${raw.loanId}:${raw.field}`, raw.value);
+    ids.add(raw.id);
+    previousTimes.set(raw.loanId, recordedAt);
   }
 }
 

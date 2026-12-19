@@ -11,12 +11,24 @@ const rates: ExchangeRate[] = [
   { id: "later", currencyCode: "EUR", rateNokPerUnit: "12", effectiveDate: "2026-03-01", kind: "dated", source: "Synthetic", provenance: "manual" },
 ];
 const transactions: Transaction[] = [
-  { id: "salary", householdId: "household", accountId: "account", bookedAtIso: "2026-01-25", amountMinor: 300000, merchantRaw: "Synthetic salary" },
-  { id: "kiwi", householdId: "household", accountId: "account", bookedAtIso: "2026-02-01", amountMinor: -50000, merchantRaw: "Kiwi Stavanger" },
+  { id: "salary", householdId: "household", accountId: "account", bookedAtIso: "2026-01-25", amountMinor: 300000, currencyCode: "NOK", merchantRaw: "Synthetic salary" },
+  { id: "kiwi", householdId: "household", accountId: "account", bookedAtIso: "2026-02-01", amountMinor: -50000, currencyCode: "NOK", merchantRaw: "Kiwi Stavanger" },
   { id: "rema", householdId: "household", accountId: "account", bookedAtIso: "2026-02-24", amountMinor: -10000, currencyCode: "EUR", merchantRaw: "Rema 1000" },
 ];
 
 describe("filtered ledger summaries", () => {
+  it("excludes unknown currency from NOK totals and amount filters", () => {
+    const unknown = { ...transactions[0]! };
+    delete unknown.currencyCode;
+    expect(buildLedgerSummary([unknown], accounts, rates)).toMatchObject({
+      state: "partial",
+      knownTotals: { incomeMinor: 0, expenseMinor: 0, netMinor: 0 },
+      unknownCurrencyTransactionCount: 1,
+      nativeSubtotals: [],
+    });
+    expect(filterLedgerByNokAmount([unknown], accounts, rates, { amountMinor: 300000 }))
+      .toEqual({ transactions: [], amountFilterExclusions: { transactionCount: 1, currencies: ["Unknown currency"] } });
+  });
   it("uses rounded signed dated NOK amounts for matching while retaining order and exclusion evidence", () => {
     const input = [
       { ...transactions[2]!, id: "rounded", amountMinor: -1 },

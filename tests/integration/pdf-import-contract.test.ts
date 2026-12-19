@@ -131,6 +131,39 @@ function runPdfImportOrchestration(
   );
 }
 describe("pdf import contract", () => {
+  it.each(["JPY", "KWD"])("blocks %s statement currency before preview or persistence", async (currencyCode) => {
+    const ledger = makeTestLedger();
+    const pdfText = [
+      "ROGALAND SPAREBANK",
+      "Kontoopplysninger",
+      `Valuta: ${currencyCode}`,
+      "Dato         Beskrivelse                              Beløp          Saldo",
+      "29.01.2026   SYNTHETIC LENDER                        -100,00     10 000,00",
+    ].join("\n");
+    const input = {
+      pdfText,
+      filePath: "synthetic-statement.txt",
+      householdId: SAMPLE_HOUSEHOLD.id,
+      accountId: SAMPLE_ACCOUNT.id,
+    };
+    const expected = {
+      ok: false,
+      errors: [expect.objectContaining({
+        code: "UNSUPPORTED_CURRENCY",
+        message: expect.stringContaining(currencyCode),
+      })],
+    };
+
+    expect(previewPdfImportWorkflow(input, defaultParserAdapterRegistry)).toMatchObject(expected);
+    expect(await previewPdfImportWorkflowInBatches(input, defaultParserAdapterRegistry, {
+      isCancelled: () => false,
+      onProgress: () => undefined,
+    })).toMatchObject(expected);
+    expect(runPdfImportOrchestration(pdfText, ledger, MAPPING_OPTIONS)).toMatchObject(expected);
+    expect(ledger.getTransactionsForAccount(SAMPLE_ACCOUNT.id)).toEqual([]);
+    expect(ledger.listImportJobHistory(SAMPLE_HOUSEHOLD.id)).toEqual([]);
+  });
+
   it("returns unknown layout source evidence with explicit diagnostics", () => {
     const unresolvedText = "UNKNOWN BANK\nUnrecognized statement row";
     const sourceDocument = createTextSourceDocument(unresolvedText);

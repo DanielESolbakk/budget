@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { nextLoanHistoryTimestamp } from "./loanHistoryTimestamp.js";
 import type { LocalLedgerDatabase } from "./backup/localLedgerSqlite.js";
 import {
   DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS,
@@ -20,7 +21,7 @@ import type {
   LoanRecordInput,
   LoanResponsibilityShareUpdateInput,
   LoanWithBalances,
-  SourceOnlyLoanRecord,
+  SourceOnlyLoanWithBalances,
 } from "../domain/types.js";
 import {
   validateLoanChangeCorrectionInput,
@@ -35,7 +36,7 @@ export interface LoanRegistryOptions {
 export interface LoanRegistry {
   list: () => LoanWithBalances[];
   create: (input: LoanRecordInput) => LoanRecord;
-  listSourceOnly: () => SourceOnlyLoanRecord[];
+  listSourceOnly: () => SourceOnlyLoanWithBalances[];
   updateResponsibilityShare: (input: LoanResponsibilityShareUpdateInput) => LoanRecord;
   appendBalance: (input: LoanBalanceInput) => LoanBalanceSnapshot;
   listChanges: (loanId: string) => LoanChangeHistoryEntry[];
@@ -80,8 +81,11 @@ export function createLoanRegistry(
     return loan;
   }
 
-  function listSourceOnly(): SourceOnlyLoanRecord[] {
-    return database.listSourceOnlyLoanRecords(currentHouseholdId());
+  function listSourceOnly(): SourceOnlyLoanWithBalances[] {
+    return database.listSourceOnlyLoanRecords(currentHouseholdId()).map((loan) => ({
+      ...loan,
+      balances: database.listLoanBalanceSnapshots(loan.id),
+    }));
   }
 
   function updateResponsibilityShare(input: LoanResponsibilityShareUpdateInput): LoanRecord {
@@ -95,9 +99,11 @@ export function createLoanRegistry(
 
   function appendBalance(input: LoanBalanceInput): LoanBalanceSnapshot {
     const validated = validateLoanBalanceInput(input);
-    const loan = database
-      .listLoanRecords(currentHouseholdId())
-      .find((record) => record.id === validated.loanId);
+    const householdId = currentHouseholdId();
+    const loan = [
+      ...database.listLoanRecords(householdId),
+      ...database.listSourceOnlyLoanRecords(householdId),
+    ].find((record) => record.id === validated.loanId);
     if (loan === undefined) {
       throw new Error(`Loan not found: ${validated.loanId}`);
     }
@@ -133,7 +139,7 @@ export function createLoanRegistry(
       ...validated,
       id: createId(),
       householdId,
-      recordedAtIso: now().toISOString(),
+      recordedAtIso: nextLoanHistoryTimestamp(database, householdId, validated.loanId, now().toISOString()),
     };
     database.appendLoanChangeEvent(event);
     return event;
@@ -151,7 +157,7 @@ export function createLoanRegistry(
       id: createId(),
       loanId: validated.loanId,
       householdId,
-      recordedAtIso: now().toISOString(),
+      recordedAtIso: nextLoanHistoryTimestamp(database, householdId, validated.loanId, now().toISOString()),
     };
     const event: LoanChangeHistoryEntry = validated.action === "void"
       ? {

@@ -3,7 +3,7 @@
 ## Scope And Hard Stops
 
 - Mutate Feature, Story, Enabler, and Test issues only. Read Epic issues only to verify hierarchy.
-- Never delete issues. Close only after acceptance criteria are complete or a superseding issue is linked.
+- Never delete issues. Close only after acceptance criteria are complete, a superseding issue is linked, or the owner explicitly approves cancellation as not planned after receiving the issue link and reason.
 - `planning-invalid` blocks readiness. A stale label does not prove a fresh validation failure.
 - Keep financial content local by default; do not introduce cloud processing, telemetry, or analytics for transaction content.
 - Keep product implementation out of Test issues. Concrete Tests may be planned against approved future behavior; missing implementation blocks assignment, not issue creation.
@@ -105,7 +105,7 @@ For a batch, provide one validation input containing every edited issue that nee
 ## Close-With-Rationale Checklist
 
 - Confirm closure is explicitly requested or policy-justified.
-- Confirm acceptance criteria are completed or superseded.
+- Confirm acceptance criteria are completed or superseded, or the owner explicitly approved closing the issue as not planned after receiving its link and reason.
 - Add concise rationale in issue comment/body.
 - Add follow-up issue references for deferred work.
 - Do not delete issues.

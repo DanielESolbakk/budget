@@ -52,10 +52,13 @@ import type {
   MortgageEvidenceUndoEvent,
   MortgageEvidenceVersionInput,
   MortgageBankLayoutMapping,
+  MortgageManualTermCorrection,
 } from "../../shared/mortgageBankEvidence.js";
 import type { MortgageIdentityFingerprinter } from "../../domain/import/mortgageIdentityFingerprint.js";
 import type { MortgagePaymentDecision } from "../../domain/import/mortgagePaymentDecisions.js";
+import type { MortgagePaymentGroupReviewRecord } from "../../domain/import/mortgagePaymentMatching.js";
 import type { MortgageHistoricalPaymentDecision } from "../../domain/import/mortgageHistoricalPaymentDecisions.js";
+import type { MortgagePaymentScopeSetting } from "../../shared/mortgageCashEvents.js";
 import type {
   AccountHistorySummary,
   AccountUpdateInput,
@@ -71,6 +74,8 @@ export interface LocalLedgerRuntimeMetadata {
 export interface LocalLedgerDatabase {
   readonly databaseFilePath: string | null;
   readonly mortgageIdentityFingerprinter: MortgageIdentityFingerprinter;
+  listMortgagePaymentScopes: (householdId: string) => MortgagePaymentScopeSetting[];
+  saveMortgagePaymentScope: (setting: MortgagePaymentScopeSetting, validateCurrent: () => void) => void;
   listCategories: (householdId: string) => Category[];
   createCategoryRecord: (category: Category) => void;
   updateCategoryRecordLabel: (householdId: string, categoryId: string, label: string, updatedAtIso: string) => void;
@@ -102,6 +107,10 @@ export interface LocalLedgerDatabase {
   getTransactionsForAccount: (accountId: string) => Transaction[];
   listPendingTransactionObservations: (householdId: string) => PendingTransactionObservation[];
   getTransactionById: (transactionId: string) => Transaction | undefined;
+  confirmTransactionCurrency: (
+    input: { householdId: string; accountId: string; transactionId: string; currencyCode: string },
+    assertCurrent: (transaction: Transaction) => void
+  ) => Transaction;
   updateTransactionCategoryAllocations: (
     transactionId: string,
     allocations: TransactionCategoryAllocation[]
@@ -134,6 +143,14 @@ export interface LocalLedgerDatabase {
   appendLoanChangeEvent: (event: LoanChangeHistoryEntry) => void;
   listLoanChangeEvents: (householdId: string, loanId?: string) => LoanChangeHistoryEntry[];
   getMortgageEvidenceRevision: (loanId: string, householdId: string) => string | null;
+  listMortgageManualTermCorrections: (
+    householdId: string, loanId?: string
+  ) => MortgageManualTermCorrection[];
+  appendMortgageManualTermCorrection: (
+    correction: MortgageManualTermCorrection,
+    expectedLoanRevision: string,
+    validateCurrent: () => void
+  ) => void;
   appendMortgageEvidenceVersion: (
     input: MortgageEvidenceVersionInput,
     expectedLoanRevision: string | null,
@@ -162,6 +179,8 @@ export interface LocalLedgerDatabase {
     decision: Omit<MortgagePaymentDecision, "sequence">,
     validateCurrent: () => void
   ) => MortgagePaymentDecision;
+  listMortgagePaymentGroupReviews: (householdId: string) => MortgagePaymentGroupReviewRecord[];
+  upsertMortgagePaymentGroupReview: (review: MortgagePaymentGroupReviewRecord) => void;
   listMortgageHistoricalPaymentDecisions: (householdId: string) => MortgageHistoricalPaymentDecision[];
   appendMortgageHistoricalPaymentDecision: (
     decision: Omit<MortgageHistoricalPaymentDecision, "sequence">,

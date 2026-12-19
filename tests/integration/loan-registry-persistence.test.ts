@@ -9,6 +9,7 @@ import {
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
+import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
 import { createPropertyRegistry } from "../../src/app/propertyRegistry.js";
 import { SNAPSHOT_VERSION } from "../../src/domain/backup/snapshotContract.js";
 import type { SourceOnlyLoanRecord } from "../../src/domain/types.js";
@@ -76,9 +77,10 @@ describe("loan registry persistence and backup", () => {
         responsibilityShareBasisPoints: 10_000,
         recordStatus: "source-only",
       });
+
       expect("principalMinor" in loan).toBe(false);
       expect(loans.list()).toEqual([]);
-      expect(loans.listSourceOnly()).toEqual([loan]);
+      expect(loans.listSourceOnly()).toEqual([{ ...loan, balances: [] }]);
 
       createBackupSnapshot({
         ...source.loadLedgerSnapshotData(),
@@ -89,7 +91,79 @@ describe("loan registry persistence and backup", () => {
       expect(snapshot.sourceOnlyLoanRecords).toEqual([loan]);
       expect(snapshot.loanBalanceSnapshots).toEqual([]);
       restored.replaceLedgerSnapshotData(snapshot);
-      expect(createLoanRegistry(restored).listSourceOnly()).toEqual([loan]);
+      expect(createLoanRegistry(restored).listSourceOnly()).toEqual([{ ...loan, balances: [] }]);
+    } finally {
+      source.close();
+      restored.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves an actual balance on an incomplete loan through backup and export", () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-source-only-balance-"));
+    const snapshotPath = join(directory, "backup.json");
+    const exportPath = join(directory, "loan-history.json");
+    const source = openLedger(join(directory, "source.sqlite"));
+    const restored = openLedger(join(directory, "restored.sqlite"));
+    try {
+      source.createSourceOnlyLoanRecord({
+        id: "incomplete-loan",
+        householdId: HOUSEHOLD.id,
+        label: "Rogaland mortgage",
+        currencyCode: "NOK",
+        createdAtIso: "2026-11-21T12:00:00.000Z",
+        responsibilityShareBasisPoints: 10_000,
+        recordStatus: "source-only",
+      });
+      const loans = createLoanRegistry(source, {
+        createId: () => "actual-balance",
+        now: () => new Date("2026-11-23T12:00:00.000Z"),
+      });
+      const balance = loans.appendBalance({
+        loanId: "incomplete-loan",
+        effectiveDateIso: "2026-11-22",
+        amountMinor: 12_500_000,
+      });
+      expect(balance).toMatchObject({
+        loanId: "incomplete-loan",
+        effectiveDateIso: "2026-11-22",
+        amountMinor: 12_500_000,
+        currencyCode: "NOK",
+      });
+      createBackupSnapshot({
+        ...source.loadLedgerSnapshotData(),
+        outputPath: snapshotPath,
+        createdAtIso: "2026-11-23T12:01:00.000Z",
+      });
+      const currentSnapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as {
+        metadata: { version: string };
+        loanBalanceSnapshots: unknown[];
+      };
+      const legacySnapshotPath = join(directory, "legacy-backup.json");
+      writeFileSync(legacySnapshotPath, JSON.stringify({
+        ...currentSnapshot,
+        metadata: { ...currentSnapshot.metadata, version: "27" },
+        loanBalanceSnapshots: [],
+      }));
+      const legacyRestored = restoreBackupSnapshot({ snapshotPath: legacySnapshotPath });
+      expect(legacyRestored.sourceOnlyLoanRecords).toHaveLength(1);
+      expect(legacyRestored.categories).toEqual(source.loadLedgerSnapshotData().categories);
+      expect(legacyRestored.recoveryHistory).toEqual(source.loadLedgerSnapshotData().recoveryHistory);
+      writeFileSync(legacySnapshotPath, JSON.stringify({
+        ...currentSnapshot,
+        metadata: { ...currentSnapshot.metadata, version: "27" },
+      }));
+      expect(() => restoreBackupSnapshot({ snapshotPath: legacySnapshotPath }))
+        .toThrow("loan balance snapshots");
+      restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      expect(restored.listLoanBalanceSnapshots("incomplete-loan")).toEqual([balance]);
+      expect(createLoanRegistry(restored).listSourceOnly()[0]?.balances).toEqual([balance]);
+      expect(createLoanRegistry(restored).list()).toEqual([]);
+      expect(createLoanRegistry(restored).listSourceOnly()[0]).not.toHaveProperty("principalMinor");
+      exportLoanHistoryToFile(restored, exportPath);
+      expect(JSON.parse(readFileSync(exportPath, "utf8"))).toMatchObject({
+        loanBalanceSnapshots: [balance],
+      });
     } finally {
       source.close();
       restored.close();

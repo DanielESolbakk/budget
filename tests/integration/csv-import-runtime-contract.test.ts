@@ -283,7 +283,7 @@ describe("csv-import-runtime-contract", () => {
           bookedAtIso: correctedTransaction.bookedAtIso,
           amountMinor: correctedTransaction.amountMinor,
           merchantRaw: correctedTransaction.merchantRaw,
-          currencyCode: "NOK",
+          currencyCode: undefined,
           reason: "changed-after-import",
         }],
       });
@@ -296,7 +296,7 @@ describe("csv-import-runtime-contract", () => {
           bookedAtIso: correctedTransaction.bookedAtIso,
           amountMinor: correctedTransaction.amountMinor,
           merchantRaw: correctedTransaction.merchantRaw,
-          currencyCode: "NOK",
+          currencyCode: undefined,
           reason: "changed-after-import",
         }],
       });
@@ -317,7 +317,7 @@ describe("csv-import-runtime-contract", () => {
           alreadyUndone: true,
           retainedTransactions: [{
             id: "job-history-corrected", bookedAtIso: "2026-10-02T00:00:00Z",
-            amountMinor: -450, merchantRaw: "Coffee Roaster", currencyCode: "NOK",
+            amountMinor: -450, merchantRaw: "Coffee Roaster", currencyCode: undefined,
             reason: "changed-after-import",
           }],
         });

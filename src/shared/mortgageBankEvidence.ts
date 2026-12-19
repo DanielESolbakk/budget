@@ -285,6 +285,10 @@ export type MortgageEvidenceUndoConflict =
   | {
       readonly kind: "predecessor-invalid";
       readonly periodKeys: readonly string[];
+    }
+  | {
+      readonly kind: "dependent-replacement";
+      readonly loanId: string;
     };
 
 export interface MortgageEvidenceUndoPreview {
@@ -378,12 +382,56 @@ export type MortgageTermComparison =
       readonly status: "matches" | "differs";
     }
   | {
-      readonly field: "nominalAnnualRateBasisPoints";
+      readonly field: "nominalAnnualRateBasisPoints" | "effectiveAnnualRateBasisPoints";
       readonly sourceLabel: string;
       readonly sourceValueBasisPoints: number;
       readonly savedValueBasisPoints: number;
       readonly status: "matches" | "differs";
     };
+
+export type MortgageManualTermField =
+  | "originalPrincipalMinor"
+  | "nominalAnnualRateBasisPoints"
+  | "effectiveAnnualRateBasisPoints";
+
+export interface MortgageManualTermCorrection {
+  readonly id: string;
+  readonly householdId: string;
+  readonly loanId: string;
+  readonly field: MortgageManualTermField;
+  readonly value: number;
+  readonly decision: "manual" | "keep-manual" | "use-bank";
+  readonly sourceVersionId: string | null;
+  readonly recordedAtIso: string;
+}
+
+export type MortgageManualTermCorrectionInput =
+  | {
+      readonly loanId: string;
+      readonly field: MortgageManualTermField;
+      readonly expectedRevision: string;
+      readonly decision: "manual";
+      readonly value: number;
+    }
+  | {
+      readonly loanId: string;
+      readonly field: MortgageManualTermField;
+      readonly expectedRevision: string;
+      readonly decision: "keep-manual" | "use-bank";
+      readonly sourceVersionId: string;
+    };
+
+export interface MortgageManualTerms {
+  readonly loanId: string;
+  readonly revision: string;
+  readonly fields: Record<MortgageManualTermField, {
+    readonly manualValue: number | null;
+    readonly sourceValue: number | null;
+    readonly sourceVersionId: string | null;
+    readonly conflict: boolean;
+  }>;
+  readonly history: readonly MortgageManualTermCorrection[];
+}
 
 export interface MortgageSchedulePreviewIdentityDisplay {
   readonly maskedLoanReference: string | null;
@@ -427,6 +475,8 @@ export interface MortgageBankImportPreviewDocument {
   readonly parsedDocument: MortgageSchedulePreviewDocument;
 }
 
+export type MortgageImportPreviewTarget = MortgageImportTarget | { readonly kind: "unassigned" };
+
 export interface MortgageImportMappingCandidate {
   readonly sourceIndex: number;
   readonly candidate: MortgageScheduleMappingCandidate;
@@ -435,7 +485,7 @@ export interface MortgageImportMappingCandidate {
 export interface MortgageBankImportPreview {
   readonly previewId: string;
   readonly loanId: string | null;
-  readonly target: MortgageImportTarget;
+  readonly target: MortgageImportPreviewTarget;
   readonly reviewState: MortgageBankImportReviewState;
   readonly sourceAsOfDateIso: string | null;
   readonly importedAtIso: string;

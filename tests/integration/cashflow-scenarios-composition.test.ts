@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,8 @@ import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlit
 import { createCashflowScenarioService } from "../../src/app/cashflowScenarioService.js";
 import { exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
+import { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
+import { createPropertyRegistry } from "../../src/app/propertyRegistry.js";
 import { createRecurringCommitmentService } from "../../src/app/recurringCommitmentService.js";
 import type {
   AccountBalanceCheckpoint,
@@ -155,6 +157,90 @@ afterEach(() => {
 });
 
 describe("cashflow scenario composition", () => {
+  it("keeps accepted mortgage evidence valid after a hypothetical expense and property rename", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-scenario-control-"));
+    const ledger = openLedger(join(directory, "ledger.sqlite"));
+    try {
+      verifyFebruaryBalance(ledger);
+      const propertyRegistry = createPropertyRegistry(ledger, {
+        createId: () => "property-home",
+        now: () => new Date("2026-03-15T08:00:00.000Z"),
+      });
+      const property = propertyRegistry.create({ label: "Synthetic home" });
+      const loans = createLoanRegistry(ledger, {
+        createId: () => "loan-scenario-control",
+        now: () => new Date("2026-03-15T08:00:00.000Z"),
+      });
+      const loan = loans.create({
+        label: "Synthetic mortgage",
+        propertyId: property.id,
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 500,
+        termMonths: 300,
+        paymentAmountMinor: 110_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+      });
+      const importer = createMortgageBankImportService(ledger, {
+        now: () => new Date("2026-03-05T12:00:00.000Z"),
+      });
+      const fixtures = join(process.cwd(), "tests", "fixtures", "synthetic");
+      const detailsPath = join(directory, "details.html");
+      const schedulePath = join(directory, "schedule.html");
+      writeFileSync(detailsPath, readFileSync(
+        join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"), "utf8"
+      ).replace("21.11.2026", "01.03.2026"), "utf8");
+      writeFileSync(schedulePath, readFileSync(
+        join(fixtures, "rogaland-2026-11-mortgage-schedule.html"), "utf8"
+      ).replace("November 2026", "Mars 2026").replace("Desember 2026", "April 2026"), "utf8");
+      const preview = await importer.previewFiles({
+        filePaths: [detailsPath, schedulePath],
+        target: { kind: "existing", loanId: loan.id },
+        attachmentConfirmed: true,
+      });
+      const accepted = importer.acceptPreview(preview.previewId);
+      const before = ledger.listMortgageEvidenceVersions(household.id, loan.id);
+      expect(importer.listEvidenceSummaries()).toMatchObject([{
+        id: accepted.id, isActive: true, invalidatedSchedulePeriodKeys: [],
+      }]);
+
+      const scenario = createCashflowScenarioService(ledger, {
+        now: () => new Date("2026-03-15T12:00:00.000Z"),
+      }).getScenario({
+        assumptions: [{
+          id: "hypothetical-expense",
+          kind: "one-time-expense",
+          amountMinor: 75_000,
+          currencyCode: "NOK",
+          occurrenceDateIso: "2026-05-15",
+        }],
+        useLatestRateScenario: false,
+      });
+      expect(scenario).toMatchObject({
+        state: "complete",
+        months: expect.arrayContaining([expect.objectContaining({
+          yearMonth: "2026-05",
+          differenceNokMinor: -75_000,
+        })]),
+      });
+      expect(ledger.listMortgageEvidenceVersions(household.id, loan.id)).toEqual(before);
+      expect(importer.listEvidenceSummaries()).toMatchObject([{
+        id: accepted.id, isActive: true, invalidatedSchedulePeriodKeys: [],
+      }]);
+
+      propertyRegistry.renameProperty({ propertyId: property.id, label: "Primary home" });
+      expect(propertyRegistry.list()[0]?.label).toBe("Primary home");
+      expect(ledger.listMortgageEvidenceVersions(household.id, loan.id)).toEqual(before);
+      expect(importer.listEvidenceSummaries()).toMatchObject([{
+        id: accepted.id, isActive: true, invalidatedSchedulePeriodKeys: [],
+      }]);
+      expect(loans.listChanges(loan.id)).toEqual([]);
+    } finally {
+      ledger.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   const staleScenario = {
     state: "incomplete", baseline: null, scenario: null, months: [],
     incompleteReasons: [{ code: "forecast-horizon-not-current" }],

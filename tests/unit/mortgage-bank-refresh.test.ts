@@ -4,8 +4,20 @@ import {
   compareMortgageBankRefreshSnapshots,
   type MortgageBankRefreshSnapshot,
 } from "../../src/domain/import/mortgageBankRefresh.js";
-import { getMortgageEvidenceLifecycleState } from "../../src/domain/import/mortgageEvidenceLifecycle.js";
-import type { MortgageEvidenceLifecycleEvent } from "../../src/shared/mortgageBankEvidence.js";
+import {
+  getActiveMortgageReplacementEffectiveDates,
+  getInvalidatedMortgageSchedulePeriodKeys,
+  getMortgageEvidenceLifecycleState,
+  getMortgageSchedulePeriodReconciliationCandidates,
+  getMortgageUndoConflicts,
+} from "../../src/domain/import/mortgageEvidenceLifecycle.js";
+import { getEffectiveLoanChangeRecords } from "../../src/domain/loanChangeEvents.js";
+import type { LoanChangeHistoryEntry, LoanChangeRecord } from "../../src/domain/types.js";
+import type {
+  MortgageEvidenceAcceptanceEvent,
+  MortgageEvidenceLifecycleEvent,
+  MortgageEvidenceVersion,
+} from "../../src/shared/mortgageBankEvidence.js";
 import { parseRogalandMortgageHtml } from "../../src/domain/import/rogalandMortgageHtml.js";
 import { PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS } from "../../src/shared/mortgageBankEvidence.js";
 
@@ -56,7 +68,7 @@ function snapshot(
   };
 }
 
-describe("mortgage bank refresh comparison", () => {
+describe("mortgage bank refresh and lifecycle", () => {
   it("does not collapse evidence produced by a different parser interpretation", () => {
     const parsedDocument = parseRogalandMortgageHtml(
       "<h1>Lånedetaljer</h1><dl><dt>Restgjeld</dt><dd>99 000,00</dd></dl>",
@@ -74,6 +86,267 @@ describe("mortgage bank refresh comparison", () => {
       sourceHashSha256: "b".repeat(64),
       parserVersion: "parser-2",
     })).toBe(false);
+  });
+
+  describe("mortgage undo predecessor validity", () => {
+    const rows = [
+      { ...monthlyRow(2028, 3), periodLabel: "Mars 2028" },
+      { ...monthlyRow(2028, 4), periodLabel: "April 2028" },
+      { ...monthlyRow(2028, 5), periodLabel: "Mai 2028" },
+      { ...annualRow(2028), periodLabel: "2028" },
+    ].map((row) => ({
+      ...row,
+      sourceHeaders: ["Termin", "Terminbeløp"],
+      sourceValues: [row.periodLabel, row.period.granularity === "annual" ? "131,20" : "11,00"],
+      sourceYearGroupLabel: "2028",
+    }));
+    const versionA: MortgageEvidenceVersion = {
+      id: "version-a",
+      loanId: "loan-a",
+      householdId: "household-a",
+      versionNumber: 1,
+      sourceAsOfDateIso: "2028-03-01",
+      importedAtIso: "2028-03-02T09:00:00.000Z",
+      documents: [{
+        role: "schedule",
+        sourceHashSha256: "a".repeat(64),
+        parserVersion: "synthetic-parser",
+        parserLimits: PROVISIONAL_MORTGAGE_HTML_PARSE_LIMITS,
+        parsedDocument: {
+          parseStatus: "parsed",
+          role: "schedule",
+          sourceDateEvidence: {
+            dateIso: "2028-03-01", sourceLabels: ["Dato"], sourceValues: ["01.03.2028"], conflict: false,
+          },
+          detailsFields: [],
+          identityEvidence: {
+            loanReference: null, currencyCode: "NOK", loanReferenceValues: [], currencyValues: ["NOK"], conflicts: [],
+          },
+          openingBalanceEvidence: null,
+          scheduleRows: rows,
+        },
+      }],
+      pairing: null,
+      attachment: { status: "confirmed", verification: "explicit-user-attachment" },
+      termComparisons: [],
+      termDifferencesAcknowledged: false,
+      scheduleValidation: { status: "valid", issues: [] },
+    };
+    const acceptA: MortgageEvidenceAcceptanceEvent = {
+      kind: "accept",
+      id: "accept-a",
+      loanId: "loan-a",
+      householdId: "household-a",
+      versionId: versionA.id,
+      previousVersionId: null,
+      previousAcceptanceEventId: null,
+      recordedAtIso: "2028-03-02T09:00:00.000Z",
+      continuityDecision: { kind: "new-baseline" },
+      acceptanceScope: {
+        documentRoles: ["schedule"],
+        schedulePeriodKeys: ["2028-03", "2028-04", "2028-05", "2028"],
+      },
+    };
+    const versionB: MortgageEvidenceVersion = {
+      ...versionA, id: "version-b", versionNumber: 2, importedAtIso: "2028-03-10T09:00:00.000Z",
+    };
+    const acceptB: MortgageEvidenceAcceptanceEvent = {
+      ...acceptA,
+      id: "accept-b",
+      versionId: versionB.id,
+      previousVersionId: versionA.id,
+      previousAcceptanceEventId: acceptA.id,
+      recordedAtIso: "2028-03-10T09:00:00.000Z",
+      continuityDecision: { kind: "same-loan" },
+    };
+    const undoB: MortgageEvidenceLifecycleEvent = {
+      kind: "undo",
+      id: "undo-b",
+      loanId: "loan-a",
+      householdId: "household-a",
+      targetAcceptanceEventId: acceptB.id,
+      restoredVersionId: versionA.id,
+      restoredAcceptanceEventId: acceptA.id,
+      recordedAtIso: "2028-06-10T09:00:00.000Z",
+    };
+
+    it.each([
+      ["rate change", { kind: "rate-change", annualInterestRateBasisPoints: 525 }],
+      ["extra repayment", { kind: "extra-repayment", amountMinor: 25_000 }],
+    ] as const)("keeps earlier periods valid and reports undo conflicts after a later %s", (_name, change) => {
+      const original: LoanChangeRecord = {
+        id: "later-change", loanId: "loan-a", householdId: "household-a",
+        effectiveDateIso: "2028-04-01", recordedAtIso: "2028-03-15T09:00:00.000Z", change,
+      };
+      const correction: LoanChangeRecord = {
+        ...original,
+        id: "corrected-change",
+        effectiveDateIso: "2028-05-01",
+        recordedAtIso: "2028-03-16T09:00:00.000Z",
+        correction: { action: "supersede", targetEventId: original.id },
+      };
+      const sourceBefore = structuredClone(versionA.documents);
+      expect(getInvalidatedMortgageSchedulePeriodKeys(versionA, acceptA, [original]))
+        .toEqual(["2028", "2028-04", "2028-05"]);
+      expect(getMortgageUndoConflicts(acceptB, [acceptA, acceptB], [versionA, versionB], [original]))
+        .toEqual([
+          { kind: "loan-change", eventId: "later-change", effectiveDateIso: "2028-04-01" },
+          { kind: "predecessor-invalid", periodKeys: ["2028", "2028-04", "2028-05"] },
+        ]);
+
+      const history: LoanChangeHistoryEntry[] = [original, correction];
+      const historyBefore = structuredClone(history);
+      expect(getInvalidatedMortgageSchedulePeriodKeys(versionA, acceptA, getEffectiveLoanChangeRecords(history)))
+        .toEqual(["2028", "2028-05"]);
+      expect(getMortgageUndoConflicts(acceptB, [acceptA, acceptB], [versionA, versionB], history))
+        .toEqual([
+          { kind: "loan-change", eventId: "corrected-change", effectiveDateIso: "2028-05-01" },
+          { kind: "predecessor-invalid", periodKeys: ["2028", "2028-05"] },
+        ]);
+      expect(history).toEqual(historyBefore);
+      expect(versionA.documents).toEqual(sourceBefore);
+    });
+
+    it("requires a fresh conflict evaluation after a later change is reversed", () => {
+      const reviewedA: MortgageEvidenceVersion = {
+        ...versionA,
+        sourceAsOfDateIso: "2028-06-01",
+        importedAtIso: "2028-06-02T09:00:00.000Z",
+        documents: versionA.documents.map((document) => ({
+          ...document,
+          parsedDocument: {
+            ...document.parsedDocument,
+            sourceDateEvidence: {
+              dateIso: "2028-06-01", sourceLabels: ["Dato"], sourceValues: ["01.06.2028"], conflict: false,
+            },
+          },
+        })),
+      };
+      const reviewedB: MortgageEvidenceVersion = {
+        ...reviewedA, id: versionB.id, versionNumber: 2, importedAtIso: "2028-06-03T09:00:00.000Z",
+      };
+      const reviewedAcceptA: MortgageEvidenceAcceptanceEvent = {
+        ...acceptA, recordedAtIso: "2028-06-02T09:00:00.000Z",
+      };
+      const reviewedAcceptB: MortgageEvidenceAcceptanceEvent = {
+        ...acceptB, recordedAtIso: "2028-06-03T09:00:00.000Z",
+      };
+      const earlierChange: LoanChangeRecord = {
+        id: "earlier-rate", loanId: "loan-a", householdId: "household-a",
+        effectiveDateIso: "2028-04-01", recordedAtIso: "2028-04-02T09:00:00.000Z",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
+      };
+      const candidates = getMortgageSchedulePeriodReconciliationCandidates(reviewedA, reviewedAcceptA, [earlierChange]);
+      expect(candidates.map((candidate) => candidate.schedulePeriodKey)).toEqual(["2028", "2028-04", "2028-05"]);
+      const reconciliations: MortgageEvidenceLifecycleEvent[] = candidates.map((candidate) => ({
+        kind: "period-reconciled",
+        id: `review-${candidate.schedulePeriodKey}`,
+        loanId: "loan-a",
+        householdId: "household-a",
+        ...candidate,
+        recordedAtIso: "2028-06-02T10:00:00.000Z",
+      }));
+      const laterChange: LoanChangeRecord = {
+        id: "later-repayment", loanId: "loan-a", householdId: "household-a",
+        effectiveDateIso: "2028-05-01", recordedAtIso: "2028-06-04T09:00:00.000Z",
+        change: { kind: "extra-repayment", amountMinor: 25_000 },
+      };
+      const evidenceHistory = [reviewedAcceptA, ...reconciliations, reviewedAcceptB];
+      expect(getMortgageUndoConflicts(
+        reviewedAcceptB, evidenceHistory, [reviewedA, reviewedB], [earlierChange, laterChange]
+      )).toEqual([
+        { kind: "loan-change", eventId: "later-repayment", effectiveDateIso: "2028-05-01" },
+        { kind: "predecessor-invalid", periodKeys: ["2028", "2028-05"] },
+      ]);
+
+      const reversal: LoanChangeHistoryEntry = {
+        id: "void-later-repayment", loanId: "loan-a", householdId: "household-a",
+        recordedAtIso: "2028-06-05T09:00:00.000Z",
+        correction: { action: "void", targetEventId: laterChange.id },
+      };
+      const changes: LoanChangeHistoryEntry[] = [earlierChange, laterChange, reversal];
+      const changesBefore = structuredClone(changes);
+      expect(getMortgageUndoConflicts(reviewedAcceptB, evidenceHistory, [reviewedA, reviewedB], changes))
+        .toEqual([]);
+      expect(getEffectiveLoanChangeRecords(changes)).toEqual([earlierChange]);
+      expect(getMortgageEvidenceLifecycleState([...evidenceHistory, undoB, {
+        ...undoB, id: "repeat-undo", recordedAtIso: "2028-06-11T09:00:00.000Z",
+      }], "loan-a")).toEqual({
+        selectedVersionId: versionA.id,
+        activeAcceptanceEventId: acceptA.id,
+        undoneAcceptanceEventIds: [acceptB.id],
+      });
+      expect(changes).toEqual(changesBefore);
+    });
+
+    it("reports an invalid predecessor even when the change predates the newer acceptance", () => {
+      const earlierChange: LoanChangeRecord = {
+        id: "earlier-rate", loanId: "loan-a", householdId: "household-a",
+        effectiveDateIso: "2028-04-01", recordedAtIso: "2028-03-05T09:00:00.000Z",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      };
+      expect(getMortgageUndoConflicts(acceptB, [acceptA, acceptB], [versionA, versionB], [earlierChange]))
+        .toEqual([{ kind: "predecessor-invalid", periodKeys: ["2028", "2028-04", "2028-05"] }]);
+    });
+
+    it("only invalidates periods included in the predecessor's accepted scope", () => {
+      const partialAcceptance: MortgageEvidenceAcceptanceEvent = {
+        ...acceptA,
+        acceptanceScope: { documentRoles: ["schedule"], schedulePeriodKeys: ["2028-03", "2028-04"] },
+      };
+      const change: LoanChangeRecord = {
+        id: "later-rate", loanId: "loan-a", householdId: "household-a",
+        effectiveDateIso: "2028-04-01", recordedAtIso: "2028-03-15T09:00:00.000Z",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      };
+      expect(getInvalidatedMortgageSchedulePeriodKeys(versionA, partialAcceptance, [change]))
+        .toEqual(["2028-04"]);
+      expect(getMortgageUndoConflicts(
+        acceptB, [partialAcceptance, acceptB], [versionA, versionB], [change]
+      )).toEqual([
+        { kind: "loan-change", eventId: "later-rate", effectiveDateIso: "2028-04-01" },
+        { kind: "predecessor-invalid", periodKeys: ["2028-04"] },
+      ]);
+    });
+
+    it("rejects undo analysis when the predecessor evidence or acceptance is missing", () => {
+      expect(() => getMortgageUndoConflicts(acceptB, [acceptA, acceptB], [versionB], []))
+        .toThrow(/previous mortgage evidence and its acceptance/i);
+      expect(() => getMortgageUndoConflicts(acceptB, [acceptB], [versionA, versionB], []))
+        .toThrow(/previous mortgage evidence and its acceptance/i);
+    });
+
+    it("blocks undo while a successor replacement depends on it and clears the conflict after successor undo", () => {
+      const replacement: MortgageEvidenceAcceptanceEvent = {
+        ...acceptB,
+        continuityDecision: {
+          kind: "replacement", replacedLoanId: "original-loan", effectiveDateIso: "2028-04-01",
+        },
+      };
+      const successor: MortgageEvidenceAcceptanceEvent = {
+        ...acceptA,
+        id: "accept-successor",
+        loanId: "successor-loan",
+        versionId: "successor-version",
+        recordedAtIso: "2028-03-11T09:00:00.000Z",
+        continuityDecision: {
+          kind: "replacement", replacedLoanId: "loan-a", effectiveDateIso: "2028-05-01",
+        },
+      };
+      const undoSuccessor: MortgageEvidenceLifecycleEvent = {
+        kind: "undo", id: "undo-successor", loanId: "successor-loan", householdId: "household-a",
+        targetAcceptanceEventId: successor.id, restoredVersionId: null, restoredAcceptanceEventId: null,
+        recordedAtIso: "2028-03-12T09:00:00.000Z",
+      };
+      const history = [acceptA, replacement];
+
+      expect(getMortgageUndoConflicts(replacement, history, [versionA, versionB], [], [], [
+        ...history, successor,
+      ])).toEqual([{ kind: "dependent-replacement", loanId: "successor-loan" }]);
+      expect(getMortgageUndoConflicts(replacement, history, [versionA, versionB], [], [], [
+        ...history, successor, undoSuccessor,
+      ])).toEqual([]);
+    });
   });
 
   it("does not collapse different mappings when the mapped values happen to match", () => {
@@ -154,6 +427,39 @@ describe("mortgage bank refresh comparison", () => {
   });
 
   describe("mortgage evidence lifecycle", () => {
+    it("inherits replacement retirement only through the selected same-loan chain", () => {
+      const replacement: MortgageEvidenceLifecycleEvent = {
+        kind: "accept", id: "accept-replacement", loanId: "replacement", householdId: "household-a",
+        versionId: "version-1", previousVersionId: null, previousAcceptanceEventId: null,
+        recordedAtIso: "2026-11-21T09:00:00.000Z",
+        continuityDecision: {
+          kind: "replacement", replacedLoanId: "original", effectiveDateIso: "2026-12-01",
+        },
+        acceptanceScope: { documentRoles: ["schedule"], schedulePeriodKeys: ["2026-12"] },
+      };
+      const refresh: MortgageEvidenceLifecycleEvent = {
+        ...replacement, id: "accept-refresh", versionId: "version-2",
+        previousVersionId: "version-1", previousAcceptanceEventId: replacement.id,
+        recordedAtIso: "2026-11-22T09:00:00.000Z", continuityDecision: { kind: "same-loan" },
+      };
+      const newBaseline: MortgageEvidenceLifecycleEvent = {
+        ...refresh, id: "accept-new-baseline", versionId: "version-3",
+        previousVersionId: "version-2", previousAcceptanceEventId: refresh.id,
+        recordedAtIso: "2026-11-23T09:00:00.000Z", continuityDecision: { kind: "new-baseline" },
+      };
+      const undoBaseline: MortgageEvidenceLifecycleEvent = {
+        kind: "undo", id: "undo-new-baseline", loanId: "replacement", householdId: "household-a",
+        targetAcceptanceEventId: newBaseline.id, restoredVersionId: "version-2",
+        restoredAcceptanceEventId: refresh.id, recordedAtIso: "2026-11-24T09:00:00.000Z",
+      };
+      expect(getActiveMortgageReplacementEffectiveDates([replacement, refresh], "original"))
+        .toEqual(["2026-12-01"]);
+      expect(getActiveMortgageReplacementEffectiveDates([replacement, refresh, newBaseline], "original"))
+        .toEqual([]);
+      expect(getActiveMortgageReplacementEffectiveDates([replacement, refresh, newBaseline, undoBaseline], "original"))
+        .toEqual(["2026-12-01"]);
+    });
+
     it("restores the previous selected version on undo without toggling on a repeat", () => {
       const acceptA: MortgageEvidenceLifecycleEvent = {
         kind: "accept",

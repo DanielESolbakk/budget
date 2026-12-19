@@ -49,6 +49,7 @@ export function ensureSchema(
       merchant_raw TEXT NOT NULL,
       merchant_search TEXT NOT NULL DEFAULT '',
       currency_code TEXT,
+      currency_confirmation_json TEXT,
       source_type TEXT,
       source_reference TEXT,
       category_id TEXT,
@@ -258,6 +259,17 @@ export function ensureSchema(
     CREATE INDEX IF NOT EXISTS loan_balances_by_loan_date
       ON loan_balance_snapshots (loan_id, effective_date_iso, recorded_at_iso, id);
 
+    CREATE TABLE IF NOT EXISTS mortgage_manual_term_corrections (
+      id TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL,
+      loan_id TEXT NOT NULL,
+      recorded_at_iso TEXT NOT NULL,
+      correction_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS mortgage_manual_terms_by_loan
+      ON mortgage_manual_term_corrections (household_id, loan_id, recorded_at_iso, id);
+
     CREATE TABLE IF NOT EXISTS mortgage_evidence_versions (
       id TEXT PRIMARY KEY,
       loan_id TEXT NOT NULL,
@@ -278,6 +290,12 @@ export function ensureSchema(
     CREATE INDEX IF NOT EXISTS mortgage_evidence_by_loan_version
       ON mortgage_evidence_versions (loan_id, version_number);
 
+    CREATE TABLE IF NOT EXISTS mortgage_payment_scopes (
+      loan_id TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL,
+      setting_json TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS mortgage_payment_decisions (
       sequence INTEGER PRIMARY KEY,
       id TEXT NOT NULL UNIQUE,
@@ -287,6 +305,14 @@ export function ensureSchema(
 
     CREATE INDEX IF NOT EXISTS mortgage_payment_decisions_by_household
       ON mortgage_payment_decisions (household_id, sequence);
+
+    CREATE TABLE IF NOT EXISTS mortgage_payment_group_reviews (
+      household_id TEXT NOT NULL,
+      account_id TEXT NOT NULL,
+      review_id TEXT NOT NULL,
+      review_json TEXT NOT NULL,
+      PRIMARY KEY (household_id, account_id, review_id)
+    );
 
     CREATE TABLE IF NOT EXISTS mortgage_historical_payment_decisions (
       sequence INTEGER PRIMARY KEY,

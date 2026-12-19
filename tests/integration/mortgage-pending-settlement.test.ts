@@ -1,5 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
@@ -150,6 +151,42 @@ function expectReadyDashboard(database: ReturnType<typeof createLocalLedgerDatab
 }
 
 describe("mortgage pending settlement read model", () => {
+  it("shows a pending payment after rejecting a different booked candidate", async () => {
+    const fixture = await createMortgageFixture();
+    try {
+      fixture.database.appendImportJobAndTransactions(
+        importJob("pending-import", "2026-01-29T12:00:00.000Z"), [], [], [pendingObservation()]
+      );
+      fixture.database.appendTransactions([{
+        id: "unrelated-booked", householdId, accountId, bookedAtIso: "2026-01-29",
+        amountMinor: -105000, currencyCode: "NOK", merchantRaw: "SYNTHETIC OTHER DEBIT",
+        sourceReference: "loan-123", sourceType: "manual",
+      }]);
+      const reconciliation = createMortgageReconciliationService(fixture.database);
+      const candidate = reconciliation.previewAutomaticMatches(fixture.context).manualCandidates
+        .find((entry) => entry.transactionId === "unrelated-booked");
+      if (candidate === undefined) throw new Error("Expected a candidate to reject.");
+      const before = reconciliation.listCashEvents(fixture.context)[0];
+      expect(before?.settlement.status).toBe("unmatched");
+      reconciliation.rejectManualMatch({ ...fixture.context, proposal: candidate });
+      const after = reconciliation.listCashEvents(fixture.context)[0];
+      expect(after?.settlement.status).toBe("pending");
+      expect(after?.settlementRevision).not.toBe(before?.settlementRevision);
+      const raw = new DatabaseSync(join(fixture.directory, "ledger.sqlite"));
+      try {
+        raw.prepare("UPDATE transactions SET merchant_raw = ? WHERE id = ?")
+          .run("CORRECTED SYNTHETIC DEBIT", "unrelated-booked");
+      } finally {
+        raw.close();
+      }
+      const changed = reconciliation.listCashEvents(fixture.context)[0];
+      expect(changed?.settlement.status).toBe("unmatched");
+      expect(changed?.settlementRevision).not.toBe(after?.settlementRevision);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
   it("preserves an unchanged confirmed link through a future-only refresh", async () => {
     const fixture = await createMortgageFixture();
     try {
@@ -399,6 +436,28 @@ describe("mortgage pending settlement read model", () => {
       reconciliation.confirmAutomaticMatch({ ...fixture.context, proposal });
       expect(reconciliation.listCashEvents(fixture.context)[0]?.settlement.status).toBe("booked");
       expect(fixture.database.getTransactionsForAccount(accountId)).toHaveLength(1);
+    } finally {
+      fixture.cleanup();
+    }
+  });
+
+  it("keeps a strongly identified payment pending when an unrelated debit has a different amount", async () => {
+    const fixture = await createMortgageFixture();
+    try {
+      fixture.database.appendImportJobAndTransactions(
+        importJob("pending-import", "2026-01-29T12:00:00.000Z"), [], [], [pendingObservation()],
+      );
+      fixture.database.appendImportJobAndTransactions(
+        { ...importJob("shopping", "2026-01-29T13:00:00.000Z"), sourceType: "manual" },
+        [{
+          id: "shopping", householdId, accountId, bookedAtIso: "2026-01-29", amountMinor: -25000,
+          currencyCode: "NOK", merchantRaw: "SYNTHETIC SHOP", sourceType: "manual",
+        }],
+      );
+      const reconciliation = createMortgageReconciliationService(fixture.database);
+      expect(reconciliation.previewAutomaticMatches(fixture.context).manualCandidates)
+        .toEqual(expect.arrayContaining([expect.objectContaining({ transactionId: "shopping" })]));
+      expect(reconciliation.listCashEvents(fixture.context)[0]?.settlement.status).toBe("pending");
     } finally {
       fixture.cleanup();
     }

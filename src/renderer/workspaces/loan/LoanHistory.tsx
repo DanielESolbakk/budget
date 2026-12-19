@@ -1,10 +1,10 @@
 import React from "react";
 import type {
-  LoanWithBalances
+  LoanWithBalances, SourceOnlyLoanWithBalances
 } from "../../../domain/types.js";
 import { formatAmount, formatRecordedAt } from "./loanFormState.js";
 interface LoanHistoryProps {
-  loan: LoanWithBalances;
+  loan: LoanWithBalances | SourceOnlyLoanWithBalances;
 }
 
 export function LoanHistory({ loan }: LoanHistoryProps): React.JSX.Element {

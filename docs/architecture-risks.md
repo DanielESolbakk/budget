@@ -10,9 +10,12 @@ snapshot; inspect the current main branch, issue states, and working trees
 before resuming. Budget was pre-production with no real users or old data
 when this work was done. All examples used synthetic data. The detailed
 sections below preserve earlier observations and proposed audits; do not
-mistake their historical wording for current status.
+mistake their historical wording for current status. In particular, the
+snapshot compatibility details below describe the audited v27 baseline, not
+the current reader. See the [README](../README.md#persistence-boundaries) and
+current code before making recovery decisions.
 
-### Current position and next investigation
+### Position and proposed investigation at the time
 
 - **R1, restore consistency:** mixed-state containment and stale-action fixes
   landed through #663-#670. Selected IPC/SQLite audits passed; not every
@@ -29,7 +32,7 @@ mistake their historical wording for current status.
 - **R5, recovery and compatibility:** production-mode recovery from a
   synthetic backup into an empty profile succeeded, including a cold reopen;
   this was not an installer or upgrade test. Installed recovery remains
-  separate; recheck #259 and its prerequisites. The current main baseline
+  separate; recheck #259 and its prerequisites. The audited main baseline
   writes v27 snapshots and rejects older snapshots. The offsets WIP adds v28
   only when offsets exist and retains v27 support; do not conflate the two.
 - **R6, calculation coupling:** selected missing-FX and forecast-horizon
@@ -144,7 +147,7 @@ estimate or evidence of a defect.
 The original order was **R1 first**, then **R3 and R5** for durable data
 safety, then **R2** before trusting combined financial views. The
 [resume handoff](#resume-handoff---2026-12-12) records progress and the
-current next step. Investigate **R4 and R6** when a change expands those
+proposed next step at that time. Investigate **R4 and R6** when a change expands those
 boundaries. Fix confirmed defects separately; do not create a test or refactor
 for every row by default.
 
@@ -490,11 +493,12 @@ does not identify the ledger that the caller authorized.
 
 ## R5 - Schema and snapshot compatibility
 
-**What we know.** The [snapshot writer](../src/app/backup/createBackupSnapshot.ts)
-uses [format v27](../src/domain/backup/snapshotContract.ts);
-[compatibility tests](../tests/integration/backup-version-capabilities.test.ts)
-reject versions 1-26. The [README](../README.md#persistence-boundaries) now
-describes the actual reader. [ADR-001](ways-of-work/plan/budget-planner/adr-001-stack-and-runtime-boundaries.md)
+**What was known at `7a8b28f`.** The snapshot writer used format v27;
+compatibility tests rejected versions 1-26. The current
+[snapshot contract](../src/domain/backup/snapshotContract.ts),
+[compatibility tests](../tests/integration/backup-version-capabilities.test.ts),
+and [README](../README.md#persistence-boundaries) describe the newer reader.
+[ADR-001](ways-of-work/plan/budget-planner/adr-001-stack-and-runtime-boundaries.md)
 also distinguishes snapshot format from SQLite generation and warns that older
 applications may not recognize the new database marker.
 

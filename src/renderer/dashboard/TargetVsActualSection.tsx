@@ -34,14 +34,14 @@ export function TargetVsActualSection({ viewContract }: TargetVsActualSectionPro
   }
 
   const { rows } = viewContract.snapshot.targetVsActualCategoryRows;
-  const isIncomplete = (viewContract.snapshot.currencyReport?.incompleteCurrencies.length ?? 0) > 0;
+  const isIncomplete = viewContract.snapshot.currencyReport?.nokSubtotalMinor === null;
   if (rows.length > 0 && rows.every((row) => row.targetMinor === null)) {
     return (
       <section id="target-vs-actual" aria-label="Target vs Actual" tabIndex={0}>
         <h2>Target vs Actual</h2>
         <p>No targets set for this month. Use Manage category targets below to add one.</p>
         {isIncomplete && (
-          <p className="field-help">Recorded category amounts remain incomplete until missing dated rates are recorded.</p>
+          <p className="field-help">Recorded category amounts remain incomplete when currencies or dated rates are missing.</p>
         )}
       </section>
     );
@@ -51,7 +51,7 @@ export function TargetVsActualSection({ viewContract }: TargetVsActualSectionPro
       <section id="target-vs-actual" aria-label="Target vs Actual" tabIndex={0}>
         <h2>Target vs Actual</h2>
         {isIncomplete && (
-          <p className="field-help">Actuals show known NOK amounts only. Over/under target amounts remain incomplete until missing dated rates are recorded.</p>
+          <p className="field-help">Actuals show known NOK amounts only. Over/under target amounts remain incomplete when currencies or dated rates are missing.</p>
         )}
         <p>No target rows for this month.</p>
       </section>
@@ -66,7 +66,7 @@ export function TargetVsActualSection({ viewContract }: TargetVsActualSectionPro
         under target means it is lower.
       </p>
       {isIncomplete && (
-        <p className="field-help">Actuals show known NOK amounts only. Over/under target amounts remain incomplete until missing dated rates are recorded.</p>
+        <p className="field-help">Actuals show known NOK amounts only. Over/under target amounts remain incomplete when currencies or dated rates are missing.</p>
       )}
       <table className="target-vs-actual-table">
         <thead>

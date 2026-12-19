@@ -3,11 +3,13 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ImportReconciliationSummary } from "../../src/renderer/import/ImportReconciliationSummary.js";
 import type { ImportReconciliation, ImportReconciliationRow } from "../../src/domain/import/importReconciliation.js";
+import { reconcileImportJob } from "../../src/domain/import/importReconciliation.js";
 
 function renderDisposition(disposition: ImportReconciliationRow["disposition"], amountMinor: number | null = -1000): string {
   const reconciliation: ImportReconciliation = {
     importJobId: "synthetic-import",
     fullyReconciled: false,
+    hasUnknownCurrency: false,
     rows: [{ sourceRowIndex: 0, disposition, currencyCode: "NOK", ...(amountMinor === null ? {} : { amountMinor }) }],
     amounts: [{
       currencyCode: "NOK", direction: "outgoing",
@@ -18,6 +20,20 @@ function renderDisposition(disposition: ImportReconciliationRow["disposition"], 
 }
 
 describe("import reconciliation outcome communication", () => {
+  it("warns when the statement does not specify a transaction currency", () => {
+    const reconciliation = reconcileImportJob(
+      "job",
+      [{ importJobId: "job", sourceRowIndex: 0, amountMinor: -105000, disposition: "persisted" }],
+      [{ id: "tx", importJobId: "job", householdId: "hh", accountId: "acc",
+        bookedAtIso: "2026-01-29", amountMinor: -105000, merchantRaw: "SYNTHETIC LENDER" }],
+      "NOK",
+    );
+    const markup = renderToStaticMarkup(React.createElement(ImportReconciliationSummary, { reconciliation }));
+    expect(markup).toContain("Currency is unknown");
+    expect(markup).toContain("Needs review");
+    expect(markup).not.toContain("Matched: all source rows");
+  });
+
   it.each(["skipped", "duplicate", "pending"] as const)("explains %s without claiming unresolved action", (disposition) => {
     const markup = renderDisposition(disposition);
     expect(markup).toContain("All source rows accounted for");

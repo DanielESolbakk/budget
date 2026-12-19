@@ -101,6 +101,30 @@ describe("loan change events", () => {
     expect(history).toEqual([originalRateChange, correction, reversal]);
   });
 
+  it("uses a backdated correction to invalidate monthly and annual periods", () => {
+    const correction = {
+      ...originalRateChange,
+      id: "change-correction",
+      effectiveDateIso: "2028-01-15",
+      recordedAtIso: "2028-04-02T09:00:00.000Z",
+      change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
+      correction: { action: "supersede", targetEventId: originalRateChange.id },
+    } satisfies LoanChangeRecord;
+    const [effectiveChange] = getEffectiveLoanChangeRecords([originalRateChange, correction]);
+    if (effectiveChange === undefined) throw new Error("Expected an effective loan change.");
+
+    expect(getLoanChangeAffectedPeriodIndices([
+      { granularity: "monthly", year: 2028, month: 1 },
+      { granularity: "monthly", year: 2028, month: 2 },
+      { granularity: "annual", year: 2028 },
+      { granularity: "monthly", year: 2029, month: 1 },
+      { granularity: "unknown" },
+    ], effectiveChange.effectiveDateIso)).toEqual({
+      affectedPeriodIndices: [0, 1, 2, 3],
+      uncertainPeriodIndices: [4],
+    });
+  });
+
   it("rejects corrections that target an event from another loan", () => {
     expect(() => validateLoanChangeCorrectionInput({
       action: "supersede",

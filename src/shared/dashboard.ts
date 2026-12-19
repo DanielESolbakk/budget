@@ -134,7 +134,7 @@ export interface NokMonthlyReportTransaction {
   bookedAtIso: string;
   merchantRaw: string;
   nativeAmountMinor: number;
-  nativeCurrencyCode: CurrencyCode;
+  nativeCurrencyCode: CurrencyCode | null;
   nokAmountMinor: number | null;
   exchangeRate: ExchangeRate | null;
   isEstimate: boolean;
@@ -149,6 +149,7 @@ export interface NokCurrencySubtotals {
 }
 
 export interface NokMonthlyReport extends NokCurrencySubtotals {
+  unknownCurrencyTransactionCount: number;
   yearMonth: string;
   reportingPeriodRange?: ReportingPeriodRange;
   transactions: NokMonthlyReportTransaction[];
@@ -391,16 +392,21 @@ export function queryMonthlyTotals(
 
 interface NokSubtotalEntry {
   nativeAmountMinor: number;
-  nativeCurrencyCode: CurrencyCode;
+  nativeCurrencyCode: CurrencyCode | null;
   nokAmountMinor: number | null;
 }
 
 function buildNokCurrencySubtotals(entries: readonly NokSubtotalEntry[]): NokCurrencySubtotals {
   const nativeTotals = new Map<CurrencyCode, number>();
   const incompleteCurrencies = new Set<CurrencyCode>();
+  let unknownCurrencyTransactionCount = 0;
   let partialNokSubtotalMinor = 0;
 
   for (const entry of entries) {
+    if (entry.nativeCurrencyCode === null) {
+      unknownCurrencyTransactionCount += 1;
+      continue;
+    }
     const nativeTotal =
       (nativeTotals.get(entry.nativeCurrencyCode) ?? 0) + entry.nativeAmountMinor;
     if (!Number.isSafeInteger(nativeTotal)) {
@@ -430,7 +436,9 @@ function buildNokCurrencySubtotals(entries: readonly NokSubtotalEntry[]): NokCur
 
   return {
     nativeSubtotals,
-    nokSubtotalMinor: sortedIncompleteCurrencies.length === 0 ? partialNokSubtotalMinor : null,
+    nokSubtotalMinor: sortedIncompleteCurrencies.length === 0 && unknownCurrencyTransactionCount === 0
+      ? partialNokSubtotalMinor
+      : null,
     partialNokSubtotalMinor,
     incompleteCurrencies: sortedIncompleteCurrencies,
   };
@@ -485,7 +493,21 @@ export function buildNokReportTransactions(
     if (account === undefined) {
       throw new Error(`Account not found for transaction ${transaction.id}.`);
     }
-    const currencyCode = transaction.currencyCode ?? account.currencyCode;
+    const currencyCode = transaction.currencyCode;
+    if (currencyCode === undefined) {
+      transactions.push({
+        transactionId: transaction.id,
+        bookedAtIso: transaction.bookedAtIso,
+        merchantRaw: transaction.merchantRaw,
+        nativeAmountMinor: transaction.amountMinor,
+        nativeCurrencyCode: null,
+        nokAmountMinor: null,
+        exchangeRate: null,
+        isEstimate: false,
+        isScenarioRestatement: false,
+      });
+      continue;
+    }
     const conversion = convertCurrencyAmount({
       amountMinor: transaction.amountMinor,
       currencyCode,
@@ -517,11 +539,12 @@ export function buildNokReportTransactions(
 
 export function buildNokTransactionReport(
   input: Pick<NokMonthlyReportInput, "transactions" | "accounts" | "rates" | "monthlyReferenceRateIds" | "useLatestRateScenario">
-): NokCurrencySubtotals & { transactions: NokMonthlyReportTransaction[] } {
+): NokCurrencySubtotals & { transactions: NokMonthlyReportTransaction[]; unknownCurrencyTransactionCount: number } {
   const transactions = buildNokReportTransactions(input);
 
   return {
     ...buildNokCurrencySubtotals(transactions),
+    unknownCurrencyTransactionCount: transactions.filter((entry) => entry.nativeCurrencyCode === null).length,
     transactions,
   };
 }
@@ -578,7 +601,8 @@ export function queryMonthlyDashboardSnapshot(
   const sourceById = new Map(reportingTransactions.map((transaction) => [transaction.id, transaction]));
   const nokTransactions: Transaction[] = currencyReport === undefined ? transactions :
     currencyReport.transactions.flatMap((entry): Transaction[] => {
-      if (entry.nokAmountMinor === null) return [];
+      const nativeCurrencyCode = entry.nativeCurrencyCode;
+      if (entry.nokAmountMinor === null || nativeCurrencyCode === null) return [];
       const source = sourceById.get(entry.transactionId);
       if (source === undefined) throw new Error(`Missing report transaction: ${entry.transactionId}`);
       let nativePrefixMinor = 0;
@@ -587,7 +611,7 @@ export function queryMonthlyDashboardSnapshot(
         nativePrefixMinor += allocation.amountMinor;
         const converted = convertCurrencyAmount({
           amountMinor: nativePrefixMinor,
-          currencyCode: entry.nativeCurrencyCode,
+          currencyCode: nativeCurrencyCode,
           asOfDateIso: entry.bookedAtIso.slice(0, 10),
           rates: entry.exchangeRate === null ? [] : [entry.exchangeRate],
         });

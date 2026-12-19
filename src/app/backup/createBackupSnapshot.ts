@@ -149,6 +149,10 @@ export function buildBackupSnapshot(input: LedgerSnapshotData): BackupSnapshot {
       left.recordedAtIso.localeCompare(right.recordedAtIso) ||
       left.id.localeCompare(right.id)
   );
+  const mortgageManualTermCorrections = [...(input.mortgageManualTermCorrections ?? [])]
+    .sort((left, right) =>
+      left.recordedAtIso.localeCompare(right.recordedAtIso) || left.id.localeCompare(right.id)
+    );
   const mortgageBankLayoutMappings = [
     ...(input.mortgageBankLayoutMappings ?? []),
   ].sort((left, right) =>
@@ -201,9 +205,16 @@ export function buildBackupSnapshot(input: LedgerSnapshotData): BackupSnapshot {
     loanChangeEvents,
     mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents,
+    mortgageManualTermCorrections,
     mortgageBankLayoutMappings,
     mortgagePaymentDecisions: [...(input.mortgagePaymentDecisions ?? [])]
       .sort((left, right) => left.sequence - right.sequence),
+    mortgagePaymentGroupReviews: [...(input.mortgagePaymentGroupReviews ?? [])]
+      .sort((left, right) =>
+        left.accountId.localeCompare(right.accountId) || left.reviewId.localeCompare(right.reviewId)
+      ),
+    mortgagePaymentScopes: [...(input.mortgagePaymentScopes ?? [])]
+      .sort((left, right) => left.loanId.localeCompare(right.loanId)),
     mortgageHistoricalPaymentDecisions: [...(input.mortgageHistoricalPaymentDecisions ?? [])]
       .sort((left, right) => left.sequence - right.sequence),
     recurringCommitments,

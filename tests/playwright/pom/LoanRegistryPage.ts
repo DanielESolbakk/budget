@@ -33,7 +33,7 @@ export class LoanRegistryPage {
   constructor(page: Page) {
     this.section = page.getByRole("region", { name: "Loan registry", exact: true });
     this.createForm = this.section.getByRole("form", { name: "Add loan", exact: true });
-    this.addLoanButton = this.section.getByRole("button", { name: "Add loan", exact: true });
+    this.addLoanButton = this.section.getByRole("button", { name: "Enter loan manually", exact: true });
     this.labelInput = this.createForm.getByLabel("Loan label", { exact: true });
     this.principalInput = this.createForm.getByLabel("Principal amount", { exact: true });
     this.annualInterestRateInput = this.createForm.getByLabel("Annual interest rate (%)", { exact: true });
@@ -55,25 +55,16 @@ export class LoanRegistryPage {
     return this.section.getByRole("navigation", { name: "Loan records", exact: true });
   }
 
-  get sourceOnlyLoans() {
-    return this.section.getByRole("region", {
-      name: "Source-only loan records",
-      exact: true,
-    });
-  }
-
   get backToLoanListButton() {
     return this.section.getByRole("button", { name: "Back to loans", exact: true });
   }
 
   async selectLoan(label: string): Promise<void> {
-    if (await this.loan(label).isVisible()) return;
-    if (await this.backToLoanListButton.isVisible()) {
-      await this.backToLoanListButton.click();
-    }
-    await this.loanNavigation
-      .getByRole("button", { name: `Select loan ${label}`, exact: true })
-      .click();
+    const loan = this.loan(label);
+    const switcher = this.section.getByRole("combobox", { name: "Switch loan", exact: true });
+    await loan.or(switcher).first().waitFor({ state: "visible" });
+    if (await loan.isVisible()) return;
+    await switcher.selectOption({ label });
   }
 
   loan(label: string): Locator {
@@ -97,7 +88,8 @@ export class LoanRegistryPage {
   }
 
   loanDetails(label: string): Locator {
-    return this.loan(label).locator("details.loan-record-details");
+    return this.loan(label).locator("details.loan-record-details")
+      .filter({ hasText: "Loan terms and balance history" });
   }
 
   async expandLoanDetails(label: string): Promise<void> {

@@ -83,7 +83,28 @@ test("loan creation opens only after the user requests it", async ({ appShell, w
   await expect(loans.createForm).toBeVisible();
 });
 
-test("loan workspace keeps source-only records separate from complete loan records", async ({
+test("manual mortgage corrections remain separate from dated loan changes", async ({ appShell, window }) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Correction mortgage", principal: "100000", annualInterestRate: "5",
+    termYears: "25", paymentAmount: "1100", paymentFrequency: "monthly", currencyCode: "NOK",
+  });
+  const loan = loans.loan("Correction mortgage");
+  const terms = loan.getByRole("region", { name: "Manual mortgage terms" });
+  await expect(terms).toContainText(/100\s?000,00/);
+  await terms.getByRole("button", { name: "Edit original principal" }).click();
+  await terms.getByLabel("Original principal").fill("105000");
+  await terms.getByRole("button", { name: "Save original principal" }).click();
+  await expect(terms).toContainText(/105\s?000,00/);
+  await expect(terms.getByRole("status")).toContainText("saved");
+  await appShell.openWorkspace("Properties");
+  await appShell.openWorkspace("Loans");
+  await expect(loans.loan("Correction mortgage").getByRole("region", { name: "Manual mortgage terms" }))
+    .toContainText(/105\s?000,00/);
+});
+
+test("empty loan workspace remains usable on compact screens", async ({
   appShell,
   window,
 }) => {
@@ -101,11 +122,10 @@ test("loan workspace keeps source-only records separate from complete loan recor
   ).budgetApi.loanRegistry.listSourceOnly());
 
   expect(sourceOnlyRecords).toEqual([]);
-  await expect(loans.sourceOnlyLoans).toHaveCount(0);
   await expect(
     loans.section.getByText("No loans have been recorded.", { exact: true })
   ).toBeVisible();
-  await expect(loans.loanNavigation).toHaveCount(0);
+  await expect(loans.section.getByRole("combobox", { name: "Switch loan" })).toHaveCount(0);
   expect(await window.evaluate(() => (
     document.documentElement.scrollWidth > document.documentElement.clientWidth
   ))).toBe(false);
@@ -130,6 +150,62 @@ test("saving a loan focuses and reveals its selected detail on compact screens",
 
   await expect(loans.loan("New mortgage")).toBeFocused();
   await expect(loans.loan("New mortgage")).toBeInViewport();
+});
+
+test("one mortgage opens directly without a loan selector after restarting the view", async ({
+  appShell,
+  window,
+}) => {
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Only mortgage",
+    principal: "3000000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "17500",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+
+  await window.setViewportSize({ width: 390, height: 844 });
+  await window.reload();
+  await appShell.openWorkspace("Loans");
+
+  await expect(loans.loan("Only mortgage")).toBeVisible();
+  await expect(loans.loanNavigation).toHaveCount(0);
+  await expect(loans.backToLoanListButton).toHaveCount(0);
+});
+
+test("switches between mortgages in place without losing an unfinished balance", async ({
+  appShell,
+  window,
+}) => {
+  await window.setViewportSize({ width: 390, height: 844 });
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  const terms = {
+    principal: "3000000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "17500",
+    paymentFrequency: "monthly" as const,
+    currencyCode: "NOK",
+  };
+  await loans.addLoan({ ...terms, label: "First mortgage" });
+  await loans.balanceDateInput("First mortgage").fill("2026-11-01");
+  await loans.balanceAmountInput("First mortgage").fill("2800000");
+  await loans.addLoan({ ...terms, label: "Second mortgage" });
+
+  const switchLoan = loans.section.getByRole("combobox", { name: "Switch loan", exact: true });
+  await expect(switchLoan).toBeVisible();
+  await switchLoan.selectOption({ label: "First mortgage" });
+  await expect(loans.loan("First mortgage")).toBeVisible();
+  await expect(loans.balanceDateInput("First mortgage")).toHaveValue("2026-11-01");
+  await expect(loans.balanceAmountInput("First mortgage")).toHaveValue("2800000");
+  await switchLoan.selectOption({ label: "Second mortgage" });
+  await expect(loans.loan("Second mortgage")).toBeVisible();
+  await expect(loans.backToLoanListButton).toHaveCount(0);
 });
 
 test("loan summary identifies the last recorded balance without inferring security", async ({
@@ -231,10 +307,11 @@ test("@visual Visual: linked loan records remain composed for desktop and compac
   await expect(loans.balanceRow("Home mortgage", "2026-10-01")).toBeVisible();
 
   await window.setViewportSize({ width: 390, height: 844 });
-  await expect(loans.backToLoanListButton).toBeVisible();
+  await expect(loans.loan("Home mortgage")).toBeVisible();
+  await expect(loans.backToLoanListButton).toHaveCount(0);
 });
 
-test("loan records use a selected detail and return to the list on compact screens", async ({
+test("loan records switch selected detail on desktop and compact screens", async ({
   appShell,
   window,
 }) => {
@@ -252,8 +329,9 @@ test("loan records use a selected detail and return to the list on compact scree
   await loans.addLoan({ ...loanTerms, label: "Home mortgage" });
   await loans.addLoan({ ...loanTerms, label: "Car loan" });
 
-  await expect(loans.loanNavigation).toBeVisible();
-  await expect(loans.backToLoanListButton).toBeHidden();
+  const switchLoan = loans.section.getByRole("combobox", { name: "Switch loan", exact: true });
+  await expect(switchLoan).toBeVisible();
+  await expect(loans.backToLoanListButton).toHaveCount(0);
   await expect(loans.loan("Car loan")).toBeVisible();
   await expect(loans.loan("Home mortgage")).toHaveCount(0);
   await loans.selectLoan("Home mortgage");
@@ -261,10 +339,8 @@ test("loan records use a selected detail and return to the list on compact scree
   await expect(loans.loan("Car loan")).toHaveCount(0);
 
   await window.setViewportSize({ width: 390, height: 844 });
-  await expect(loans.backToLoanListButton).toBeVisible();
-  await loans.backToLoanListButton.click();
-  await expect(loans.loanNavigation).toBeVisible();
-  await expect(loans.loan("Home mortgage")).toHaveCount(0);
+  await expect(switchLoan).toBeVisible();
+  await expect(loans.loan("Home mortgage")).toBeVisible();
   await loans.selectLoan("Car loan");
   await expect(loans.loan("Car loan")).toBeVisible();
 });
@@ -629,5 +705,7 @@ test("loan details collapse without hiding the next balance action", async ({
   await expect(loans.balanceForm(label)).toBeVisible();
   await loans.expandLoanDetails(label);
   await expect(loans.balanceHistory(label)).toBeVisible();
-  await expect(loans.loan(label).getByText("Principal", { exact: true })).toBeVisible();
+  await expect(loans.loan(label).getByText("Original principal", { exact: true })).toBeVisible();
+  await expect(loans.loan(label).getByRole("region", { name: "Manual mortgage terms" }))
+    .toContainText(/10\s?000,00/);
 });

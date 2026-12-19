@@ -33,6 +33,21 @@ function loadFixture(): string {
 }
 
 describe("pdfTextParser unit tests", () => {
+  it("does not invent a statement currency when the PDF omits it", () => {
+    const text = [
+      "ROGALAND SPAREBANK",
+      "Kontoopplysninger",
+      "Dato         Beskrivelse                              Beløp          Saldo",
+      "29.01.2026   SYNTHETIC LENDER                        -1 050,00     10 000,00",
+    ].join("\n");
+    const result = parseRogalandStatementText(text, BASE_OPTIONS);
+    expect(result.ok).toBe(true);
+    if (!result.ok) throw new Error("Expected a recognized synthetic statement.");
+    expect(result.transactions).toHaveLength(1);
+    expect(result.transactions[0]?.currencyCode).toBeUndefined();
+    expect(result.sourceRows[0]?.currencyCode).toBeUndefined();
+  });
+
   it("reports progress while preserving global transaction order across batches", async () => {
     const parseInBatches = (pdfTextParser as unknown as {
       parseRogalandStatementTextInBatches?: (

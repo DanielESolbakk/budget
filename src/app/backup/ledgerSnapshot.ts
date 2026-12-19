@@ -45,8 +45,11 @@ type LedgerSnapshotReaders = Pick<LocalLedgerDatabase,
   | "listLoanChangeEvents"
   | "listMortgageEvidenceVersions"
   | "listMortgageEvidenceLifecycleEvents"
+  | "listMortgageManualTermCorrections"
   | "listMortgageBankLayoutMappings"
   | "listMortgagePaymentDecisions"
+  | "listMortgagePaymentGroupReviews"
+  | "listMortgagePaymentScopes"
   | "listMortgageHistoricalPaymentDecisions"
   | "getReportingPeriodRule"
   | "listCategories"
@@ -200,6 +203,16 @@ export function insertLedgerSnapshot(
     );
   }
 
+  const insertManualTermCorrection = db.prepare(`
+    INSERT INTO mortgage_manual_term_corrections
+      (id, household_id, loan_id, recorded_at_iso, correction_json)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+  for (const correction of snapshot.mortgageManualTermCorrections ?? []) {
+    insertManualTermCorrection.run(correction.id, correction.householdId, correction.loanId,
+      correction.recordedAtIso, JSON.stringify(correction));
+  }
+
   const insertMortgageBankLayoutMapping = db.prepare(`
     INSERT INTO mortgage_bank_layout_mappings
       (id, household_id, variant_name, updated_at_iso, mapping_json)
@@ -266,7 +279,7 @@ export function insertLedgerSnapshot(
   }
 
   const insertTransaction = db.prepare(
-  "INSERT INTO transactions (id, household_id, account_id, booked_at_iso, booked_at_millis, amount_minor, merchant_raw, merchant_search, currency_code, source_type, source_reference, category_id, import_job_id, categorization_json, category_allocations_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+  "INSERT INTO transactions (id, household_id, account_id, booked_at_iso, booked_at_millis, amount_minor, merchant_raw, merchant_search, currency_code, currency_confirmation_json, source_type, source_reference, category_id, import_job_id, categorization_json, category_allocations_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
   );
   for (const transaction of snapshot.transactions) {
     insertTransaction.run(
@@ -279,6 +292,7 @@ export function insertLedgerSnapshot(
       transaction.merchantRaw,
       merchantSearchValue(transaction),
       transaction.currencyCode ?? null,
+      transaction.currencyConfirmation === undefined ? null : JSON.stringify(transaction.currencyConfirmation),
       transaction.sourceType ?? null,
       transaction.sourceReference ?? null,
       transaction.categoryId ?? null,
@@ -389,6 +403,13 @@ export function insertLedgerSnapshot(
     );
   }
 
+  const insertMortgagePaymentScope = db.prepare(`
+    INSERT INTO mortgage_payment_scopes (loan_id, household_id, setting_json) VALUES (?, ?, ?)
+  `);
+  for (const setting of snapshot.mortgagePaymentScopes ?? []) {
+    insertMortgagePaymentScope.run(setting.loanId, setting.householdId, JSON.stringify(setting));
+  }
+
   const insertMortgagePaymentDecision = db.prepare(`
     INSERT INTO mortgage_payment_decisions (sequence, id, household_id, decision_json)
     VALUES (?, ?, ?, ?)
@@ -396,6 +417,16 @@ export function insertLedgerSnapshot(
   for (const decision of snapshot.mortgagePaymentDecisions ?? []) {
     insertMortgagePaymentDecision.run(
       decision.sequence, decision.id, decision.householdId, JSON.stringify(decision)
+    );
+  }
+
+  const insertMortgagePaymentGroupReview = db.prepare(`
+    INSERT INTO mortgage_payment_group_reviews (household_id, account_id, review_id, review_json)
+    VALUES (?, ?, ?, ?)
+  `);
+  for (const review of snapshot.mortgagePaymentGroupReviews ?? []) {
+    insertMortgagePaymentGroupReview.run(
+      review.householdId, review.accountId, review.reviewId, JSON.stringify(review)
     );
   }
 
@@ -496,6 +527,7 @@ export function loadLedgerSnapshotData(
     listLoanChangeEvents,
     listMortgageEvidenceVersions,
     listMortgageEvidenceLifecycleEvents,
+    listMortgageManualTermCorrections,
     listMortgageBankLayoutMappings,
     listMortgagePaymentDecisions,
     listMortgageHistoricalPaymentDecisions,
@@ -524,9 +556,14 @@ export function loadLedgerSnapshotData(
     archived_at_iso: string | null;
   }>;
 
+  const hasCurrencyConfirmation = (db.prepare("PRAGMA table_info(transactions)").all() as Array<{ name: string }>)
+    .some((column) => column.name === "currency_confirmation_json");
   const transactions = db
     .prepare(
-      "SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw, currency_code, source_type, source_reference, category_id, import_job_id, categorization_json, category_allocations_json FROM transactions ORDER BY id"
+      `SELECT id, household_id, account_id, booked_at_iso, amount_minor, merchant_raw, currency_code,
+        ${hasCurrencyConfirmation ? "currency_confirmation_json" : "NULL AS currency_confirmation_json"},
+        source_type, source_reference, category_id, import_job_id, categorization_json, category_allocations_json
+       FROM transactions ORDER BY id`
     )
     .all() as Array<{
     id: string;
@@ -536,6 +573,7 @@ export function loadLedgerSnapshotData(
     amount_minor: number;
     merchant_raw: string;
     currency_code: string | null;
+    currency_confirmation_json: string | null;
     source_type: NonNullable<Transaction["sourceType"]> | null;
     source_reference: string | null;
     category_id: string | null;
@@ -617,8 +655,11 @@ export function loadLedgerSnapshotData(
   const sourceOnlyLoanRecords = listSourceOnlyLoanRecords(householdRow.id);
   const mortgageEvidenceVersions = listMortgageEvidenceVersions(householdRow.id);
   const mortgageEvidenceLifecycleEvents = listMortgageEvidenceLifecycleEvents(householdRow.id);
+  const mortgageManualTermCorrections = listMortgageManualTermCorrections(householdRow.id);
   const mortgageBankLayoutMappings = listMortgageBankLayoutMappings(householdRow.id);
   const mortgagePaymentDecisions = listMortgagePaymentDecisions(householdRow.id);
+  const mortgagePaymentGroupReviews = readers.listMortgagePaymentGroupReviews(householdRow.id);
+  const mortgagePaymentScopes = readers.listMortgagePaymentScopes(householdRow.id);
   const mortgageHistoricalPaymentDecisions = listMortgageHistoricalPaymentDecisions(householdRow.id);
   const loanChangeEvents = listLoanChangeEvents(householdRow.id);
   const loanBalanceSnapshots = db.prepare(`
@@ -739,8 +780,11 @@ export function loadLedgerSnapshotData(
     loanChangeEvents,
     mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents,
+    mortgageManualTermCorrections,
     mortgageBankLayoutMappings,
     mortgagePaymentDecisions,
+    mortgagePaymentGroupReviews,
+    mortgagePaymentScopes,
     mortgageHistoricalPaymentDecisions,
     recurringCommitments,
     recurringCommitmentPaymentLinks,

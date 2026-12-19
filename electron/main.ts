@@ -30,6 +30,7 @@ import { createPropertyRegistry } from "../src/app/propertyRegistry.js";
 import { createRecurringCommitmentService } from "../src/app/recurringCommitmentService.js";
 import { createSpendableCashService } from "../src/app/spendableCashService.js";
 import { loadOrCreateMortgageIdentityFingerprinter } from "./mortgageIdentityKey.js";
+import { windowsMortgageIdentityStorage } from "./windowsMortgageIdentityStorage.js";
 import type {
   Account,
   Household,
@@ -75,6 +76,7 @@ const sampleTransactions: Transaction[] = [
     accountId: "sample-acc",
     bookedAtIso: "2026-04-15T10:00:00Z",
     amountMinor: 51000,
+    currencyCode: "NOK",
     merchantRaw: "Lønn AS",
     categoryId: "salary",
   },
@@ -84,6 +86,7 @@ const sampleTransactions: Transaction[] = [
     accountId: "sample-acc",
     bookedAtIso: "2026-04-20T10:00:00Z",
     amountMinor: -7200,
+    currencyCode: "NOK",
     merchantRaw: "Kiwi",
     categoryId: "groceries",
   },
@@ -93,6 +96,7 @@ const sampleTransactions: Transaction[] = [
     accountId: "sample-acc",
     bookedAtIso: "2026-05-02T10:00:00Z",
     amountMinor: 54000,
+    currencyCode: "NOK",
     merchantRaw: "Lønn AS",
     categoryId: "salary",
   },
@@ -102,6 +106,7 @@ const sampleTransactions: Transaction[] = [
     accountId: "sample-acc",
     bookedAtIso: "2026-05-15T10:00:00Z",
     amountMinor: -8500,
+    currencyCode: "NOK",
     merchantRaw: "Rema 1000",
     categoryId: "groceries",
   },
@@ -153,7 +158,8 @@ function getMainRuntime(): MainRuntime {
 function createMainRuntime(): MainRuntime {
   const mortgageIdentityFingerprinter = loadOrCreateMortgageIdentityFingerprinter(
     join(app.getPath("userData"), "mortgage-identity-key.bin"),
-    safeStorage
+    safeStorage,
+    process.platform === "win32" ? windowsMortgageIdentityStorage : undefined
   );
   const localLedgerDatabase = createLocalLedgerDatabase({
     ...(shouldSeedTestLedger
