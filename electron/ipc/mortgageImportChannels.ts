@@ -3,11 +3,13 @@ import type {
   MortgageEvidencePeriodReconciliationRequest,
   MortgageImportTarget,
   MortgageImportPreviewTarget,
+  MortgageManualTermCorrectionInput,
 } from "../../src/shared/mortgageBankEvidence.js";
 import { isIsoCalendarDate } from "../../src/domain/date/calendarDate.js";
 import { isCurrencyCode } from "../../src/domain/types.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import { validateMortgageScheduleHeaderMapping } from "../../src/domain/import/rogalandMortgageHtml.js";
+import { isMortgageManualTermField, validateMortgageManualTermValue } from "../../src/domain/mortgageManualTerms.js";
 import type { LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
 import type { MortgageScheduleHeaderMapping } from "../../src/shared/mortgageBankEvidence.js";
@@ -20,6 +22,30 @@ import type {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseManualTermCorrection(value: unknown): MortgageManualTermCorrectionInput {
+  if (!isRecord(value)) throw new Error("Mortgage correction must be an object.");
+  const field = value["field"];
+  if (!isMortgageManualTermField(field)) throw new Error("Mortgage term field is invalid.");
+  const common = {
+    loanId: parseNonEmptyString(value["loanId"], "loanId"),
+    expectedRevision: parseNonEmptyString(value["expectedRevision"], "expectedRevision"),
+    field,
+  };
+  if (value["decision"] === "manual") {
+    if (typeof value["value"] !== "number") throw new Error("Mortgage term value is invalid.");
+    validateMortgageManualTermValue(field, value["value"]);
+    return { ...common, decision: "manual", value: value["value"] };
+  }
+  if (value["decision"] === "use-bank" || value["decision"] === "keep-manual") {
+    return {
+      ...common,
+      decision: value["decision"],
+      sourceVersionId: parseNonEmptyString(value["sourceVersionId"], "sourceVersionId"),
+    };
+  }
+  throw new Error("Mortgage correction decision is invalid.");
 }
 
 function parseTarget(value: unknown): MortgageImportTarget {
@@ -672,6 +698,21 @@ export function registerMortgageImportChannels({
   ipcMain.handle("mortgageImport:listEvidenceSummaries", (event) => {
     assertTrustedRenderer(event);
     return mortgageBankImportService.listEvidenceSummaries();
+  });
+
+  ipcMain.handle("mortgageImport:getManualTerms", (event, loanId: unknown) => {
+    assertTrustedRenderer(event);
+    return mortgageBankImportService.getManualTerms(parseNonEmptyString(loanId, "loanId"));
+  });
+
+  ipcMain.handle("mortgageImport:saveManualTermCorrection", (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    const request = parseManualTermCorrection(input);
+    return ledgerOperationCoordinator.runExclusive(() => {
+      const terms = mortgageBankImportService.saveManualTermCorrection(request);
+      runtimeState.ledgerGeneration += 1;
+      return terms;
+    });
   });
 
   ipcMain.handle("mortgageImport:reconcileInvalidatedPeriod", async (event, input: unknown) => {

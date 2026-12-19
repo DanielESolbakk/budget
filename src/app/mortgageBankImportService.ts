@@ -2,8 +2,14 @@ import { constants as bufferConstants } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
 import { open } from "node:fs/promises";
 import { TextDecoder } from "node:util";
+import { nextLoanHistoryTimestamp } from "./loanHistoryTimestamp.js";
 import { DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS } from "../domain/householdShareValidation.js";
 import { getEffectiveLoanChangeRecords } from "../domain/loanChangeEvents.js";
+import {
+  isMortgageManualTermField,
+  projectMortgageManualTerms,
+  validateMortgageManualTermValue,
+} from "../domain/mortgageManualTerms.js";
 import { validateSourceOnlyLoanRecordInput } from "../domain/loanRecordValidation.js";
 import { getActiveMortgagePaymentDecisions } from "../domain/import/mortgagePaymentDecisions.js";
 import {
@@ -52,6 +58,9 @@ import type {
   MortgageScheduleHeaderMapping,
   MortgageScheduleValidationResult,
   MortgageTermComparison,
+  MortgageManualTermCorrectionInput,
+  MortgageManualTerms,
+  MortgageManualTermCorrection,
 } from "../shared/mortgageBankEvidence.js";
 import {
   getActiveMortgageReplacementEffectiveDates,
@@ -149,6 +158,8 @@ export interface MortgageBankImportService {
   confirmUndo: (previewId: string) => MortgageEvidenceUndoEvent;
   cancelUndoPreview: (previewId: string) => boolean;
   listEvidenceSummaries: () => MortgageEvidenceAcceptanceSummary[];
+  getManualTerms: (loanId: string) => MortgageManualTerms;
+  saveManualTermCorrection: (input: MortgageManualTermCorrectionInput) => MortgageManualTerms;
   applyScheduleMapping: (input: {
     readonly previewId: string;
     readonly sourceIndex: number;
@@ -687,19 +698,6 @@ interface CompletedMortgageUndoPreview {
 const MORTGAGE_PREVIEW_TTL_MS = 5 * 60 * 1000;
 const MAX_MORTGAGE_PREVIEWS = 16;
 
-function getNextLifecycleEventTimestamp(
-  history: readonly { readonly recordedAtIso: string }[],
-  proposedTimestamp: string
-): string {
-  const latestRecordedAt = history.reduce(
-    (latest, event) => Math.max(latest, Date.parse(event.recordedAtIso)),
-    Number.NEGATIVE_INFINITY
-  );
-  const proposedTime = Date.parse(proposedTimestamp);
-  if (Number.isNaN(proposedTime)) throw new Error("Mortgage evidence event timestamp is invalid.");
-  return new Date(Math.max(proposedTime, latestRecordedAt + 1)).toISOString();
-}
-
 interface AcceptedMortgagePreview {
   readonly evidence: MortgageEvidenceVersion;
   readonly databaseGeneration: number;
@@ -1074,10 +1072,15 @@ function compareMortgageTerms(
   useSavedCurrencyForUnidentifiedSource: boolean
 ): MortgageTermComparison[] {
   if (target.kind !== "existing") return [];
-  const loan = database.listLoanRecords(householdId)
-    .find((candidate) => candidate.id === target.loanId);
+  const loan = [
+    ...database.listLoanRecords(householdId),
+    ...database.listSourceOnlyLoanRecords(householdId),
+  ].find((candidate) => candidate.id === target.loanId);
   if (loan === undefined) return [];
 
+  const manualTerms = projectMortgageManualTerms(
+    loan, "", database.listMortgageManualTermCorrections(householdId, loan.id), undefined
+  ).fields;
   const comparisons: MortgageTermComparison[] = [];
   for (const document of sourceDocuments) {
     const sourceCurrency = document.parsedDocument.identityEvidence.currencyCode;
@@ -1087,29 +1090,32 @@ function compareMortgageTerms(
       if (
         canCompareAmounts &&
         field.field === "originalPrincipalMinor" &&
-        field.amountMinor !== null
+        field.amountMinor !== null &&
+        manualTerms.originalPrincipalMinor.manualValue !== null
       ) {
         comparisons.push({
           field: field.field,
           sourceLabel: field.sourceLabel,
           sourceValueMinor: field.amountMinor,
-          savedValueMinor: loan.principalMinor,
+          savedValueMinor: manualTerms.originalPrincipalMinor.manualValue,
           currencyCode: loan.currencyCode,
-          status: field.amountMinor === loan.principalMinor ? "matches" : "differs",
+          status: field.amountMinor === manualTerms.originalPrincipalMinor.manualValue ? "matches" : "differs",
         });
       } else if (
-        field.field === "nominalAnnualRateBasisPoints" &&
+        (field.field === "nominalAnnualRateBasisPoints" ||
+          field.field === "effectiveAnnualRateBasisPoints") &&
         field.valueBasisPoints !== null
       ) {
-        comparisons.push({
-          field: field.field,
-          sourceLabel: field.sourceLabel,
-          sourceValueBasisPoints: field.valueBasisPoints,
-          savedValueBasisPoints: loan.annualInterestRateBasisPoints,
-          status: field.valueBasisPoints === loan.annualInterestRateBasisPoints
-            ? "matches"
-            : "differs",
-        });
+        const savedValue = manualTerms[field.field].manualValue;
+        if (savedValue !== null) {
+          comparisons.push({
+            field: field.field,
+            sourceLabel: field.sourceLabel,
+            sourceValueBasisPoints: field.valueBasisPoints,
+            savedValueBasisPoints: savedValue,
+            status: field.valueBasisPoints === savedValue ? "matches" : "differs",
+          });
+        }
       } else if (
         canCompareAmounts &&
         field.field === "remainingPrincipalMinor" &&
@@ -2135,7 +2141,7 @@ export function createMortgageBankImportService(
         versionId: versionInput.id,
         previousVersionId: lifecycleState.selectedVersionId,
         previousAcceptanceEventId: lifecycleState.activeAcceptanceEventId,
-        recordedAtIso: getNextLifecycleEventTimestamp(lifecycleHistory, importedAtIso),
+        recordedAtIso: nextLoanHistoryTimestamp(database, stored.householdId, loanId, importedAtIso),
         continuityDecision,
         acceptanceScope: {
           documentRoles: [...new Set(documentRoles)],
@@ -2314,10 +2320,6 @@ export function createMortgageBankImportService(
       undoPreviews.delete(previewId);
       throw new Error("Mortgage import context changed after undo preview.");
     }
-    const history = database.listMortgageEvidenceLifecycleEvents(
-      stored.preview.householdId,
-      stored.preview.loanId
-    );
     const event: MortgageEvidenceUndoEvent = {
       kind: "undo",
       id: createId(),
@@ -2326,7 +2328,9 @@ export function createMortgageBankImportService(
       targetAcceptanceEventId: stored.targetAcceptanceEventId,
       restoredVersionId: stored.preview.restoredVersionId,
       restoredAcceptanceEventId: stored.restoredAcceptanceEventId,
-      recordedAtIso: getNextLifecycleEventTimestamp(history, now().toISOString()),
+      recordedAtIso: nextLoanHistoryTimestamp(
+        database, stored.preview.householdId, stored.preview.loanId, now().toISOString()
+      ),
     };
 
     try {
@@ -2399,7 +2403,6 @@ export function createMortgageBankImportService(
       throw new Error("Mortgage period changed or is not eligible for explicit reconciliation.");
     }
 
-    const history = database.listMortgageEvidenceLifecycleEvents(householdId, input.loanId);
     const event: MortgageEvidencePeriodReconciliationEvent = {
       kind: "period-reconciled",
       id: createId(),
@@ -2408,7 +2411,7 @@ export function createMortgageBankImportService(
       sourceVersionId: input.sourceVersionId,
       schedulePeriodKey: input.schedulePeriodKey,
       changeRevision: input.changeRevision,
-      recordedAtIso: getNextLifecycleEventTimestamp(history, now().toISOString()),
+      recordedAtIso: nextLoanHistoryTimestamp(database, householdId, input.loanId, now().toISOString()),
     };
     return database.appendMortgageEvidencePeriodReconciliationEvent(
       event,
@@ -2517,6 +2520,77 @@ export function createMortgageBankImportService(
     });
   }
 
+  function getManualTerms(loanId: string): MortgageManualTerms {
+    const metadata = database.loadRuntimeMetadata();
+    if (metadata === null) throw new Error("Local household is not available.");
+    const householdId = metadata.household.id;
+    const loan = [
+      ...database.listLoanRecords(householdId),
+      ...database.listSourceOnlyLoanRecords(householdId),
+    ].find((candidate) => candidate.id === loanId);
+    const revision = database.getMortgageEvidenceRevision(loanId, householdId);
+    if (loan === undefined || revision === null) throw new Error(`Loan not found: ${loanId}`);
+    const history = database.listMortgageManualTermCorrections(householdId, loanId);
+    const selectedId = getMortgageEvidenceLifecycleState(
+      database.listMortgageEvidenceLifecycleEvents(householdId, loanId), loanId
+    ).selectedVersionId;
+    const activeVersion = database.listMortgageEvidenceVersions(householdId, loanId)
+      .find((version) => version.id === selectedId);
+    return projectMortgageManualTerms(loan, revision, history, activeVersion);
+  }
+
+  function saveManualTermCorrection(input: MortgageManualTermCorrectionInput): MortgageManualTerms {
+    if (!isMortgageManualTermField(input.field)) throw new Error("Mortgage term field is invalid.");
+    if (input.decision !== "manual" && input.decision !== "keep-manual" && input.decision !== "use-bank") {
+      throw new Error("Mortgage correction decision is invalid.");
+    }
+    const metadata = database.loadRuntimeMetadata();
+    if (metadata === null) throw new Error("Local household is not available.");
+    const current = getManualTerms(input.loanId);
+    if (current.revision !== input.expectedRevision) throw new Error("Mortgage terms changed after review.");
+    const field = current.fields[input.field];
+    let value: number;
+    let sourceVersionId: string | null;
+    if (input.decision === "manual") {
+      value = input.value;
+      sourceVersionId = null;
+    } else {
+      if (field.sourceVersionId !== input.sourceVersionId || field.sourceValue === null ||
+          (input.decision === "keep-manual" && field.manualValue === null)) {
+        throw new Error("Mortgage source changed after review.");
+      }
+      if (input.decision === "use-bank") {
+        value = field.sourceValue;
+      } else {
+        if (field.manualValue === null) throw new Error("No manual value is available to keep.");
+        value = field.manualValue;
+      }
+      sourceVersionId = input.sourceVersionId;
+    }
+    validateMortgageManualTermValue(input.field, value);
+    const correction: MortgageManualTermCorrection = {
+      id: createId(),
+      householdId: metadata.household.id,
+      loanId: input.loanId,
+      field: input.field,
+      value,
+      decision: input.decision,
+      sourceVersionId,
+      recordedAtIso: nextLoanHistoryTimestamp(
+        database, metadata.household.id, input.loanId, now().toISOString()
+      ),
+    };
+    database.appendMortgageManualTermCorrection(correction, input.expectedRevision, () => {
+      const verified = getManualTerms(input.loanId);
+      if (verified.revision !== input.expectedRevision ||
+          (input.decision !== "manual" &&
+            verified.fields[input.field].sourceVersionId !== input.sourceVersionId)) {
+        throw new Error("Mortgage terms changed after review.");
+      }
+    });
+    return getManualTerms(input.loanId);
+  }
+
   return {
     beginPreviewRequest,
     finishPreviewRequest,
@@ -2531,6 +2605,8 @@ export function createMortgageBankImportService(
     confirmUndo,
     cancelUndoPreview,
     listEvidenceSummaries,
+    getManualTerms,
+    saveManualTermCorrection,
     applyScheduleMapping,
     revalidatePreview,
   };

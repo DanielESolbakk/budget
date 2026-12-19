@@ -120,6 +120,7 @@ export function restoreBackupSnapshot(input: RestoreSnapshotInput): RestoreSnaps
     loanChangeEvents: snapshot.loanChangeEvents,
     mortgageEvidenceVersions: snapshot.mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents: snapshot.mortgageEvidenceLifecycleEvents,
+    mortgageManualTermCorrections: snapshot.mortgageManualTermCorrections,
     mortgageBankLayoutMappings: snapshot.mortgageBankLayoutMappings,
     mortgagePaymentDecisions: snapshot.mortgagePaymentDecisions,
     mortgagePaymentGroupReviews: snapshot.mortgagePaymentGroupReviews,

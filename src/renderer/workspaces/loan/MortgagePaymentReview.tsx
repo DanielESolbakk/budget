@@ -552,7 +552,7 @@ export function MortgagePaymentReview({
             </section>
           )}
           {preview.cashEvents.length > 0 && (
-            <section aria-label="Mortgage obligations review">
+            <section className="mortgage-cash-events" aria-label="Mortgage obligations review">
               <h6>Mortgage obligations</h6>
               <p className="field-help">
                 Scheduled amounts are separate from recorded transactions. A missing link does not establish arrears.

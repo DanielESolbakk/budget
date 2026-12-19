@@ -13,7 +13,7 @@ import type {
   LoanRecordInput,
   LoanWithBalances,
   PropertyRecord,
-  SourceOnlyLoanRecord
+  SourceOnlyLoanWithBalances
 } from "../../../domain/types.js";
 import type { MortgageEvidenceAcceptanceSummary } from "../../../shared/mortgageBankEvidence.js";
 import { isCurrencyCode } from "../../../domain/types.js";
@@ -23,7 +23,8 @@ import { errorMessage } from "../registryErrorMessage.js";
 import { LoanCreateForm } from "./LoanCreateForm.js";
 import { LoanChangeHistoryPanel } from "./LoanChangeHistoryPanel.js";
 import { LoanMortgageImportPanel } from "./LoanMortgageImportPanel.js";
-import { type BalanceDraft, type BalanceFieldErrors, type FocusableFieldRefs, type LoanDraft, type LoanFieldErrors, type LoanRegistrySectionProps, BALANCE_FIELD_ORDER, EMPTY_BALANCE_DRAFT, EMPTY_LOAN_DRAFT, LOAN_DRAFT_VALIDATION_FIELDS, LOAN_FIELD_ORDER, PAYMENT_FREQUENCY_LABELS, amountFormatter, describedBy, formatAmount, formatTerm, parseTermMonths, validationError } from "./loanFormState.js";
+import { LoanManualTerms } from "./LoanManualTerms.js";
+import { type BalanceDraft, type BalanceFieldErrors, type FocusableFieldRefs, type LoanDraft, type LoanFieldErrors, type LoanRegistrySectionProps, BALANCE_FIELD_ORDER, EMPTY_BALANCE_DRAFT, EMPTY_LOAN_DRAFT, LOAN_DRAFT_VALIDATION_FIELDS, LOAN_FIELD_ORDER, PAYMENT_FREQUENCY_LABELS, describedBy, formatAmount, formatTerm, parseTermMonths, validationError } from "./loanFormState.js";
 import { LoanHistory } from "./LoanHistory.js";
 
 function mortgageTermDifferenceSummary(
@@ -55,13 +56,12 @@ export function LoanRegistrySection({
   onMortgageReviewRequestHandled,
 }: LoanRegistrySectionProps): React.JSX.Element {
   const [loans, setLoans] = React.useState<LoanWithBalances[]>([]);
-  const [sourceOnlyLoans, setSourceOnlyLoans] = React.useState<SourceOnlyLoanRecord[]>([]);
+  const [sourceOnlyLoans, setSourceOnlyLoans] = React.useState<SourceOnlyLoanWithBalances[]>([]);
   const [mortgageEvidenceSummaries, setMortgageEvidenceSummaries] = React.useState<
     MortgageEvidenceAcceptanceSummary[]
   >([]);
   const [properties, setProperties] = React.useState<PropertyRecord[]>([]);
   const [selectedLoanId, setSelectedLoanId] = React.useState<string | null>(null);
-  const [isCompactLoanDetailOpen, setIsCompactLoanDetailOpen] = React.useState(false);
   const [loanDraft, setLoanDraft] = React.useState<LoanDraft>(EMPTY_LOAN_DRAFT);
   const [shareFormStates, setShareFormStates] = useHouseholdShareFormStates();
   const [balanceDrafts, setBalanceDrafts] = React.useState<Record<string, BalanceDraft>>({});
@@ -80,10 +80,8 @@ export function LoanRegistrySection({
   const balanceFieldRefs = React.useRef<
     Record<string, FocusableFieldRefs<LoanBalanceValidationField>>
   >({});
-  const loanNavigationButtonRefs = React.useRef<Record<string, HTMLButtonElement | null>>({});
   const loanRecordRefs = React.useRef<Record<string, HTMLElement | null>>({});
   const focusSelectedLoanIdRef = React.useRef<string | null>(null);
-  const restoreLoanNavigationFocusIdRef = React.useRef<string | null>(null);
   const processedMortgageReviewRequestIdRef = React.useRef<number | null>(null);
   const addLoanButtonRef = React.useRef<HTMLButtonElement | null>(null);
   const restoreAddLoanFocusRef = React.useRef(false);
@@ -103,15 +101,7 @@ export function LoanRegistrySection({
     focusSelectedLoanIdRef.current = null;
     loanRecord.scrollIntoView({ block: "start" });
     loanRecord.focus();
-  }, [isLoanFormOpen, loans, selectedLoanId]);
-
-  React.useLayoutEffect(() => {
-    if (isCompactLoanDetailOpen) return;
-    const loanId = restoreLoanNavigationFocusIdRef.current;
-    if (loanId === null) return;
-    restoreLoanNavigationFocusIdRef.current = null;
-    loanNavigationButtonRefs.current[loanId]?.focus();
-  }, [isCompactLoanDetailOpen]);
+  }, [isLoanFormOpen, loans, selectedLoanId, sourceOnlyLoans]);
 
   React.useEffect(() => {
     if (!isActive || isLoading || requestedMortgageReview === null ||
@@ -124,8 +114,8 @@ export function LoanRegistrySection({
       onMortgageReviewRequestHandled(requestedMortgageReview.requestId);
       return;
     }
+    focusSelectedLoanIdRef.current = requestedMortgageReview.loanId;
     setSelectedLoanId(requestedMortgageReview.loanId);
-    setIsCompactLoanDetailOpen(true);
   }, [
     isActive,
     isLoading,
@@ -153,9 +143,9 @@ export function LoanRegistrySection({
         setProperties(loadedProperties);
         setMortgageEvidenceSummaries(loadedEvidence);
         setSelectedLoanId((selectedId) => (
-          selectedId !== null && loadedLoans.some((loan) => loan.id === selectedId)
+          selectedId !== null && [...loadedLoans, ...loadedSourceOnlyLoans].some((loan) => loan.id === selectedId)
             ? selectedId
-            : loadedLoans[0]?.id ?? null
+            : loadedLoans[0]?.id ?? loadedSourceOnlyLoans[0]?.id ?? null
         ));
       })
       .catch((loadFailure: unknown) => {
@@ -225,12 +215,6 @@ export function LoanRegistrySection({
   function selectLoan(loanId: string): void {
     focusSelectedLoanIdRef.current = loanId;
     setSelectedLoanId(loanId);
-    setIsCompactLoanDetailOpen(true);
-  }
-
-  function showLoanList(loanId: string): void {
-    restoreLoanNavigationFocusIdRef.current = loanId;
-    setIsCompactLoanDetailOpen(false);
   }
 
   function onMortgageEvidenceAccepted(
@@ -249,7 +233,10 @@ export function LoanRegistrySection({
     if (!createdSourceOnly) return;
     setLoanStatus(`Mortgage evidence version ${summary.versionNumber} saved.`);
     void window.budgetApi.loanRegistry.listSourceOnly()
-      .then(setSourceOnlyLoans)
+      .then((loadedLoans) => {
+        setSourceOnlyLoans(loadedLoans);
+        setSelectedLoanId(summary.loanId);
+      })
       .catch((refreshFailure: unknown) => {
         setLoadError(errorMessage(refreshFailure, "Unable to refresh source-only loan records."));
       });
@@ -382,7 +369,7 @@ export function LoanRegistrySection({
 
   async function addBalance(
     event: React.FormEvent<HTMLFormElement>,
-    loan: LoanWithBalances
+    loan: LoanWithBalances | SourceOnlyLoanWithBalances
   ): Promise<void> {
     event.preventDefault();
     if (isSaving || isLoading || loadError !== null) return;
@@ -502,7 +489,8 @@ export function LoanRegistrySection({
   const loanErrorCount = LOAN_FIELD_ORDER.filter((field) => loanFieldErrors[field] !== undefined).length;
   const loanErrorSummary = `Fix ${loanErrorCount} highlighted ${loanErrorCount === 1 ? "field" : "fields"
     } before adding the loan.`;
-  const activeLoanId = selectedLoanId ?? loans[0]?.id ?? null;
+  const activeLoanId = selectedLoanId ?? loans[0]?.id ?? sourceOnlyLoans[0]?.id ?? null;
+  const availableLoans = [...loans, ...sourceOnlyLoans];
 
   const isRegistryEmpty = !isLoading && loadError === null &&
     loans.length === 0 && sourceOnlyLoans.length === 0 && !isLoanFormOpen;
@@ -563,47 +551,31 @@ export function LoanRegistrySection({
       {loadError !== null && <p className="property-registry-message" role="alert">{loadError}</p>}
       {isLoading && loans.length === 0 && sourceOnlyLoans.length === 0 ? (
         <p className="property-registry-empty" role="status">Loading loan records...</p>
-      ) : loans.length === 0 ? null : (
+      ) : availableLoans.length === 0 ? null : (
         <>
           {isLoading && (
             <p className="property-registry-empty" role="status">Refreshing loan records...</p>
           )}
+          <h3 className="loan-records-heading">Loan records</h3>
+          {availableLoans.length > 1 && (
+            <label className="loan-switcher">
+              <span>Switch loan</span>
+              <select
+                value={activeLoanId ?? ""}
+                onChange={(event) => setSelectedLoanId(event.currentTarget.value)}
+              >
+                {availableLoans.map((loan) => (
+                  <option key={loan.id} value={loan.id}>{loan.label}</option>
+                ))}
+              </select>
+            </label>
+          )}
           <div
-            className={`loan-workspace-grid${isCompactLoanDetailOpen
-              ? " is-compact-detail-open"
-              : ""}`}
+            className="loan-workspace-grid is-single-loan"
             aria-busy={isLoading}
           >
-            <nav className="loan-record-navigation" aria-label="Loan records">
-            {loans.map((loan) => {
-              const latestBalance = loan.balances.reduce<
-                LoanWithBalances["balances"][number] | undefined
-              >((latest, balance) => (
-                latest === undefined || balance.recordedAtIso > latest.recordedAtIso
-                  ? balance
-                  : latest
-              ), undefined);
-              return (
-                <button
-                  key={loan.id}
-                  ref={(element) => { loanNavigationButtonRefs.current[loan.id] = element; }}
-                  type="button"
-                  aria-label={`Select loan ${loan.label}`}
-                  aria-current={loan.id === activeLoanId ? "page" : undefined}
-                  onClick={() => selectLoan(loan.id)}
-                >
-                  <span>{loan.label}</span>
-                  <small>
-                    {latestBalance === undefined
-                      ? "No balance recorded"
-                      : `Last recorded: ${formatAmount(latestBalance.amountMinor, latestBalance.currencyCode)}`}
-                  </small>
-                </button>
-              );
-            })}
-          </nav>
           <div className="loan-record-detail">
-            {loans.filter((loan) => loan.id === activeLoanId).map((loan) => {
+            {availableLoans.map((loan) => {
               const balanceDraft = balanceDrafts[loan.id] ?? EMPTY_BALANCE_DRAFT;
               const balanceError = balanceErrors[loan.id] ?? {};
               const balanceFormError = balanceFormErrors[loan.id];
@@ -628,20 +600,13 @@ export function LoanRegistrySection({
                   id={`loan-record-${loan.id}`}
                   aria-label={`Loan ${loan.label}`}
                   key={loan.id}
+                  hidden={loan.id !== activeLoanId}
                   ref={(element) => { loanRecordRefs.current[loan.id] = element; }}
                   tabIndex={-1}
                 >
-                  {isCompactLoanDetailOpen && (
-                    <button
-                      className="loan-detail-back"
-                      onClick={() => showLoanList(loan.id)}
-                      type="button"
-                    >
-                      Back to loans
-                    </button>
-                  )}
                   <div className="loan-record-heading">
                     <h4>{loan.label}</h4>
+                    {"recordStatus" in loan && <span>Incomplete</span>}
                     <span>
                       {latestRecordedBalance === undefined
                         ? "No balance recorded."
@@ -660,7 +625,9 @@ export function LoanRegistrySection({
                             const invalidatedSummary = mortgageInvalidatedPeriodSummary(version);
                             return (
                               <li key={version.id}>
-                                Version {version.versionNumber} · {version.documentRoles.join(" + ")}
+                                {"recordStatus" in loan ? "Evidence version" : "Version"}{" "}
+                                {version.versionNumber} · {version.documentRoles.join(" + ")}
+                                {version.isActive ? " · Currently selected evidence" : ""}
                                 {" · "}
                                 {version.sourceAsOfDateIso ?? "Source date not identified"}
                                 {" · imported "}
@@ -674,47 +641,15 @@ export function LoanRegistrySection({
                                   : ` · schedule checks ${version.scheduleValidationStatus}`}
                                 {differenceSummary === null ? "" : ` · ${differenceSummary}`}
                                 {invalidatedSummary === null ? "" : ` · ${invalidatedSummary}`}
+                                {version.isActive && differenceSummary !== null && (
+                                  <>{" · "}<a href={`#manual-terms-${loan.id}`}>Review manual terms</a></>
+                                )}
                               </li>
                             );
                           })}
                       </ul>
                     </details>
                   )}
-                  <LoanMortgageImportPanel
-                    loanId={loan.id}
-                    loanLabel={loan.label}
-                    loanCurrencyCode={loan.currencyCode}
-                    openPaymentReviewRequestId={requestedMortgageReview?.loanId === loan.id
-                      ? requestedMortgageReview.requestId
-                      : null}
-                    onPaymentReviewRequestHandled={onMortgageReviewRequestHandled}
-                    relatedLoans={[...loans, ...sourceOnlyLoans]}
-                    properties={properties}
-                    evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
-                      summary.loanId === loan.id
-                    )}
-                    actualBalanceCount={loan.balances.length}
-                    onAccepted={onMortgageEvidenceAccepted}
-                    onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
-                    onMortgageDataChanged={onMortgageDataChanged}
-                  />
-                  <HouseholdShareForm
-                    recordId={loan.id}
-                    formStates={shareFormStates}
-                    setFormStates={setShareFormStates}
-                    label="Household loan responsibility share (%)"
-                    buttonLabel="Save responsibility share"
-                    successMessage="Responsibility share saved."
-                    value={loan.responsibilityShareBasisPoints ?? DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS}
-                    onSave={async (responsibilityShareBasisPoints) => {
-                      await window.budgetApi.loanRegistry.updateResponsibilityShare({
-                        loanId: loan.id, responsibilityShareBasisPoints,
-                      });
-                      setLoans((current) => current.map((record) => record.id === loan.id
-                        ? { ...record, responsibilityShareBasisPoints }
-                        : record));
-                    }}
-                  />
                   <details className="loan-record-details">
                     <summary>
                       <span className="loan-details-summary-content">
@@ -726,14 +661,13 @@ export function LoanRegistrySection({
                       </span>
                     </summary>
                     <dl className="loan-terms">
-                      <div>
-                        <dt>Principal</dt>
-                        <dd>{formatAmount(loan.principalMinor, loan.currencyCode)}</dd>
-                      </div>
-                      <div>
-                        <dt>Annual interest rate</dt>
-                        <dd>{amountFormatter.format(loan.annualInterestRateBasisPoints / 100)}%</dd>
-                      </div>
+                      {"recordStatus" in loan ? (
+                        <div>
+                          <dt>Currency</dt>
+                          <dd>{loan.currencyCode}</dd>
+                        </div>
+                      ) : (
+                        <>
                       <div>
                         <dt>Term</dt>
                         <dd>{formatTerm(loan.termMonths)}</dd>
@@ -746,6 +680,8 @@ export function LoanRegistrySection({
                           {PAYMENT_FREQUENCY_LABELS[loan.paymentFrequency].toLowerCase()}
                         </dd>
                       </div>
+                        </>
+                      )}
                       <div>
                         <dt>Property</dt>
                         <dd>
@@ -768,6 +704,55 @@ export function LoanRegistrySection({
                       loan={loan}
                     />
                   </details>
+                  <LoanManualTerms
+                    loanId={loan.id}
+                    currencyCode={loan.currencyCode}
+                    isActive={isActive && loan.id === activeLoanId}
+                    refreshKey={`${refreshRevision}:${revision}:${mortgageEvidenceSummaries.find((item) =>
+                      item.loanId === loan.id && item.isActive)?.id ?? ""}`}
+                    evidence={mortgageEvidenceSummaries.filter((item) => item.loanId === loan.id)}
+                    onSaved={onMortgageDataChanged}
+                  />
+                  {"recordStatus" in loan && (
+                    <p>{loan.balances.length === 0
+                      ? "No actual balance or complete loan terms are recorded."
+                      : "Complete loan terms are not recorded."}</p>
+                  )}
+                  <LoanMortgageImportPanel
+                    loanId={loan.id}
+                    loanLabel={loan.label}
+                    loanCurrencyCode={loan.currencyCode}
+                    openPaymentReviewRequestId={requestedMortgageReview?.loanId === loan.id
+                      ? requestedMortgageReview.requestId
+                      : null}
+                    onPaymentReviewRequestHandled={onMortgageReviewRequestHandled}
+                    relatedLoans={[...loans, ...sourceOnlyLoans]}
+                    properties={properties}
+                    evidenceSummaries={mortgageEvidenceSummaries.filter((summary) =>
+                      summary.loanId === loan.id
+                    )}
+                    actualBalanceCount={loan.balances.length}
+                    onAccepted={onMortgageEvidenceAccepted}
+                    onEvidenceSummariesChanged={onMortgageEvidenceSummariesChanged}
+                    onMortgageDataChanged={onMortgageDataChanged}
+                  />
+                  {!("recordStatus" in loan) && <HouseholdShareForm
+                    recordId={loan.id}
+                    formStates={shareFormStates}
+                    setFormStates={setShareFormStates}
+                    label="Household loan responsibility share (%)"
+                    buttonLabel="Save responsibility share"
+                    successMessage="Responsibility share saved."
+                    value={loan.responsibilityShareBasisPoints ?? DEFAULT_HOUSEHOLD_SHARE_BASIS_POINTS}
+                    onSave={async (responsibilityShareBasisPoints) => {
+                      await window.budgetApi.loanRegistry.updateResponsibilityShare({
+                        loanId: loan.id, responsibilityShareBasisPoints,
+                      });
+                      setLoans((current) => current.map((record) => record.id === loan.id
+                        ? { ...record, responsibilityShareBasisPoints }
+                        : record));
+                    }}
+                  />}
                   <LoanChangeHistoryPanel
                     loanId={loan.id}
                     loanLabel={loan.label}
@@ -775,7 +760,7 @@ export function LoanRegistrySection({
                     relatedLoans={[...loans, ...sourceOnlyLoans]}
                     onChangeSaved={refreshMortgageEvidenceSummaries}
                   />
-                  <p id="loan-balance-history-guidance" className="loan-balance-history-guidance">
+                  <p id={`loan-balance-history-guidance-${loan.id}`} className="loan-balance-history-guidance">
                     Each entry stays in history. Add another recorded balance to capture a new amount
                     and effective date. Recorded at shows when it was entered.
                   </p>
@@ -793,7 +778,7 @@ export function LoanRegistrySection({
                         aria-invalid={balanceError.effectiveDateIso !== undefined ? true : undefined}
                         aria-describedby={describedBy(
                           `loan-balance-date-hint-${loan.id}`,
-                          "loan-balance-history-guidance",
+                          `loan-balance-history-guidance-${loan.id}`,
                           balanceError.effectiveDateIso === undefined
                             ? undefined
                             : `${balanceErrorId}-effectiveDateIso`
@@ -833,7 +818,7 @@ export function LoanRegistrySection({
                         aria-invalid={balanceError.amountMinor !== undefined ? true : undefined}
                         aria-describedby={describedBy(
                           `loan-balance-amount-hint-${loan.id}`,
-                          "loan-balance-history-guidance",
+                          `loan-balance-history-guidance-${loan.id}`,
                           balanceError.amountMinor === undefined
                             ? undefined
                             : `${balanceErrorId}-amountMinor`

@@ -43,6 +43,7 @@ import {
   validateMortgageEvidenceVersions,
   validateMortgageEvidenceLifecycleEvents,
   validateMortgageBankLayoutMappings,
+  validateMortgageManualTermCorrections,
   validateLoanBalanceSnapshots,
   validateLoanChangeEvents,
   validateRecurringCommitments,
@@ -127,17 +128,19 @@ const snapshotCapabilities = {
   "28": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
-    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "categories"], requiresHouseholdShares: true },
+    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgageManualTermCorrections",
+    "categories"], requiresHouseholdShares: true },
   "29": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
-    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgagePaymentScopes", "categories"],
+    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgageManualTermCorrections",
+    "mortgagePaymentScopes", "categories"],
     requiresHouseholdShares: true },
   [SNAPSHOT_VERSION]: { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
-    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgagePaymentScopes",
-    "mortgagePaymentGroupReviews", "categories"], requiresHouseholdShares: true },
+    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgageManualTermCorrections",
+    "mortgagePaymentScopes", "mortgagePaymentGroupReviews", "categories"], requiresHouseholdShares: true },
 };
 
 function validateMortgagePaymentDecisions(
@@ -257,7 +260,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   const metadata = value.metadata;
   if (!isSupportedSnapshotVersion(metadata.version)) {
     throw new Error(
-      `Unsupported snapshot version: ${String(metadata.version ?? "unknown")}. Expected: ${SNAPSHOT_VERSION}`
+      `Unsupported snapshot version: ${String(metadata.version ?? "unknown")}. Supported: 27, ${SNAPSHOT_VERSION}`
     );
   }
   const capabilities = snapshotCapabilities[metadata.version];
@@ -346,6 +349,9 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   const mortgageEvidenceLifecycleEvents = value.mortgageEvidenceLifecycleEvents === undefined
     ? []
     : value.mortgageEvidenceLifecycleEvents;
+  const mortgageManualTermCorrections = value.mortgageManualTermCorrections === undefined
+    ? []
+    : value.mortgageManualTermCorrections;
   const mortgageBankLayoutMappings = value.mortgageBankLayoutMappings === undefined
     ? []
     : value.mortgageBankLayoutMappings;
@@ -384,6 +390,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     !Array.isArray(sourceOnlyLoanRecords) ||
     !Array.isArray(mortgageEvidenceVersions) ||
     !Array.isArray(mortgageEvidenceLifecycleEvents) ||
+    !Array.isArray(mortgageManualTermCorrections) ||
     !Array.isArray(mortgageBankLayoutMappings) ||
     !Array.isArray(mortgagePaymentDecisionValues) ||
     !Array.isArray(mortgagePaymentGroupReviewValues) ||
@@ -477,6 +484,14 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     new Set([...loanRecords, ...sourceOnlyLoanRecords].map((loan) => loan.id)),
     snapshotPath
   );
+  if (metadata.version !== SNAPSHOT_VERSION && mortgageEvidenceVersions.some((version) =>
+    version.termComparisons.some((comparison) => comparison.field === "effectiveAnnualRateBasisPoints")
+  )) {
+    throw new Error(`Invalid snapshot mortgage evidence versions: ${snapshotPath}`);
+  }
+  if (metadata.version !== SNAPSHOT_VERSION && mortgageManualTermCorrections.length > 0) {
+    throw new Error(`Invalid snapshot mortgage manual term corrections: ${snapshotPath}`);
+  }
   const mortgagePaymentDecisions = validateMortgagePaymentDecisions(
     mortgagePaymentDecisionValues,
     value.household.id,
@@ -515,16 +530,29 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     metadata.version === "29" ||
       metadata.version === SNAPSHOT_VERSION
   );
+  validateMortgageManualTermCorrections(
+    mortgageManualTermCorrections,
+    value.household.id,
+    [...loanRecords, ...sourceOnlyLoanRecords],
+    mortgageEvidenceVersions,
+    mortgageEvidenceLifecycleEvents,
+    snapshotPath
+  );
   validateMortgageBankLayoutMappings(
     mortgageBankLayoutMappings,
     value.household.id,
     snapshotPath
   );
-  validateLoanBalanceSnapshots(loanBalanceSnapshots, loanRecords, snapshotPath);
+  validateLoanBalanceSnapshots(
+    loanBalanceSnapshots,
+    metadata.version === SNAPSHOT_VERSION ? [...loanRecords, ...sourceOnlyLoanRecords] : loanRecords,
+    snapshotPath
+  );
   validateLoanChangeEvents(
     loanChangeEvents,
     value.household.id,
-    new Set((metadata.version === "23" || metadata.version === "24" || metadata.version === "25" || metadata.version === "27" || metadata.version === "28" || metadata.version === "29" ||
+    new Set((metadata.version === "23" || metadata.version === "24" || metadata.version === "25" ||
+      metadata.version === "27" || metadata.version === "28" || metadata.version === "29" ||
       metadata.version === SNAPSHOT_VERSION
       ? [...loanRecords, ...sourceOnlyLoanRecords]
       : loanRecords).map((loan) => loan.id)),
@@ -612,6 +640,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     loanChangeEvents,
     mortgageEvidenceVersions,
     mortgageEvidenceLifecycleEvents,
+    mortgageManualTermCorrections,
     mortgageBankLayoutMappings,
     mortgagePaymentDecisions,
     mortgagePaymentGroupReviews,

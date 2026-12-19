@@ -259,6 +259,17 @@ export function ensureSchema(
     CREATE INDEX IF NOT EXISTS loan_balances_by_loan_date
       ON loan_balance_snapshots (loan_id, effective_date_iso, recorded_at_iso, id);
 
+    CREATE TABLE IF NOT EXISTS mortgage_manual_term_corrections (
+      id TEXT PRIMARY KEY,
+      household_id TEXT NOT NULL,
+      loan_id TEXT NOT NULL,
+      recorded_at_iso TEXT NOT NULL,
+      correction_json TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS mortgage_manual_terms_by_loan
+      ON mortgage_manual_term_corrections (household_id, loan_id, recorded_at_iso, id);
+
     CREATE TABLE IF NOT EXISTS mortgage_evidence_versions (
       id TEXT PRIMARY KEY,
       loan_id TEXT NOT NULL,

@@ -89,7 +89,7 @@ import type {
   SameMerchantPropagationPreview,
   SameMerchantPropagationPreviewRequest,
   SameMerchantPropagationOperation,
-  SourceOnlyLoanRecord,
+  SourceOnlyLoanWithBalances,
   Transaction,
   TransactionCategoryAllocation,
 } from "../domain/types.js";
@@ -110,6 +110,8 @@ import type {
   MortgageBankImportPreview,
   MortgageEvidenceContinuityDecision,
   MortgageEvidenceAcceptanceSummary,
+  MortgageManualTermCorrectionInput,
+  MortgageManualTerms,
   MortgageEvidencePeriodReconciliationEvent,
   MortgageEvidencePeriodReconciliationRequest,
   MortgageEvidenceUndoEvent,
@@ -196,6 +198,8 @@ export interface FileDialogApi {
 }
 
 export interface MortgageImportApi {
+  getManualTerms: (loanId: string) => Promise<MortgageManualTerms>;
+  saveManualTermCorrection: (input: MortgageManualTermCorrectionInput) => Promise<MortgageManualTerms>;
   previewFiles: (input: {
     target: MortgageImportPreviewTarget;
     requestId: string;
@@ -384,7 +388,7 @@ export interface HoldingRegistryApi {
 
 export interface LoanRegistryApi {
   list: () => Promise<LoanWithBalances[]>;
-  listSourceOnly: () => Promise<SourceOnlyLoanRecord[]>;
+  listSourceOnly: () => Promise<SourceOnlyLoanWithBalances[]>;
   create: (input: LoanRecordInput) => Promise<LoanRecord>;
   updateResponsibilityShare: (input: LoanResponsibilityShareUpdateInput) => Promise<LoanRecord>;
   appendBalance: (input: LoanBalanceInput) => Promise<LoanBalanceSnapshot>;
@@ -567,6 +571,8 @@ const budgetApi: BudgetApi = {
     },
   },
   mortgageImport: {
+    getManualTerms: (loanId) => ipcRenderer.invoke("mortgageImport:getManualTerms", loanId),
+    saveManualTermCorrection: (input) => ipcRenderer.invoke("mortgageImport:saveManualTermCorrection", input),
     previewFiles: (input) =>
       ipcRenderer.invoke("mortgageImport:previewFiles", input),
     assignTarget: (input) =>
@@ -714,7 +720,7 @@ const budgetApi: BudgetApi = {
   loanRegistry: {
     list: (): Promise<LoanWithBalances[]> =>
       ipcRenderer.invoke("loanRegistry:list"),
-    listSourceOnly: (): Promise<SourceOnlyLoanRecord[]> =>
+    listSourceOnly: (): Promise<SourceOnlyLoanWithBalances[]> =>
       ipcRenderer.invoke("loanRegistry:listSourceOnly"),
     create: (input: LoanRecordInput): Promise<LoanRecord> =>
       ipcRenderer.invoke("loanRegistry:create", input),

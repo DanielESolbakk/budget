@@ -97,10 +97,14 @@ for (const share of [
       await expect(form.getByRole("button")).toHaveText("Saving...");
       await expect(field).not.toBeEditable();
       await expect(field).toBeFocused();
-      const otherRecord = share.kind === "property" ? "Select property Cabin" : "Select loan Other loan";
-      const originalRecord = share.kind === "property" ? "Select property Home" : "Select loan Mortgage";
-      await window.getByRole("button", { name: otherRecord, exact: true }).click();
-      await window.getByRole("button", { name: originalRecord, exact: true }).click();
+      if (share.kind === "property") {
+        await window.getByRole("button", { name: "Select property Cabin", exact: true }).click();
+        await window.getByRole("button", { name: "Select property Home", exact: true }).click();
+      } else {
+        const switchLoan = window.getByRole("combobox", { name: "Switch loan", exact: true });
+        await switchLoan.selectOption({ label: "Other loan" });
+        await switchLoan.selectOption({ label: "Mortgage" });
+      }
       await expect(field).not.toBeEditable();
       await expect(form).toHaveAttribute("aria-busy", "true");
     } finally {

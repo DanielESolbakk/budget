@@ -34,6 +34,7 @@ import type {
   MortgageEvidenceLifecycleEvent,
   MortgageEvidenceVersion,
   MortgageBankLayoutMapping,
+  MortgageManualTermCorrection,
 } from "../../shared/mortgageBankEvidence.js";
 
 /** Snapshot format version – increment when the serialized recovery contract changes. */
@@ -105,6 +106,7 @@ export interface BackupSnapshot {
   loanChangeEvents: LoanChangeHistoryEntry[];
   mortgageEvidenceVersions: MortgageEvidenceVersion[];
   mortgageEvidenceLifecycleEvents: MortgageEvidenceLifecycleEvent[];
+  mortgageManualTermCorrections: MortgageManualTermCorrection[];
   mortgageBankLayoutMappings: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions: MortgagePaymentDecision[];
   mortgagePaymentGroupReviews: MortgagePaymentGroupReviewRecord[];
@@ -145,6 +147,7 @@ export interface LedgerSnapshotData {
   loanChangeEvents?: LoanChangeHistoryEntry[];
   mortgageEvidenceVersions?: MortgageEvidenceVersion[];
   mortgageEvidenceLifecycleEvents?: MortgageEvidenceLifecycleEvent[];
+  mortgageManualTermCorrections?: MortgageManualTermCorrection[];
   mortgageBankLayoutMappings?: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions?: MortgagePaymentDecision[];
   mortgagePaymentGroupReviews?: MortgagePaymentGroupReviewRecord[];
@@ -238,6 +241,7 @@ export interface RestoreSnapshotOutput {
   loanChangeEvents: LoanChangeHistoryEntry[];
   mortgageEvidenceVersions: MortgageEvidenceVersion[];
   mortgageEvidenceLifecycleEvents: MortgageEvidenceLifecycleEvent[];
+  mortgageManualTermCorrections: MortgageManualTermCorrection[];
   mortgageBankLayoutMappings: MortgageBankLayoutMapping[];
   mortgagePaymentDecisions: MortgagePaymentDecision[];
   mortgagePaymentGroupReviews: MortgagePaymentGroupReviewRecord[];

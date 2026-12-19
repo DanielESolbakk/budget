@@ -285,6 +285,10 @@ export interface LoanWithBalances extends LoanRecord {
   balances: LoanBalanceSnapshot[];
 }
 
+export interface SourceOnlyLoanWithBalances extends SourceOnlyLoanRecord {
+  balances: LoanBalanceSnapshot[];
+}
+
 /** Supported ISO 4217 currency code used by an account. */
 export type CurrencyCode = string;
 

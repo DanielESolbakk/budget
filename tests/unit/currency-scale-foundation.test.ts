@@ -36,7 +36,7 @@ describe("currency-scale snapshot boundary", () => {
     });
 
     expect(snapshot.metadata.version).toBe("30");
-    expect(validateBackupSnapshot(snapshot, "synthetic-v28.json")).toMatchObject({
+    expect(validateBackupSnapshot(snapshot, "synthetic-v30.json")).toMatchObject({
       metadata: { version: "30" },
     });
     const previousSnapshot = {

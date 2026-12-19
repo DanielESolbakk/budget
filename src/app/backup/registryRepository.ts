@@ -49,6 +49,7 @@ import type {
   MortgageEvidenceUndoEvent,
   MortgageEvidenceVersionInput,
   MortgageBankLayoutMapping,
+  MortgageManualTermCorrection,
 } from "../../shared/mortgageBankEvidence.js";
 import {
   areMortgageEvidenceContinuityDecisionsEquivalent,
@@ -84,6 +85,8 @@ type RegistryRepository = Pick<LocalLedgerDatabase,
   | "appendLoanChangeEvent"
   | "listLoanChangeEvents"
   | "getMortgageEvidenceRevision"
+  | "listMortgageManualTermCorrections"
+  | "appendMortgageManualTermCorrection"
   | "appendMortgageEvidenceVersion"
   | "listMortgageEvidenceLifecycleEvents"
   | "appendMortgageEvidencePeriodReconciliationEvent"
@@ -114,6 +117,7 @@ export function createRegistryRepository(
         kind: "complete",
         loan,
         balances: listLoanBalanceSnapshots(loanId),
+        manualTerms: listMortgageManualTermCorrections(householdId, loanId),
         changes: listLoanChangeEvents(householdId, loanId),
         lifecycle: listMortgageEvidenceLifecycleEvents(householdId),
         paymentDecisions,
@@ -127,11 +131,51 @@ export function createRegistryRepository(
     return createHash("sha256").update(JSON.stringify({
       kind: "source-only",
       loan: sourceOnlyLoan,
+      balances: listLoanBalanceSnapshots(loanId),
+      manualTerms: listMortgageManualTermCorrections(householdId, loanId),
       changes: listLoanChangeEvents(householdId, loanId),
       lifecycle: listMortgageEvidenceLifecycleEvents(householdId),
       paymentDecisions,
       linkedTransactions,
     })).digest("hex");
+  }
+
+  function listMortgageManualTermCorrections(
+    householdId: string, loanId?: string
+  ): MortgageManualTermCorrection[] {
+    const query = loanId === undefined
+      ? "SELECT correction_json FROM mortgage_manual_term_corrections WHERE household_id = ? ORDER BY recorded_at_iso, id"
+      : "SELECT correction_json FROM mortgage_manual_term_corrections WHERE household_id = ? AND loan_id = ? ORDER BY recorded_at_iso, id";
+    const rows = loanId === undefined
+      ? db.prepare(query).all(householdId)
+      : db.prepare(query).all(householdId, loanId);
+    return rows.map((row) =>
+      JSON.parse((row as { correction_json: string }).correction_json) as MortgageManualTermCorrection
+    );
+  }
+
+  function appendMortgageManualTermCorrection(
+    correction: MortgageManualTermCorrection,
+    expectedLoanRevision: string,
+    validateCurrent: () => void
+  ): void {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      if (getMortgageEvidenceRevision(correction.loanId, correction.householdId) !== expectedLoanRevision) {
+        throw new Error("Mortgage terms changed after review.");
+      }
+      validateCurrent();
+      db.prepare(`
+        INSERT INTO mortgage_manual_term_corrections
+          (id, household_id, loan_id, recorded_at_iso, correction_json)
+        VALUES (?, ?, ?, ?, ?)
+      `).run(correction.id, correction.householdId, correction.loanId,
+        correction.recordedAtIso, JSON.stringify(correction));
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   }
 
   function listMortgageEvidenceVersions(
@@ -1058,7 +1102,11 @@ export function createRegistryRepository(
       SELECT currency_code
       FROM loan_records
       WHERE id = ?
-    `).get(balance.loanId) as { currency_code: string } | undefined;
+      UNION ALL
+      SELECT currency_code
+      FROM source_only_loan_records
+      WHERE id = ?
+    `).get(balance.loanId, balance.loanId) as { currency_code: string } | undefined;
     if (loan === undefined) {
       throw new Error(`Loan not found for balance snapshot: ${balance.loanId}`);
     }
@@ -1193,6 +1241,8 @@ export function createRegistryRepository(
     appendLoanChangeEvent,
     listLoanChangeEvents,
     getMortgageEvidenceRevision,
+    listMortgageManualTermCorrections,
+    appendMortgageManualTermCorrection,
     appendMortgageEvidenceVersion,
     listMortgageEvidenceLifecycleEvents,
     appendMortgageEvidencePeriodReconciliationEvent,

@@ -30,6 +30,7 @@ import { createPropertyRegistry } from "../src/app/propertyRegistry.js";
 import { createRecurringCommitmentService } from "../src/app/recurringCommitmentService.js";
 import { createSpendableCashService } from "../src/app/spendableCashService.js";
 import { loadOrCreateMortgageIdentityFingerprinter } from "./mortgageIdentityKey.js";
+import { windowsMortgageIdentityStorage } from "./windowsMortgageIdentityStorage.js";
 import type {
   Account,
   Household,
@@ -157,7 +158,8 @@ function getMainRuntime(): MainRuntime {
 function createMainRuntime(): MainRuntime {
   const mortgageIdentityFingerprinter = loadOrCreateMortgageIdentityFingerprinter(
     join(app.getPath("userData"), "mortgage-identity-key.bin"),
-    safeStorage
+    safeStorage,
+    process.platform === "win32" ? windowsMortgageIdentityStorage : undefined
   );
   const localLedgerDatabase = createLocalLedgerDatabase({
     ...(shouldSeedTestLedger
