@@ -1120,6 +1120,16 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(undoReview.getByText(/linked payments? will need review after undo/i)).toBeVisible();
   await expect(undoReview).toContainText("Second synthetic lender payment");
   await undoReview.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
+  const affectedPayments = reviewedLoan.getByRole("region", { name: "Payments to review after undo" });
+  await expect(affectedPayments).toContainText("Second synthetic lender payment");
+  await expect(affectedPayments).toContainText("1 February 2026");
+  await expect(affectedPayments).not.toContainText("T00:00:00");
+  await affectedPayments.getByRole("button", { name: "Review payments in Current" }).click();
+  const afterUndoReview = reviewedLoan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await expect(afterUndoReview.getByLabel("Payment account")).toHaveValue(payment.accountId);
+  await afterUndoReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(afterUndoReview).toContainText("Second synthetic lender payment");
+  await expect(afterUndoReview).toContainText("needs review");
   await reviewedLoan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
   await reviewedLoan.getByRole("region", { name: "Mortgage evidence undo review", exact: true })
     .getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();

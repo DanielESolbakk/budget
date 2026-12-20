@@ -62,6 +62,8 @@ test("replacement refresh and dependent undo keep the loan journey and forecast 
     } else if (decision === "same") {
       await preview.getByRole("radio", { name: "This updates the existing plan for this loan", exact: true }).check();
     } else {
+      await expect(preview.getByText(/replaces another existing loan/i)).toBeVisible();
+      await expect(preview.getByText(/borrowing alongside another existing loan/i)).toBeVisible();
       await preview.getByRole("radio", { name: "Replacement loan", exact: true }).check();
       await preview.getByLabel("Loan being replaced", { exact: true }).selectOption({ label: replaced! });
       await preview.getByLabel("Replacement effective date", { exact: true }).fill("2026-12-01");
@@ -2145,6 +2147,8 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
   await expect(conflicts).toContainText("The previous evidence cannot be restored safely.");
   await expect(review.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }))
     .toBeDisabled();
+  await expect(review.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }))
+    .toHaveCSS("cursor", "not-allowed");
   const outcome = review.getByRole("region", { name: "Undo outcome summary", exact: true });
   await expect(outcome).toBeVisible();
   await expect(outcome).toContainText("Undo changes which bank evidence is selected.");

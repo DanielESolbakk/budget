@@ -1410,6 +1410,12 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   await mapping.getByLabel("Period column", { exact: true }).selectOption({ label: "Payment month" });
   await mapping.getByLabel("Principal column", { exact: true })
     .selectOption({ label: "Principal component" });
+  await expect(mapping.getByText("Sample for Principal component: 1 000,00; 1 000,00")).toBeVisible();
+  await mapping.getByLabel("Principal column", { exact: true })
+    .selectOption({ label: "Interest charge" });
+  await expect(mapping.getByText("Sample for Interest charge: 90,00; 89,00")).toBeVisible();
+  await mapping.getByLabel("Principal column", { exact: true })
+    .selectOption({ label: "Principal component" });
   await mapping.getByLabel("Interest column", { exact: true })
     .selectOption({ label: "Interest charge" });
   await expect(optionalFee).not.toHaveAttribute("open");

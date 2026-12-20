@@ -221,6 +221,14 @@
   background: var(--household-oxblood-hover);
 }
 
+.household-workspace .loan-mortgage-evidence-undo-actions button.undo-blocked:disabled {
+  border-color: var(--line-strong);
+  color: var(--household-muted);
+  background: var(--panel-soft);
+  cursor: not-allowed;
+  opacity: 1;
+}
+
 .household-workspace button.action-secondary {
   border-color: var(--line-strong);
   color: var(--household-ink);
