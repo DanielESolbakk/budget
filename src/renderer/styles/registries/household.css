@@ -526,9 +526,8 @@
 .loan-mortgage-undo-details > summary {
   cursor: pointer;
   min-height: 44px;
-  display: flex;
-  align-items: center;
-  padding: 0.35rem 0;
+  display: list-item;
+  padding: 0.7rem 0;
   color: var(--household-ink);
   font-weight: 600;
 }

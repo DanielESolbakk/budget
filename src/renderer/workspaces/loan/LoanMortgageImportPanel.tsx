@@ -54,14 +54,15 @@ const staleUndoMessage =
 const scheduleMappingFieldDefinitions: readonly {
   readonly field: ScheduleMappingField;
   readonly label: string;
+  readonly description: string;
   readonly required: boolean;
 }[] = [
-  { field: "period", label: "Period column", required: true },
-  { field: "principal", label: "Principal column", required: true },
-  { field: "interest", label: "Interest column", required: true },
-  { field: "fee", label: "Fee column (optional)", required: false },
-  { field: "payment", label: "Payment column", required: true },
-  { field: "closingBalance", label: "Closing balance column", required: true },
+  { field: "period", label: "Period column", description: "When the payment is due.", required: true },
+  { field: "principal", label: "Principal column", description: "The part that reduces the loan.", required: true },
+  { field: "interest", label: "Interest column", description: "The cost of borrowing for this period.", required: true },
+  { field: "fee", label: "Fee column (optional)", description: "Any separate charge for this payment.", required: false },
+  { field: "payment", label: "Payment column", description: "The total amount due.", required: true },
+  { field: "closingBalance", label: "Closing balance column", description: "The projected loan balance after payment.", required: true },
 ];
 
 function scheduleMappingCandidateKey(candidate: MortgageImportMappingCandidate): string {
@@ -105,6 +106,19 @@ function mortgageRefreshFieldName(field: string): string {
     default:
       return field;
   }
+}
+
+function mortgageRefreshDetailText(
+  change: NonNullable<MortgageBankRefreshComparison["detailChanges"]>[number]
+): string {
+  const label = change.field === "payoffDate"
+    ? "Payoff date"
+    : change.field === "nominalAnnualRateBasisPoints"
+      ? "Nominal annual rate"
+      : "Effective annual rate";
+  const display = (value: string | number | null): string =>
+    value === null ? "unknown" : typeof value === "number" ? `${value / 100}%` : value;
+  return `${label}: ${display(change.previous)} → ${display(change.current)}`;
 }
 
 function mortgageRefreshRows(
@@ -1509,6 +1523,7 @@ export function LoanMortgageImportPanel({
   const renderScheduleMappingField = ({
     field,
     label,
+    description,
     required,
   }: (typeof scheduleMappingFieldDefinitions)[number]) => {
     if (selectedMappingCandidate === undefined) return null;
@@ -1518,6 +1533,7 @@ export function LoanMortgageImportPanel({
         {label}
         <select
           aria-label={label}
+          aria-describedby={`mortgage-mapping-${preview?.previewId ?? ""}-${field}-hint`}
           aria-required={required}
           value={scheduleMappingFields[key] ?? ""}
           onChange={(event) => {
@@ -1535,6 +1551,7 @@ export function LoanMortgageImportPanel({
             </option>
           ))}
         </select>
+        <span id={`mortgage-mapping-${preview?.previewId ?? ""}-${field}-hint`}>{description}</span>
       </label>
     );
   };
@@ -1545,6 +1562,7 @@ export function LoanMortgageImportPanel({
   const changedRefreshRows = refreshRows.filter((row) =>
     row.change !== "Unchanged" && row.change !== "Expired past window"
   );
+  const changedPaymentRows = changedRefreshRows.filter((row) => row.change === "Changed");
   const expiredRefreshRows = refreshRows.filter((row) => row.change === "Expired past window");
   const unchangedRefreshRows = refreshRows.filter((row) => row.change === "Unchanged");
   const countRefreshPeriods = (change: string): number =>
@@ -1804,10 +1822,27 @@ export function LoanMortgageImportPanel({
                                   ? `Previous evidence needs review for periods: ${conflict.periodKeys.join(", ")}.`
                                   : `A later replacement depends on this loan: ${
                                     relatedLoans.find((loan) => loan.id === conflict.loanId)?.label ?? "another loan"
-                                  }. Review and undo its replacement evidence first, including later refreshes if needed. Then review this undo again.`}
+                                  }. In Loans, select that loan, then review and undo its replacement evidence first, including later refreshes if needed. Return here and review this undo again.`}
                             </li>
                           ))}
                         </ul>
+                        {undoPreview.conflicts.some((conflict) => conflict.kind === "loan-change") && (
+                          <>
+                            <p>
+                              Keep valid loan changes. Correct a loan-change record only if it is inaccurate.
+                              After a correction, review undo again. A correction does not guarantee that undo
+                              will be safe.
+                            </p>
+                            <a href={`#loan-changes-${loanId}`}>Review recorded loan changes</a>
+                          </>
+                        )}
+                        {undoPreview.conflicts.some((conflict) => conflict.kind === "predecessor-invalid") && (
+                          <p>
+                            The previous evidence cannot be restored safely. Cancel this review and check the
+                            listed periods against your earlier bank plan. Keep the current evidence selected
+                            if the conflict remains unresolved.
+                          </p>
+                        )}
                         <p>No changes are made unless you confirm. Cancel to keep the current evidence selected.</p>
                         <details className="loan-mortgage-undo-details">
                           <summary>What stays unchanged if I cancel?</summary>
@@ -1815,16 +1850,6 @@ export function LoanMortgageImportPanel({
                             Cancel to keep the current evidence selected. The loan, actual balances, booked
                             transactions, account checkpoints and recorded loan changes will remain unchanged.
                           </p>
-                          {undoPreview.conflicts.some((conflict) => conflict.kind === "loan-change") && (
-                            <p>
-                              Keep valid loan changes. Correct a loan-change record only if it is inaccurate.
-                              After a correction, review undo again. A correction does not guarantee that undo
-                              will be safe.
-                            </p>
-                          )}
-                          {undoPreview.conflicts.some((conflict) => conflict.kind === "predecessor-invalid") && (
-                            <p>The previous evidence cannot be restored safely.</p>
-                          )}
                         </details>
                       </section>
                     )}
@@ -1848,9 +1873,16 @@ export function LoanMortgageImportPanel({
                         </>
                       )}
                       <p>
-                        Undo only changes which bank evidence is selected. The loan, its terms, actual balances,
+                        Undo changes which bank evidence is selected. The loan, its terms, actual balances,
                         booked transactions, account checkpoints and recorded loan changes stay unchanged.
                       </p>
+                      {undoPreview.linkedPayments.length > 0 && (
+                        <p>
+                          {undoPreview.linkedPayments.length} linked payment{
+                            undoPreview.linkedPayments.length === 1 ? "" : "s"
+                          } will need review after undo.
+                        </p>
+                      )}
                       <p role="status">
                         Bank repayment plans are not included in the household forecast, so upcoming payments may not appear there.
                       </p>
@@ -1863,13 +1895,9 @@ export function LoanMortgageImportPanel({
                               actualBalanceCount === 1 ? "entry" : "entries"
                             } will remain unchanged.`}
                         </p>
-                        <p>
-                          {undoPreview.linkedPayments.length === 0
-                            ? "No active linked payments are recorded for this loan."
-                            : `${undoPreview.linkedPayments.length} linked payment${
-                              undoPreview.linkedPayments.length === 1 ? "" : "s"
-                            } will need review after undo.`}
-                        </p>
+                        {undoPreview.linkedPayments.length === 0 && (
+                          <p>No active linked payments are recorded for this loan.</p>
+                        )}
                         <p>
                           Protected records in the household: {
                             undoPreview.protectedRecordCounts.bookedTransactions
@@ -2178,7 +2206,7 @@ export function LoanMortgageImportPanel({
                 >
                   <h6>Help the app read this schedule</h6>
                   <p className="loan-mortgage-import-note">
-                    Match each required field with the column that contains it. Open the sample rows if you need help.
+                    Use the sample rows to match each field with the column that contains it.
                   </p>
                   {mappingCandidates.length > 1 && (
                     <label>
@@ -2206,8 +2234,9 @@ export function LoanMortgageImportPanel({
                     {selectedMappingCandidate.candidate.recordCount} schedule rows found in table{" "}
                     {selectedMappingCandidate.candidate.tableIndex + 1}.
                   </p>
-                  <details className="loan-mortgage-mapping-sample-details">
-                    <summary>View sample rows</summary>
+                  <div className="loan-mortgage-mapping-sample-details">
+                    <strong>Sample rows</strong>
+                    <p className="loan-mortgage-import-note">Scroll sideways to see all columns when needed.</p>
                     <div
                       className="loan-mortgage-mapping-sample"
                       role="region"
@@ -2231,7 +2260,7 @@ export function LoanMortgageImportPanel({
                         </tbody>
                       </table>
                     </div>
-                  </details>
+                  </div>
                   <label>
                     Layout name (required)
                     <input
@@ -2448,24 +2477,34 @@ export function LoanMortgageImportPanel({
                       ? "Comparison is unavailable until the source conflict is resolved."
                       : mortgageRefreshMessage(preview.refreshComparison)}
                   </p>
+                  {!hasBlockingSourceConflict &&
+                    ((preview.refreshComparison.detailChanges?.length ?? 0) > 0 || changedPaymentRows.length > 0) && (
+                    <div role="region" aria-label="Key changes">
+                      <h6>Key changes</h6>
+                      <ul>
+                        {preview.refreshComparison.detailChanges?.map((change) => (
+                          <li key={change.field}>{mortgageRefreshDetailText(change)}</li>
+                        ))}
+                        {changedPaymentRows.slice(0, 1).flatMap((row) =>
+                          row.details.split("; ").map((detail) => (
+                            <li key={`${row.period}:${detail}`}>{row.period}: {detail}</li>
+                          ))
+                        )}
+                      </ul>
+                      {changedPaymentRows.length > 1 && (
+                        <p>See all {changedPaymentRows.length} changed periods below.</p>
+                      )}
+                    </div>
+                  )}
                   {preview.refreshComparison.detailChanges !== undefined && (
                     <details className="loan-mortgage-comparison-details">
                       <summary>View changed loan details</summary>
                       <ul>
-                        {preview.refreshComparison.detailChanges.map((change) => {
-                        const label = change.field === "payoffDate"
-                          ? "Payoff date"
-                          : change.field === "nominalAnnualRateBasisPoints"
-                            ? "Nominal annual rate"
-                            : "Effective annual rate";
-                        const display = (value: string | number | null): string =>
-                          value === null ? "unknown" : typeof value === "number" ? `${value / 100}%` : value;
-                        return (
+                        {preview.refreshComparison.detailChanges.map((change) => (
                           <li key={change.field}>
-                            {label}: {display(change.previous)} → {display(change.current)}
+                            {mortgageRefreshDetailText(change)}
                           </li>
-                        );
-                        })}
+                        ))}
                       </ul>
                     </details>
                   )}
@@ -2519,7 +2558,8 @@ export function LoanMortgageImportPanel({
                 >
                   <legend>How does this bank plan relate to this loan?</legend>
                   <p className="loan-mortgage-import-note">
-                    Choose Same loan refresh when the bank has updated this loan. Choose Start a new evidence baseline when this file begins a separate plan history.
+                    An updated plan stays connected to the existing plan history. A new history starts
+                    a separate chain for this loan. Earlier evidence is kept in either case.
                   </p>
                   <label>
                     <input
@@ -2529,7 +2569,7 @@ export function LoanMortgageImportPanel({
                       onChange={() => setContinuityKind("same-loan")}
                       type="radio"
                     />
-                    Same loan refresh
+                    This updates the existing plan for this loan
                   </label>
                   <label>
                     <input
@@ -2539,7 +2579,7 @@ export function LoanMortgageImportPanel({
                       onChange={() => setContinuityKind("new-baseline")}
                       type="radio"
                     />
-                    Start a new evidence baseline
+                    Start a new plan history for this loan
                   </label>
                   <label>
                     <input
@@ -2621,8 +2661,8 @@ export function LoanMortgageImportPanel({
                   )}
                   {!hasBlockingSourceConflict && preview.refreshComparison?.status !== "comparable" && (
                     <p className="loan-mortgage-import-note">
-                      Comparable overlap is unavailable. Start a new evidence baseline instead
-                      of treating this as a same-loan refresh.
+                      Comparable overlap is unavailable. Start a new plan history instead
+                      of connecting this to the existing plan.
                     </p>
                   )}
                 </fieldset>

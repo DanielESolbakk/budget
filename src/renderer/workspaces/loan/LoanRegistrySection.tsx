@@ -114,7 +114,7 @@ export function LoanRegistrySection({
       onMortgageReviewRequestHandled(requestedMortgageReview.requestId);
       return;
     }
-    focusSelectedLoanIdRef.current = requestedMortgageReview.loanId;
+    focusSelectedLoanIdRef.current = null;
     setSelectedLoanId(requestedMortgageReview.loanId);
   }, [
     isActive,
@@ -722,7 +722,8 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
-                    openPaymentReviewRequestId={requestedMortgageReview?.loanId === loan.id
+                    openPaymentReviewRequestId={isActive && loan.id === activeLoanId &&
+                      requestedMortgageReview?.loanId === loan.id
                       ? requestedMortgageReview.requestId
                       : null}
                     onPaymentReviewRequestHandled={onMortgageReviewRequestHandled}
@@ -929,7 +930,8 @@ export function LoanRegistrySection({
                     loanId={loan.id}
                     loanLabel={loan.label}
                     loanCurrencyCode={loan.currencyCode}
-                    openPaymentReviewRequestId={requestedMortgageReview?.loanId === loan.id
+                    openPaymentReviewRequestId={isActive && loan.id === activeLoanId &&
+                      requestedMortgageReview?.loanId === loan.id
                       ? requestedMortgageReview.requestId
                       : null}
                     onPaymentReviewRequestHandled={onMortgageReviewRequestHandled}
