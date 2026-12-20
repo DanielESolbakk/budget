@@ -6,6 +6,7 @@ import {
 } from "./ledgerTransactionRows.js";
 import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { beginLedgerWrite, finishLedgerWrite, rollbackLedgerWrite } from "./ledgerWriteTransaction.js";
 import { normalizeMerchantName } from "../../domain/merchant/normalizeMerchantName.js";
 import {
   DEFAULT_TRANSACTION_PAGE_SIZE,
@@ -190,7 +191,7 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
     if (getCurrencyMinorUnitScale(input.currencyCode) !== 2) {
       throw new Error("Only two-decimal currencies can be confirmed for this transaction.");
     }
-    db.exec("BEGIN IMMEDIATE");
+    const nested = beginLedgerWrite(db, "immediate");
     try {
       const current = getTransactionById(input.transactionId);
       if (current === undefined || current.householdId !== input.householdId ||
@@ -215,10 +216,10 @@ export function createTransactionRepository(db: DatabaseSync, readers: SnapshotR
         .run(input.currencyCode, JSON.stringify(confirmation), current.id);
       const updated = getTransactionById(current.id);
       if (updated === undefined) throw new Error("The confirmed transaction could not be read.");
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
       return updated;
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }

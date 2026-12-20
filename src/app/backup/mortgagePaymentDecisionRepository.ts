@@ -1,4 +1,5 @@
 import { DatabaseSync } from "node:sqlite";
+import { beginLedgerWrite, finishLedgerWrite, rollbackLedgerWrite } from "./ledgerWriteTransaction.js";
 import {
   assessMortgagePaymentDecisions,
   type MortgagePaymentDecision,
@@ -32,16 +33,16 @@ export function createMortgagePaymentDecisionRepository(db: DatabaseSync): Mortg
 
   function saveMortgagePaymentScope(setting: MortgagePaymentScopeSetting, validateCurrent: () => void): void {
     if (!isMortgagePaymentScopeSetting(setting)) throw new Error("Mortgage payment scope is invalid.");
-    db.exec("BEGIN IMMEDIATE");
+    const nested = beginLedgerWrite(db, "immediate");
     try {
       validateCurrent();
       db.prepare(`
         INSERT INTO mortgage_payment_scopes (loan_id, household_id, setting_json) VALUES (?, ?, ?)
         ON CONFLICT(loan_id) DO UPDATE SET household_id = excluded.household_id, setting_json = excluded.setting_json
       `).run(setting.loanId, setting.householdId, JSON.stringify(setting));
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }
@@ -61,7 +62,7 @@ export function createMortgagePaymentDecisionRepository(db: DatabaseSync): Mortg
     input: Omit<MortgagePaymentDecision, "sequence">,
     validateCurrent: () => void
   ): MortgagePaymentDecision {
-    db.exec("BEGIN IMMEDIATE");
+    const nested = beginLedgerWrite(db, "immediate");
     try {
       validateCurrent();
       if (input.action === "confirm" &&
@@ -93,10 +94,10 @@ export function createMortgagePaymentDecisionRepository(db: DatabaseSync): Mortg
         INSERT INTO mortgage_payment_decisions (sequence, id, household_id, decision_json)
         VALUES (?, ?, ?, ?)
       `).run(decision.sequence, decision.id, decision.householdId, JSON.stringify(decision));
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
       return decision;
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }

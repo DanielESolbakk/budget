@@ -20,6 +20,11 @@ import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
 import { exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
 import { LedgerOperationCoordinator } from "../../src/app/ledgerOperationCoordinator.js";
 import { registerReviewLedgerChannels } from "../../electron/ipc/reviewLedgerChannels.js";
+import { registerImportsChannels } from "../../electron/ipc/importsChannels.js";
+import { registerMortgageImportChannels } from "../../electron/ipc/mortgageImportChannels.js";
+import { registerReportsChannels } from "../../electron/ipc/reportsChannels.js";
+import { registerRegistriesChannels } from "../../electron/ipc/registriesChannels.js";
+import { digestImportBytes, ImportPreviewRegistry } from "../../src/app/import/importPreviewRegistry.js";
 import { createAccountLifecycleService } from "../../src/app/accountLifecycleService.js";
 import { registerSetupChannels } from "../../electron/ipc/setupChannels.js";
 import {
@@ -281,6 +286,413 @@ describe("mortgage reconciliation", () => {
     }
   });
 
+  it.each(["scope", "coverage", "loan"] as const)(
+    "retains an already-needed mortgage review when a %s change fails",
+    async (operation) => {
+      const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-existing-review-change-"));
+      const { database, service, context, importer } = await createContinuityFixture(directory, "unconfirmed");
+      try {
+        const other = database.createAccount({
+          householdId: context.householdId, accountName: "Other", currencyCode: "NOK",
+        });
+        service.savePaymentScope({ ...context, scope: "full" });
+        service.associateAutomaticPayments(context);
+        const competing = submitManualEntry({
+          householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+          amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Another synthetic payment",
+        }, [], database);
+        if (!competing.ok) throw new Error("Expected a competing payment.");
+        const decisions = database.listMortgagePaymentDecisions(context.householdId);
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
+        const ipcMain = { handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler) };
+        const runtimeState = { ledgerGeneration: 0, databaseGeneration: 0 };
+        const shared = {
+          ipcMain,
+          assertTrustedRenderer: () => undefined,
+          localLedgerDatabase: database,
+          mortgageReconciliationService: service,
+          sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+          runtimeState,
+          ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        };
+        registerMortgageImportChannels({ ...shared, mortgageBankImportService: importer } as never);
+        registerReportsChannels(shared as never);
+        registerRegistriesChannels({ ...shared, loanRegistry: createLoanRegistry(database) } as never);
+        const cases = {
+          scope: {
+            channel: "mortgageImport:savePaymentScope", table: "mortgage_payment_scopes", action: "INSERT",
+            request: { loanId: context.loanId, accountId: other.id, scope: "full" },
+          },
+          coverage: {
+            channel: "accountCoverage:period:save", table: "account_statement_coverage_periods", action: "INSERT",
+            request: {
+              id: "coverage-a", accountId: context.accountId, startDateIso: "2026-01-01", endDateIso: "2026-01-28",
+              currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual", confirmed: true,
+              confirmedAtIso: "2026-06-03T00:00:00.000Z",
+            },
+          },
+          loan: {
+            channel: "loanRegistry:recordChange", table: "loan_change_events", action: "INSERT",
+            request: {
+              loanId: context.loanId, effectiveDateIso: "2026-01-15",
+              change: { kind: "extra-repayment", amountMinor: 50000 },
+            },
+          },
+        };
+        const scenario = cases[operation];
+        const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+        try {
+          connection.exec(`CREATE TRIGGER reject_test_write BEFORE ${scenario.action} ON ${scenario.table}
+            BEGIN SELECT RAISE(FAIL, 'Injected write failure'); END`);
+          const handler = handlers.get(scenario.channel);
+          if (handler === undefined) throw new Error("Change channel was not registered.");
+          await expect(handler({}, scenario.request)).rejects.toThrow("Injected write failure");
+          expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual([
+            ...decisions,
+            expect.objectContaining({ action: "review", transactionId: "payment-january" }),
+          ]);
+          expect(runtimeState.ledgerGeneration).toBe(1);
+          connection.exec("DROP TRIGGER reject_test_write");
+          await handler({}, scenario.request);
+        } finally {
+          connection.close();
+        }
+      } finally {
+        database.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it.each(["currency", "correction", "import", "undo"] as const)(
+    "retains an already-needed mortgage review when %s fails",
+    async (operation) => {
+      const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-existing-review-ledger-"));
+      const { database, service, context, importer } = await createContinuityFixture(directory, "unconfirmed");
+      try {
+        service.savePaymentScope({ ...context, scope: "full" });
+        service.associateAutomaticPayments(context);
+        const competing = submitManualEntry({
+          householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+          amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Another synthetic payment",
+        }, [], database);
+        if (!competing.ok) throw new Error("Expected a competing payment.");
+        const unknown = submitManualEntry({
+          householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-30",
+          amountMinor: -105000, merchantRaw: "Synthetic unknown currency",
+        }, [], database);
+        if (!unknown.ok) throw new Error("Expected an unknown-currency payment.");
+        const candidate = service.previewAutomaticMatches(context).currencyUnknownCandidates
+          .find((entry) => entry.transactionId === unknown.transaction.id);
+        if (candidate === undefined) throw new Error("Expected an unknown-currency candidate.");
+        const imported = runCsvImportWorkflow({
+          rows: parseCsvText([
+            "Utført dato;Beskrivelse;Beløp ut;Valuta",
+            "15.02.2026;Synthetic purchase;-10.00;NOK",
+            "29.01.2026;Synthetic unresolved;invalid;NOK",
+          ].join("\n")),
+          filePath: "synthetic.csv", householdId: context.householdId, accountId: context.accountId,
+          importJobId: "correction-import", sourceIdentity: "correction-synthetic",
+          sourceScope: "synthetic.csv", startedAtIso: "2026-02-01T00:00:00Z",
+          finishedAtIso: "2026-02-01T00:00:01Z",
+        }, { categoryRules: new Map(), ...database });
+        if (!imported.ok) throw new Error("Expected a reviewable import.");
+        const item = database.listImportReviewItems(context.householdId)[0];
+        if (item === undefined) throw new Error("Expected an unresolved import item.");
+        const csvPath = join(directory, "new.csv");
+        writeFileSync(csvPath, [
+          "Utført dato;Beskrivelse;Beløp ut;Valuta",
+          "03.02.2026;Another synthetic purchase;-20.00;NOK",
+        ].join("\n"), "utf8");
+        const registry = new ImportPreviewRegistry();
+        const previewId = registry.create({
+          format: "csv", filePath: csvPath, fileDigest: digestImportBytes(readFileSync(csvPath)),
+          householdId: context.householdId, accountId: context.accountId,
+        });
+        const decisions = database.listMortgagePaymentDecisions(context.householdId);
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
+        const ipcMain = { handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler) };
+        const runtimeState = { ledgerGeneration: 0, databaseGeneration: 0 };
+        const shared = {
+          ipcMain,
+          assertTrustedRenderer: () => undefined,
+          localLedgerDatabase: database,
+          mortgageReconciliationService: service,
+          sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+          runtimeState,
+          learnedCategoryRules: new Map(),
+          ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        };
+        registerMortgageImportChannels({ ...shared, mortgageBankImportService: importer } as never);
+        registerReviewLedgerChannels({ ...shared, applyTransactionListTestControl: async () => undefined } as never);
+        registerImportsChannels({
+          ...shared, importPreviewRegistry: registry, activeImportPreflights: new Map(),
+          resolveDefaultAccountId: () => context.accountId, accountBelongsToHousehold: () => true,
+          applyRuntimeLedgerSnapshot: () => undefined,
+        } as never);
+        const cases = {
+          currency: {
+            channel: "mortgageImport:confirmPaymentCurrency", action: "UPDATE",
+            request: { loanId: context.loanId, accountId: context.accountId, candidate, currencyCode: "NOK" },
+          },
+          correction: {
+            channel: "importReview:correct", action: "INSERT",
+            request: {
+              reviewItemId: item.id,
+              correction: {
+                bookedAtIso: "2026-02-03", amountMinor: -3000, currencyCode: "NOK",
+                merchantRaw: "Synthetic corrected purchase", accountId: context.accountId,
+              },
+            },
+          },
+          import: {
+            channel: "import:csv", action: "INSERT",
+            request: { filePath: csvPath, accountId: context.accountId, previewId },
+          },
+          undo: { channel: "import:history:undo", action: "DELETE", request: competing.importJobId },
+        };
+        const scenario = cases[operation];
+        const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+        try {
+          connection.exec(`CREATE TRIGGER reject_test_write BEFORE ${scenario.action} ON transactions
+            BEGIN SELECT RAISE(FAIL, 'Injected write failure'); END`);
+          const handler = handlers.get(scenario.channel);
+          if (handler === undefined) throw new Error("Ledger channel was not registered.");
+          await expect(handler({}, scenario.request)).rejects.toThrow("Injected write failure");
+          expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual([
+            ...decisions,
+            expect.objectContaining({ action: "review", transactionId: "payment-january" }),
+          ]);
+          expect(runtimeState.ledgerGeneration).toBe(1);
+          connection.exec("DROP TRIGGER reject_test_write");
+          await handler({}, scenario.request);
+        } finally {
+          connection.close();
+        }
+      } finally {
+        database.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it("rolls back a payment scope change if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-scope-atomicity-"));
+    const { database, service, context, importer } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      const other = database.createAccount({
+        householdId: context.householdId, accountName: "Other", currencyCode: "NOK",
+      });
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const scope = service.getPaymentScope(context);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      const runtimeState = { ledgerGeneration: 0, databaseGeneration: 0 };
+      registerMortgageImportChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageBankImportService: importer,
+        mortgageReconciliationService: service,
+        runtimeState,
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const saveScope = handlers.get("mortgageImport:savePaymentScope");
+        if (saveScope === undefined) throw new Error("Mortgage scope channel was not registered.");
+        const request = { loanId: context.loanId, accountId: other.id, scope: "full" };
+        await expect(saveScope({}, request)).rejects.toThrow(/review/i);
+        expect(service.getPaymentScope(context)).toEqual(scope);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        expect(runtimeState.ledgerGeneration).toBe(0);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await saveScope({}, request)).toMatchObject({ accountId: other.id, scope: "full" });
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back a statement coverage change if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-coverage-atomicity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const coverage = database.listAccountStatementCoveragePeriods(context.accountId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      const runtimeState = { ledgerGeneration: 0, databaseGeneration: 0 };
+      registerReportsChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState,
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const saveCoverage = handlers.get("accountCoverage:period:save");
+        if (saveCoverage === undefined) throw new Error("Coverage save channel was not registered.");
+        const request = {
+          id: "coverage-a", accountId: context.accountId, startDateIso: "2026-01-01", endDateIso: "2026-01-28",
+          currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual", confirmed: true,
+          confirmedAtIso: "2026-06-03T00:00:00.000Z",
+        };
+        await expect(saveCoverage({}, request)).rejects.toThrow(/review/i);
+        expect(database.listAccountStatementCoveragePeriods(context.accountId)).toEqual(coverage);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        expect(runtimeState.ledgerGeneration).toBe(0);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await saveCoverage({}, request)).toEqual(request);
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back a currency confirmation if its automatic mortgage association cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-currency-atomicity-"));
+    const { database, service, context, importer } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      const snapshot = database.loadLedgerSnapshotData();
+      database.replaceLedgerSnapshotData({
+        ...snapshot,
+        transactions: snapshot.transactions.map((transaction) => {
+          if (transaction.id !== "payment-january") return transaction;
+          const { currencyCode: _currencyCode, ...withoutCurrency } = transaction;
+          return withoutCurrency;
+        }),
+      });
+      service.savePaymentScope({ ...context, scope: "full" });
+      const candidate = service.previewAutomaticMatches(context).currencyUnknownCandidates
+        .find((entry) => entry.transactionId === "payment-january");
+      if (candidate === undefined) throw new Error("Expected a candidate with unknown currency.");
+      const before = database.getTransactionById(candidate.transactionId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      const runtimeState = { ledgerGeneration: 0, databaseGeneration: 0 };
+      registerMortgageImportChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageBankImportService: importer,
+        mortgageReconciliationService: service,
+        runtimeState,
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_confirmation BEFORE INSERT ON mortgage_payment_decisions
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage association failure'); END
+        `);
+        const confirmCurrency = handlers.get("mortgageImport:confirmPaymentCurrency");
+        if (confirmCurrency === undefined) throw new Error("Currency confirmation channel was not registered.");
+        const request = { loanId: context.loanId, accountId: context.accountId, candidate, currencyCode: "NOK" };
+        await expect(confirmCurrency({}, request)).rejects.toThrow(/association/i);
+        expect(database.getTransactionById(candidate.transactionId)).toEqual(before);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        expect(runtimeState.ledgerGeneration).toBe(0);
+        connection.exec("DROP TRIGGER reject_mortgage_confirmation");
+        expect(await confirmCurrency({}, request)).toMatchObject({ currencyCode: "NOK" });
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "linked" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back a loan change if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-loan-change-atomicity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const history = database.listLoanChangeEvents(context.householdId, context.loanId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      const runtimeState = { ledgerGeneration: 0, databaseGeneration: 0 };
+      registerRegistriesChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        loanRegistry: createLoanRegistry(database),
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState,
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const recordChange = handlers.get("loanRegistry:recordChange");
+        if (recordChange === undefined) throw new Error("Loan change channel was not registered.");
+        const request = {
+          loanId: context.loanId, effectiveDateIso: "2026-01-15",
+          change: { kind: "extra-repayment", amountMinor: 50000 },
+        };
+        await expect(recordChange({}, request)).rejects.toThrow(/review/i);
+        expect(database.listLoanChangeEvents(context.householdId, context.loanId)).toEqual(history);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        expect(runtimeState.ledgerGeneration).toBe(0);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await recordChange({}, request)).toMatchObject(request);
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("keeps an automatic payment under review when a competing manual transaction is later removed", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-manual-ambiguity-"));
     const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
@@ -325,6 +737,427 @@ describe("mortgage reconciliation", () => {
     }
   });
 
+  it("retains an already-needed review when a later manual entry fails", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-existing-review-atomicity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const competing = submitManualEntry({
+        householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+        amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Another synthetic payment",
+      }, [], database);
+      if (!competing.ok) throw new Error("Expected a competing payment.");
+      const before = database.getTransactionsForAccount(context.accountId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      const runtimeState = { ledgerGeneration: 0, databaseGeneration: 0 };
+      registerReviewLedgerChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState,
+        learnedCategoryRules: new Map(),
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        applyTransactionListTestControl: async () => undefined,
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`CREATE TRIGGER reject_manual_write BEFORE INSERT ON transactions
+          BEGIN SELECT RAISE(FAIL, 'Injected manual write failure'); END`);
+        const addManual = handlers.get("transaction:addManual");
+        if (addManual === undefined) throw new Error("Manual entry channel was not registered.");
+        const request = {
+          householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-02-02",
+          amountMinor: -2000, currencyCode: "NOK", merchantRaw: "Synthetic purchase",
+        };
+        await expect(addManual({}, request)).rejects.toThrow("Injected manual write failure");
+        expect(database.getTransactionsForAccount(context.accountId)).toEqual(before);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual([
+          ...decisions,
+          expect.objectContaining({ action: "review", transactionId: "payment-january" }),
+        ]);
+        expect(runtimeState.ledgerGeneration).toBe(1);
+        connection.exec("DROP TRIGGER reject_manual_write");
+        expect(await addManual({}, request)).toMatchObject({ ok: true });
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back a competing manual payment if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-review-atomicity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const before = database.getTransactionsForAccount(context.accountId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const triggerConnection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        triggerConnection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+      } finally {
+        triggerConnection.close();
+      }
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerReviewLedgerChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        learnedCategoryRules: new Map(),
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        applyTransactionListTestControl: async () => undefined,
+      } as never);
+      const addManual = handlers.get("transaction:addManual");
+      if (addManual === undefined) throw new Error("Manual entry channel was not registered.");
+      await expect(addManual({}, {
+        householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+        amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Another synthetic payment",
+      })).rejects.toThrow();
+      expect(database.getTransactionsForAccount(context.accountId)).toEqual(before);
+      expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "linked" },
+      ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back an import correction if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-correction-atomicity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const imported = runCsvImportWorkflow({
+        rows: parseCsvText([
+          "Utført dato;Beskrivelse;Beløp ut;Valuta",
+          "15.02.2026;Synthetic purchase;-10.00;NOK",
+          "29.01.2026;Another synthetic lender;invalid;NOK",
+        ].join("\n")),
+        filePath: "synthetic.csv", householdId: context.householdId, accountId: context.accountId,
+        importJobId: "correction-import", sourceIdentity: "correction-synthetic",
+        sourceScope: "synthetic.csv", startedAtIso: "2026-02-01T00:00:00Z",
+        finishedAtIso: "2026-02-01T00:00:01Z",
+      }, { categoryRules: new Map(), ...database });
+      expect(imported.ok).toBe(true);
+      const item = database.listImportReviewItems(context.householdId)[0];
+      if (item === undefined) throw new Error("Expected an unresolved import item.");
+      const before = database.getTransactionsForAccount(context.accountId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerReviewLedgerChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        learnedCategoryRules: new Map(),
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        applyTransactionListTestControl: async () => undefined,
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const correct = handlers.get("importReview:correct");
+        if (correct === undefined) throw new Error("Import correction channel was not registered.");
+        const request = {
+          reviewItemId: item.id,
+          correction: {
+            bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
+            merchantRaw: "Another synthetic lender", accountId: context.accountId,
+          },
+        };
+        await expect(correct({}, request)).rejects.toThrow(/review/i);
+        expect(database.getTransactionsForAccount(context.accountId)).toEqual(before);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        expect(database.listImportReviewItems(context.householdId)[0]).toMatchObject({ status: "unresolved" });
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await correct({}, request)).toMatchObject({ ok: true });
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back a statement import if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-import-atomicity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const before = database.getTransactionsForAccount(context.accountId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const csvPath = join(directory, "competing.csv");
+      writeFileSync(csvPath, [
+        "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+        "29.01.2026;Another synthetic lender;-1100.00;NOK;loan-123",
+      ].join("\n"), "utf8");
+      const registry = new ImportPreviewRegistry();
+      const previewId = registry.create({
+        format: "csv", filePath: csvPath, fileDigest: digestImportBytes(readFileSync(csvPath)),
+        householdId: context.householdId, accountId: context.accountId,
+      });
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerImportsChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        learnedCategoryRules: new Map(),
+        importPreviewRegistry: registry,
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        activeImportPreflights: new Map(),
+        resolveDefaultAccountId: () => context.accountId,
+        accountBelongsToHousehold: (accountId: string, householdId: string) =>
+          accountId === context.accountId && householdId === context.householdId,
+        applyRuntimeLedgerSnapshot: () => undefined,
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const importCsv = handlers.get("import:csv");
+        if (importCsv === undefined) throw new Error("CSV import channel was not registered.");
+        await expect(importCsv({}, { filePath: csvPath, accountId: context.accountId, previewId })).rejects.toThrow();
+        expect(database.getTransactionsForAccount(context.accountId)).toEqual(before);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await importCsv({}, { filePath: csvPath, accountId: context.accountId, previewId }))
+          .toMatchObject({ ok: true, transactionCount: 1 });
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back import undo if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-undo-atomicity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      const snapshot = database.loadLedgerSnapshotData();
+      const payment = snapshot.transactions.find((transaction) => transaction.id === "payment-january");
+      if (payment === undefined) throw new Error("Expected the January payment.");
+      database.replaceLedgerSnapshotData({
+        ...snapshot,
+        transactions: snapshot.transactions.filter((transaction) => transaction.id !== payment.id),
+      });
+      database.appendManualEntry({
+        id: "synthetic-import", householdId: context.householdId, sourceType: "manual",
+        sourceName: "synthetic-entry", startedAtIso: "2026-01-29T00:00:00Z",
+      }, { ...payment, importJobId: "synthetic-import" });
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const before = database.getTransactionsForAccount(context.accountId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerImportsChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        learnedCategoryRules: new Map(),
+        importPreviewRegistry: new ImportPreviewRegistry(),
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        activeImportPreflights: new Map(),
+        resolveDefaultAccountId: () => context.accountId,
+        accountBelongsToHousehold: () => true,
+        applyRuntimeLedgerSnapshot: () => undefined,
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const undo = handlers.get("import:history:undo");
+        if (undo === undefined) throw new Error("Import undo channel was not registered.");
+        await expect(undo({}, "synthetic-import")).rejects.toThrow();
+        expect(database.getTransactionsForAccount(context.accountId)).toEqual(before);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await undo({}, "synthetic-import")).toMatchObject({ removedCount: 1, alreadyUndone: false });
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["create", "update", "restore"] as const)(
+    "retains an already-needed mortgage review when account %s fails",
+    async (operation) => {
+      const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-account-failure-"));
+      const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+      try {
+        const other = database.createAccount({
+          householdId: context.householdId, accountName: "Other", currencyCode: "NOK",
+        });
+        if (operation === "restore") database.archiveAccount(other.id, "2026-06-05T00:00:00.000Z");
+        service.savePaymentScope({ ...context, scope: "full" });
+        service.associateAutomaticPayments(context);
+        const competing = submitManualEntry({
+          householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+          amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Another synthetic payment",
+        }, [], database);
+        if (!competing.ok) throw new Error("Expected a competing payment.");
+        const decisions = database.listMortgagePaymentDecisions(context.householdId);
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+        const accounts = database.getAccountsForHousehold(context.householdId);
+        const handlers = new Map<string, (...args: unknown[]) => unknown>();
+        const runtimeState = { ledgerGeneration: 0, databaseGeneration: 0 };
+        registerSetupChannels({
+          ipcMain: {
+            handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+          },
+          assertTrustedRenderer: () => undefined,
+          localLedgerDatabase: database,
+          accountLifecycleService: createAccountLifecycleService(database),
+          mortgageReconciliationService: service,
+          sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+          runtimeState,
+          ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+          applyRuntimeLedgerSnapshot: () => undefined,
+        } as never);
+        const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+        try {
+          connection.exec(`CREATE TRIGGER reject_account_write BEFORE ${operation === "create" ? "INSERT" : "UPDATE"} ON accounts
+            BEGIN SELECT RAISE(FAIL, 'Injected account write failure'); END`);
+          const handler = handlers.get(`account:${operation}`);
+          if (handler === undefined) throw new Error("Account channel was not registered.");
+          const request = operation === "create"
+            ? { accountName: "New synthetic account", currencyCode: "NOK" }
+            : operation === "update"
+              ? { accountId: other.id, accountName: "Renamed", currencyCode: "NOK" }
+              : other.id;
+          await expect(handler({}, request)).rejects.toThrow("Injected account write failure");
+          expect(database.getAccountsForHousehold(context.householdId)).toEqual(accounts);
+          expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual([
+            ...decisions,
+            expect.objectContaining({ action: "review", transactionId: "payment-january" }),
+          ]);
+          expect(runtimeState.ledgerGeneration).toBe(1);
+          connection.exec("DROP TRIGGER reject_account_write");
+          await handler({}, request);
+          expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(expect.arrayContaining([
+            expect.objectContaining({ action: "review", transactionId: "payment-january" }),
+          ]));
+        } finally {
+          connection.close();
+        }
+      } finally {
+        database.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
+
+  it("rolls back payment account archival if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-account-atomicity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      database.createAccount({ householdId: context.householdId, accountName: "Other", currencyCode: "NOK" });
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerSetupChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        accountLifecycleService: createAccountLifecycleService(database),
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        applyRuntimeLedgerSnapshot: () => undefined,
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const archive = handlers.get("account:archive");
+        if (archive === undefined) throw new Error("Account archive channel was not registered.");
+        await expect(archive({}, context.accountId)).rejects.toThrow(/review/i);
+        expect(database.getAccountsForHousehold(context.householdId)
+          .find((account) => account.id === context.accountId)?.archivedAtIso).toBeUndefined();
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        await archive({}, context.accountId);
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("retains review after the payment account is archived and restored", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-account-lifecycle-"));
     const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
@@ -357,6 +1190,246 @@ describe("mortgage reconciliation", () => {
       expect(service.previewAutomaticMatches(context).associations).toMatchObject([
         { transactionId: "payment-january", status: "needs-review" },
       ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a pending review when evidence acceptance needs a fresh preview", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-accept-stale-review-"));
+    const { database, service, context, importer, paths } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const competing = submitManualEntry({
+        householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+        amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Another synthetic payment",
+      }, [], database);
+      if (!competing.ok) throw new Error("Expected a competing payment.");
+      const makePreview = () => importer.previewFiles({
+        filePaths: [paths.revisedJanuary], target: { kind: "existing", loanId: context.loanId },
+        attachmentConfirmed: true,
+      });
+      const preview = await makePreview();
+      const history = database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerMortgageImportChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageBankImportService: importer,
+        mortgageReconciliationService: service,
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const accept = handlers.get("mortgageImport:acceptPreview");
+      if (accept === undefined) throw new Error("Mortgage acceptance channel was not registered.");
+      const request = { acceptPartial: true, continuityDecision: { kind: "new-baseline" } };
+      await expect(accept({}, { ...request, previewId: preview.previewId })).rejects.toThrow(/changed/i);
+      expect(database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId)).toEqual(history);
+      expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ action: "review", transactionId: "payment-january" }),
+      ]));
+      const fresh = await makePreview();
+      expect(await accept({}, { ...request, previewId: fresh.previewId })).toMatchObject({ loanId: context.loanId });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back mortgage evidence acceptance if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-evidence-accept-atomicity-"));
+    const { database, service, context, importer, paths } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const history = database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const preview = await importer.previewFiles({
+        filePaths: [paths.revisedJanuary], target: { kind: "existing", loanId: context.loanId },
+        attachmentConfirmed: true,
+      });
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerMortgageImportChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageBankImportService: importer,
+        mortgageReconciliationService: service,
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const accept = handlers.get("mortgageImport:acceptPreview");
+        if (accept === undefined) throw new Error("Mortgage acceptance channel was not registered.");
+        const request = {
+          previewId: preview.previewId, acceptPartial: true,
+          continuityDecision: { kind: "new-baseline" },
+        };
+        await expect(accept({}, request)).rejects.toThrow(/review/i);
+        expect(database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId)).toEqual(history);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await accept({}, request)).toMatchObject({ loanId: context.loanId });
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a pending review when evidence undo needs a fresh preview", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-undo-stale-review-"));
+    const { database, service, context, importer } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const competing = submitManualEntry({
+        householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+        amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Another synthetic payment",
+      }, [], database);
+      if (!competing.ok) throw new Error("Expected a competing payment.");
+      const preview = importer.previewUndo(context.loanId);
+      const history = database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerMortgageImportChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageBankImportService: importer,
+        mortgageReconciliationService: service,
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const undo = handlers.get("mortgageImport:confirmUndo");
+      if (undo === undefined) throw new Error("Mortgage undo channel was not registered.");
+      await expect(undo({}, { previewId: preview.previewId })).rejects.toThrow(/changed/i);
+      expect(database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId)).toEqual(history);
+      expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(expect.arrayContaining([
+        expect.objectContaining({ action: "review", transactionId: "payment-january" }),
+      ]));
+      const fresh = importer.previewUndo(context.loanId);
+      expect(await undo({}, { previewId: fresh.previewId })).toMatchObject({ kind: "undo" });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("preserves the required payment review before reconciling an invalidated period", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-period-review-"));
+    const { database, service, context, importer } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      expect(service.associateAutomaticPayments(context)).toHaveLength(1);
+      createLoanRegistry(database).recordChange({
+        loanId: context.loanId,
+        effectiveDateIso: "2026-01-10",
+        change: { kind: "extra-repayment", amountMinor: 50000 },
+      });
+      const candidate = importer.listEvidenceSummaries()
+        .flatMap((summary) => summary.reconciliationCandidates)
+        .find((entry) => entry.schedulePeriodKey === "2026-01");
+      if (candidate === undefined) throw new Error("Expected an invalidated period to reconcile.");
+      const history = database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerMortgageImportChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageBankImportService: importer,
+        mortgageReconciliationService: service,
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const reconcile = handlers.get("mortgageImport:reconcileInvalidatedPeriod");
+      if (reconcile === undefined) throw new Error("Mortgage period reconciliation channel was not registered.");
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const request = { loanId: context.loanId, ...candidate };
+        await expect(reconcile({}, request)).rejects.toThrow("Injected mortgage review failure");
+        expect(database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId)).toEqual(history);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await reconcile({}, request)).toMatchObject({ kind: "period-reconciled" });
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("rolls back mortgage evidence undo if its required mortgage review cannot be recorded", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-evidence-undo-atomicity-"));
+    const { database, service, context, importer } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const history = database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId);
+      const decisions = database.listMortgagePaymentDecisions(context.householdId);
+      const preview = importer.previewUndo(context.loanId);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerMortgageImportChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageBankImportService: importer,
+        mortgageReconciliationService: service,
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+      } as never);
+      const connection = new DatabaseSync(join(directory, "ledger.sqlite"));
+      try {
+        connection.exec(`
+          CREATE TRIGGER reject_mortgage_review BEFORE INSERT ON mortgage_payment_decisions
+          WHEN json_extract(NEW.decision_json, '$.action') = 'review'
+          BEGIN SELECT RAISE(FAIL, 'Injected mortgage review failure'); END
+        `);
+        const undo = handlers.get("mortgageImport:confirmUndo");
+        if (undo === undefined) throw new Error("Mortgage undo channel was not registered.");
+        await expect(undo({}, { previewId: preview.previewId })).rejects.toThrow(/review/i);
+        expect(database.listMortgageEvidenceLifecycleEvents(context.householdId, context.loanId)).toEqual(history);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(decisions);
+        connection.exec("DROP TRIGGER reject_mortgage_review");
+        expect(await undo({}, { previewId: preview.previewId })).toMatchObject({ kind: "undo" });
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+      } finally {
+        connection.close();
+      }
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
@@ -2701,6 +3774,41 @@ describe("mortgage reconciliation", () => {
       ]);
       expect(createMortgageReconciliationService(database).previewAutomaticMatches(context))
         .toMatchObject({ associations: [{ transactionId: "payment-b", status: "linked" }] });
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps a month and debit day as an unknown due date for manual payment review", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-month-debit-day-"));
+    const { database, service, context, importer, paths } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      writeFileSync(paths.revisedJanuary, scheduleHtml
+        .replace("15.01.2026", "06.05.2026")
+        .replace("</dl>", "<dt>Trekkdato</dt><dd>29.</dd></dl>")
+        .replace("<th>Forfallsdato</th>", "")
+        .replace("<td>29.01.2026</td>", ""), "utf8");
+      const preview = await importer.previewFiles({
+        filePaths: [paths.revisedJanuary],
+        target: { kind: "existing", loanId: context.loanId },
+        attachmentConfirmed: true,
+      });
+      importer.acceptPreview(preview.previewId, true, false, { kind: "new-baseline" });
+      service.savePaymentScope({ ...context, scope: "full" });
+      const before = database.getTransactionsForAccount(context.accountId);
+
+      expect(service.associateAutomaticPayments(context)).toEqual([]);
+      const review = service.previewAutomaticMatches(context);
+      expect(review.reasons).toContain("due-date-unknown");
+      expect(review.matches).toEqual([]);
+      const candidate = review.manualCandidates.find((entry) => entry.transactionId === "payment-january");
+      expect(candidate).toMatchObject({ dueDateIso: null, bookedDateIso: "2026-01-29" });
+      if (candidate === undefined) throw new Error("Expected the booked payment for manual review.");
+      expect(service.confirmManualMatch({ ...context, proposal: candidate })).toMatchObject({
+        action: "confirm", matchMethod: "manual", transactionId: "payment-january",
+      });
+      expect(database.getTransactionsForAccount(context.accountId)).toEqual(before);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });

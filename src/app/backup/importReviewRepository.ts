@@ -12,6 +12,7 @@ import type {
 import { persistTransactionBaseline } from "./importJobPersistence.js";
 import type { LocalLedgerDatabase } from "./localLedgerContracts.js";
 import { createCategoryIdReader } from "./categoryRepository.js";
+import { beginLedgerWrite, finishLedgerWrite, rollbackLedgerWrite } from "./ledgerWriteTransaction.js";
 
 type ReviewTransactionReader = Pick<LocalLedgerDatabase,
   | "getTransactionById"
@@ -176,7 +177,7 @@ export function createImportReviewRepository(db: DatabaseSync, readers: ReviewTr
     correctionJson: string,
     correctedAtIso: string
   ): { item: ImportReviewItem; transaction: Transaction } {
-    db.exec("BEGIN");
+    const nested = beginLedgerWrite(db, "deferred");
     try {
       const reviewItem = getImportReviewItemById(reviewItemId);
       if (reviewItem === undefined) {
@@ -197,7 +198,7 @@ export function createImportReviewRepository(db: DatabaseSync, readers: ReviewTr
         if (existingTransaction === undefined) {
           throw new Error(`Corrected transaction is missing: ${reviewItem.correctedTransactionId}`);
         }
-        db.exec("COMMIT");
+        finishLedgerWrite(db, nested);
         return { item: reviewItem, transaction: existingTransaction };
       }
       if (reviewItem.status !== "unresolved") {
@@ -257,10 +258,10 @@ export function createImportReviewRepository(db: DatabaseSync, readers: ReviewTr
         throw new Error(`Corrected import review item could not be reloaded: ${reviewItemId}`);
       }
 
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
       return { item: updatedItem, transaction: savedTransaction };
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }

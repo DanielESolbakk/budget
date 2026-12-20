@@ -16,7 +16,7 @@ import { validateReportingPeriodRule } from "../../src/shared/applicationPrefere
 import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
 import {
   assertDatabaseGeneration,
-  associateMortgagePaymentsAfterSave,
+  associateMortgagePayments,
   preserveMortgagePaymentReviewsBeforeChange,
   type LedgerChannelContext,
 } from "./context.js";
@@ -230,12 +230,20 @@ export function registerReportsChannels({
       preserveMortgagePaymentReviewsBeforeChange(
         { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
       );
-      localLedgerDatabase.saveAccountStatementCoveragePeriod(period);
-      associateMortgagePaymentsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-        { householdId: sampleHousehold.id, accountId: period.accountId, savedDescription: "Statement coverage" },
-      );
-      return period;
+      const previousGeneration = runtimeState.ledgerGeneration;
+      try {
+        return localLedgerDatabase.runAtomicLedgerWrite(() => {
+          localLedgerDatabase.saveAccountStatementCoveragePeriod(period);
+          associateMortgagePayments(
+            { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+            { householdId: sampleHousehold.id, accountId: period.accountId },
+          );
+          return period;
+        });
+      } catch (error) {
+        runtimeState.ledgerGeneration = previousGeneration;
+        throw error;
+      }
     });
   });
 

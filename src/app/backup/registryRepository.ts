@@ -6,6 +6,7 @@ import {
 } from "./ledgerRowMappers.js";
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
+import { beginLedgerWrite, finishLedgerWrite, rollbackLedgerWrite } from "./ledgerWriteTransaction.js";
 import { defaultHouseholdShare, validateHouseholdShare } from "../../domain/householdShareValidation.js";
 import { isIsoCalendarDate } from "../../domain/date/calendarDate.js";
 import { validatePropertyValuationCorrectionMetadata } from "../../domain/propertyRecordValidation.js";
@@ -358,7 +359,7 @@ export function createRegistryRepository(
       ...input,
       documents: sanitizeMortgageEvidenceDocuments(input.documents, fingerprinter),
     };
-    db.exec("BEGIN IMMEDIATE");
+    const nested = beginLedgerWrite(db, "immediate");
     try {
       if (db.prepare("SELECT 1 FROM households WHERE id = ?").get(persistedInput.householdId) === undefined) {
         throw new Error(`Household not found for mortgage evidence: ${persistedInput.householdId}`);
@@ -479,7 +480,7 @@ export function createRegistryRepository(
                 : [];
             })[0];
         if (equivalent !== undefined) {
-          db.exec("COMMIT");
+          finishLedgerWrite(db, nested);
           return equivalent;
         }
       }
@@ -516,10 +517,10 @@ export function createRegistryRepository(
           ? { ...acceptanceEvent, retainedSeparately: true }
           : acceptanceEvent);
       }
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
       return version;
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }
@@ -573,7 +574,7 @@ export function createRegistryRepository(
     event: MortgageEvidenceUndoEvent,
     expectedLoanRevision: string
   ): MortgageEvidenceUndoEvent {
-    db.exec("BEGIN IMMEDIATE");
+    const nested = beginLedgerWrite(db, "immediate");
     try {
       const history = listMortgageEvidenceLifecycleEvents(event.householdId, event.loanId);
       const existingUndo = history.find((candidate): candidate is MortgageEvidenceUndoEvent =>
@@ -581,7 +582,7 @@ export function createRegistryRepository(
         candidate.targetAcceptanceEventId === event.targetAcceptanceEventId
       );
       if (existingUndo !== undefined) {
-        db.exec("COMMIT");
+        finishLedgerWrite(db, nested);
         return existingUndo;
       }
 
@@ -630,10 +631,10 @@ export function createRegistryRepository(
       }
 
       insertMortgageEvidenceLifecycleEvent(event);
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
       return event;
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }
@@ -1170,7 +1171,7 @@ export function createRegistryRepository(
       throw new Error("Loan change event identity or recorded timestamp is invalid.");
     }
 
-    db.exec("BEGIN IMMEDIATE");
+    const nested = beginLedgerWrite(db, "immediate");
     try {
       const loan = db.prepare(`
         SELECT 1 FROM loan_records WHERE id = ? AND household_id = ?
@@ -1214,9 +1215,9 @@ export function createRegistryRepository(
         event.recordedAtIso,
         JSON.stringify(event)
       );
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }

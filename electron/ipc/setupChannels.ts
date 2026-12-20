@@ -8,7 +8,6 @@ import {
 import {
   assertDatabaseGeneration,
   preserveMortgagePaymentReviewsBeforeChange,
-  updateMortgagePaymentReviewsAfterSave,
   type LedgerChannelContext,
 } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
@@ -34,6 +33,29 @@ export function registerSetupChannels({
   | "ledgerOperationCoordinator"
   | "applyRuntimeLedgerSnapshot"
 >): void {
+  function changeAccount(change: () => Account): Account {
+    preserveMortgagePaymentReviewsBeforeChange(
+      { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+    );
+    const previousGeneration = runtimeState.ledgerGeneration;
+    let account: Account;
+    try {
+      account = localLedgerDatabase.runAtomicLedgerWrite(() => {
+        const result = change();
+        preserveMortgagePaymentReviewsBeforeChange(
+          { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+        );
+        return result;
+      });
+    } catch (error) {
+      runtimeState.ledgerGeneration = previousGeneration;
+      throw error;
+    }
+    const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
+    if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
+    runtimeState.ledgerGeneration += 1;
+    return account;
+  }
 
   ipcMain.handle("account:list", (event, householdId: unknown): Account[] => {
     assertTrustedRenderer(event);
@@ -62,20 +84,10 @@ export function registerSetupChannels({
       if (!localLedgerDatabase.hasHousehold()) {
         throw new Error("Create the household before adding an account.");
       }
-      preserveMortgagePaymentReviewsBeforeChange(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
-      );
-      const account = localLedgerDatabase.createAccount({
+      return changeAccount(() => localLedgerDatabase.createAccount({
         householdId: sampleHousehold.id,
         ...accountInput,
-      });
-      const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
-      if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
-      runtimeState.ledgerGeneration += 1;
-      updateMortgagePaymentReviewsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id, "The account",
-      );
-      return account;
+      }));
     });
   });
 
@@ -98,17 +110,7 @@ export function registerSetupChannels({
     };
     assertCurrencyAvailable(validated.currencyCode);
     return ledgerOperationCoordinator.runExclusive(() => {
-      preserveMortgagePaymentReviewsBeforeChange(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
-      );
-      const account = accountLifecycleService.updateAccount(validated);
-      const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
-      if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
-      runtimeState.ledgerGeneration += 1;
-      updateMortgagePaymentReviewsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id, "The account",
-      );
-      return account;
+      return changeAccount(() => accountLifecycleService.updateAccount(validated));
     });
   });
 
@@ -116,20 +118,8 @@ export function registerSetupChannels({
     assertTrustedRenderer(event);
     const validatedAccountId = parseNonEmptyString(accountId, "accountId");
     return ledgerOperationCoordinator.runExclusive(() => {
-      preserveMortgagePaymentReviewsBeforeChange(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
-      );
-      const account = accountLifecycleService.archiveAccount(
-        validatedAccountId,
-        new Date().toISOString()
-      );
-      const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
-      if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
-      runtimeState.ledgerGeneration += 1;
-      updateMortgagePaymentReviewsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id, "The account archive",
-      );
-      return account;
+      return changeAccount(() =>
+        accountLifecycleService.archiveAccount(validatedAccountId, new Date().toISOString()));
     });
   });
 
@@ -137,17 +127,7 @@ export function registerSetupChannels({
     assertTrustedRenderer(event);
     const validatedAccountId = parseNonEmptyString(accountId, "accountId");
     return ledgerOperationCoordinator.runExclusive(() => {
-      preserveMortgagePaymentReviewsBeforeChange(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
-      );
-      const account = accountLifecycleService.restoreAccount(validatedAccountId);
-      const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
-      if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
-      runtimeState.ledgerGeneration += 1;
-      updateMortgagePaymentReviewsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id, "The account restore",
-      );
-      return account;
+      return changeAccount(() => accountLifecycleService.restoreAccount(validatedAccountId));
     });
   });
 

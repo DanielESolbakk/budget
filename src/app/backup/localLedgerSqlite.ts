@@ -11,6 +11,7 @@ import { createMortgagePaymentDecisionRepository } from "./mortgagePaymentDecisi
 import { createMortgagePaymentGroupReviewRepository } from "./mortgagePaymentGroupReviewRepository.js";
 import { createReportingPreferencesRepository } from "./reportingPreferencesRepository.js";
 import { createCategoryRepository } from "./categoryRepository.js";
+import { beginLedgerWrite, finishLedgerWrite, rollbackLedgerWrite, runAtomicLedgerWrite } from "./ledgerWriteTransaction.js";
 import { ensureSchema } from "./ledgerSchema.js";
 import { insertLedgerSnapshot, loadLedgerSnapshotData as readLedgerSnapshot } from "./ledgerSnapshot.js";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -324,7 +325,7 @@ function createAccount(
     currencyCode,
   };
 
-  db.exec("BEGIN IMMEDIATE");
+  const nested = beginLedgerWrite(db, "immediate");
   try {
     const householdExists = db
       .prepare("SELECT 1 FROM households WHERE id = ?")
@@ -334,9 +335,9 @@ function createAccount(
     }
     db.prepare("INSERT INTO accounts (id, household_id, name, currency_code) VALUES (?, ?, ?, ?)")
       .run(account.id, account.householdId, account.name, account.currencyCode);
-    db.exec("COMMIT");
+    finishLedgerWrite(db, nested);
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollbackLedgerWrite(db, nested);
     throw error;
   }
 
@@ -371,7 +372,7 @@ function updateAccount(
     throw new Error("Account id is required.");
   }
 
-  db.exec("BEGIN IMMEDIATE");
+  const nested = beginLedgerWrite(db, "immediate");
   try {
     const existingAccount = db.prepare(`
       SELECT id, household_id, currency_code, archived_at_iso
@@ -398,7 +399,7 @@ function updateAccount(
     );
     db.prepare("UPDATE accounts SET name = ?, currency_code = ? WHERE id = ?")
       .run(accountName, currencyCode, existingAccount.id);
-    db.exec("COMMIT");
+    finishLedgerWrite(db, nested);
 
     return {
       id: existingAccount.id,
@@ -410,7 +411,7 @@ function updateAccount(
         : { archivedAtIso: existingAccount.archived_at_iso }),
     };
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollbackLedgerWrite(db, nested);
     throw error;
   }
 }
@@ -424,7 +425,7 @@ function archiveAccount(
     throw new Error("Account id is required.");
   }
 
-  db.exec("BEGIN IMMEDIATE");
+  const nested = beginLedgerWrite(db, "immediate");
   try {
     const accountRow = db.prepare(`
       SELECT id, household_id, name, currency_code, archived_at_iso
@@ -456,10 +457,10 @@ function archiveAccount(
     const archivedAccount = createArchivedAccount(account, activeAccountCount, archivedAtIso);
     db.prepare("UPDATE accounts SET archived_at_iso = ? WHERE id = ?")
       .run(archivedAtIso, account.id);
-    db.exec("COMMIT");
+    finishLedgerWrite(db, nested);
     return archivedAccount;
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollbackLedgerWrite(db, nested);
     throw error;
   }
 }
@@ -469,7 +470,7 @@ function restoreAccount(db: DatabaseSync, accountId: string): Account {
     throw new Error("Account id is required.");
   }
 
-  db.exec("BEGIN IMMEDIATE");
+  const nested = beginLedgerWrite(db, "immediate");
   try {
     const accountRow = db.prepare(`
       SELECT id, household_id, name, currency_code, archived_at_iso
@@ -491,7 +492,7 @@ function restoreAccount(db: DatabaseSync, accountId: string): Account {
 
     db.prepare("UPDATE accounts SET archived_at_iso = NULL WHERE id = ?")
       .run(accountRow.id);
-    db.exec("COMMIT");
+    finishLedgerWrite(db, nested);
     return {
       id: accountRow.id,
       householdId: accountRow.household_id,
@@ -499,7 +500,7 @@ function restoreAccount(db: DatabaseSync, accountId: string): Account {
       currencyCode: accountRow.currency_code,
     };
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollbackLedgerWrite(db, nested);
     throw error;
   }
 }
@@ -1119,6 +1120,7 @@ export function createLocalLedgerDatabase(
     listMerchantCategoryRules,
     upsertMerchantCategoryRule,
     appendManualEntry,
+    runAtomicLedgerWrite: (write) => runAtomicLedgerWrite(db, write),
     close: () => db.close(),
   };
 }

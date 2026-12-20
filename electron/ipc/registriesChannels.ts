@@ -36,7 +36,6 @@ import type {
 } from "../../src/domain/types.js";
 import {
   preserveMortgagePaymentReviewsBeforeChange,
-  updateMortgagePaymentReviewsAfterSave,
   type LedgerChannelContext,
 } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
@@ -69,12 +68,20 @@ export function registerRegistriesChannels({
   | "sampleHousehold"
   | "ledgerOperationCoordinator"
 >): void {
-  function changeLoan<T>(description: string, change: () => T): T {
+  function changeLoan<T>(change: () => T): T {
     const context = { localLedgerDatabase, mortgageReconciliationService, runtimeState };
     preserveMortgagePaymentReviewsBeforeChange(context, sampleHousehold.id);
-    const result = change();
-    updateMortgagePaymentReviewsAfterSave(context, sampleHousehold.id, description);
-    return result;
+    const previousGeneration = runtimeState.ledgerGeneration;
+    try {
+      return localLedgerDatabase.runAtomicLedgerWrite(() => {
+        const result = change();
+        preserveMortgagePaymentReviewsBeforeChange(context, sampleHousehold.id);
+        return result;
+      });
+    } catch (error) {
+      runtimeState.ledgerGeneration = previousGeneration;
+      throw error;
+    }
   }
 
   ipcMain.handle("propertyRegistry:list", (event): PropertyWithValuations[] => {
@@ -102,14 +109,14 @@ export function registerRegistriesChannels({
     const propertyIds = propertyRegistry.list().map((property) => property.id);
     const validated = validateLoanRecordInput(input, propertyIds);
     assertStoredCurrenciesAvailable(validated);
-    return ledgerOperationCoordinator.runExclusive(() => changeLoan("The loan", () => loanRegistry.create(validated)));
+    return ledgerOperationCoordinator.runExclusive(() => changeLoan(() => loanRegistry.create(validated)));
   });
 
   ipcMain.handle("loanRegistry:updateResponsibilityShare", (event, input: unknown): Promise<LoanRecord> => {
     assertTrustedRenderer(event);
     const validated = validateLoanResponsibilityShareUpdate(input);
     return ledgerOperationCoordinator.runExclusive(() =>
-      changeLoan("The loan responsibility share", () => loanRegistry.updateResponsibilityShare(validated)));
+      changeLoan(() => loanRegistry.updateResponsibilityShare(validated)));
   });
 
   ipcMain.handle(
@@ -134,7 +141,7 @@ export function registerRegistriesChannels({
       const validated: LoanChangeInput = validateLoanChangeInput(input);
       assertStoredCurrenciesAvailable(validated);
       return ledgerOperationCoordinator.runExclusive(() =>
-        changeLoan("The loan change", () => loanRegistry.recordChange(validated)));
+        changeLoan(() => loanRegistry.recordChange(validated)));
     }
   );
 
@@ -152,7 +159,7 @@ export function registerRegistriesChannels({
           loanRegistry.listChanges(loanId)
         );
         assertStoredCurrenciesAvailable(validated);
-        return changeLoan("The loan change correction", () => loanRegistry.correctChange(validated));
+        return changeLoan(() => loanRegistry.correctChange(validated));
       });
     }
   );

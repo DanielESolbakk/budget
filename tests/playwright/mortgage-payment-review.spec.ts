@@ -1522,6 +1522,91 @@ test("shows split mortgage debits across accounts for review without recording a
   }
 });
 
+test("requires explicit review when a mortgage schedule omits the exact due date", async ({
+  appShell,
+  databasePath,
+  electronApp,
+  window,
+}) => {
+  await window.getByLabel("Household name").fill("Synthetic household");
+  await window.getByLabel("Account name").fill("Current");
+  await window.getByRole("button", { name: "Create local ledger", exact: true }).click();
+  await appShell.openWorkspace("Loans");
+  const loans = new LoanRegistryPage(window);
+  await loans.addLoan({
+    label: "Unknown date mortgage",
+    principal: "100000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1100",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
+  const loan = loans.loan("Unknown date mortgage");
+  const schedulePath = join(dirname(databasePath), "synthetic-unknown-date-schedule.html");
+  writeFileSync(schedulePath, `<h1>Nedbetalingsplan</h1>
+    <dl><dt>Utskriftsdato</dt><dd>15.01.2026</dd><dt>Inngående saldo</dt><dd>100 000,00</dd>
+      <dt>Lånenummer</dt><dd>loan-123</dd><dt>Lånevaluta</dt><dd>NOK</dd>
+      <dt>Trekkdato</dt><dd>29.</dd></dl>
+    <table><tr><th>Termin</th><th>Avdrag</th><th>Renter</th>
+      <th>Gebyr</th><th>Terminbeløp</th><th>Restgjeld</th></tr>
+      <tr><td>Januar 2026</td><td>1 000,00</td>
+        <td>90,00</td><td>10,00</td><td>1 100,00</td><td>99 000,00</td></tr></table>`, "utf8");
+  await electronApp.evaluate((_, selectedPath: string) => {
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = "selected";
+    process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([selectedPath]);
+  }, schedulePath);
+  await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
+  const panel = window.getByRole("region", {
+    name: "Mortgage evidence import for Unknown date mortgage", exact: true,
+  });
+  await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
+  const preview = window.getByRole("region", {
+    name: "Mortgage evidence preview for Unknown date mortgage", exact: true,
+  });
+  await preview.getByRole("button", { name: "Confirm attachment to Unknown date mortgage", exact: true }).click();
+  await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
+  await expect(preview).toBeHidden();
+
+  const csvPath = join(dirname(databasePath), "synthetic-unknown-date-payment.csv");
+  writeFileSync(csvPath, [
+    "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+    "29.01.2026;Synthetic lender without due date;-1100.00;NOK;loan-123",
+  ].join("\n"), "utf8");
+  await electronApp.evaluate((_, selectedPath: string) => {
+    process.env["BUDGET_TEST_IMPORT_FILE_DIALOG"] = "csv-selected";
+    process.env["BUDGET_TEST_CSV_IMPORT_PATH"] = selectedPath;
+  }, csvPath);
+  await appShell.openWorkspace("Import");
+  const csv = new CsvImportPage(window);
+  await csv.chooseFileButton.click();
+  await csv.preview(csvPath);
+  await csv.confirmImportButton.click();
+  await expect(csv.successStatus).toContainText("Added 1 transaction");
+  const before = await window.evaluate(async () => (
+    globalThis as typeof globalThis & { budgetApi: BudgetApi }
+  ).budgetApi.review.list());
+
+  await appShell.openWorkspace("Loans");
+  await loans.selectLoan("Unknown date mortgage");
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await review.getByLabel("Payment account").selectOption({ label: "Current" });
+  await review.getByLabel("Does this account pay the whole scheduled amount?").selectOption("full");
+  await review.getByRole("button", { name: "Save payment account and cash scope", exact: true }).click();
+  await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+  await expect(review).toContainText("The bank did not supply an exact due date");
+  await expect(review).not.toContainText("Automatically linked");
+  const candidate = review.getByRole("listitem").filter({ hasText: "Synthetic lender without due date" });
+  await expect(candidate).toContainText("due date unknown");
+  await candidate.getByRole("button", { name: "Link this payment", exact: true }).click();
+  await expect(review).toContainText("Confirmed link");
+  const after = await window.evaluate(async () => (
+    globalThis as typeof globalThis & { budgetApi: BudgetApi }
+  ).budgetApi.review.list());
+  expect(after).toEqual(before);
+});
+
 test("shows both original obligations beside an unresolved combined payment from the overview", async ({
   appShell,
   databasePath,
@@ -1672,6 +1757,102 @@ test("shows both original obligations beside an unresolved combined payment from
   expect(await window.evaluate(() =>
     document.documentElement.scrollWidth <= document.documentElement.clientWidth
   )).toBe(true);
+
+  await appShell.openWorkspace("Review");
+  await dashboard.selectMonth("2026-02");
+  await expect(dashboard.monthlyTotalsSection.getByRole("list", {
+    name: "Mortgage obligations", exact: true,
+  })).toHaveCount(0);
+  await dashboard.selectMonth("2026-01");
+  for (const loanLabel of ["Combined loan one", "Combined loan two"]) {
+    await expect(mortgageObligations.getByRole("listitem").filter({ hasText: loanLabel }))
+      .toContainText("Combined payment needs review");
+  }
+
+  const snapshotPath = join(dirname(databasePath), "synthetic-combined-review.json");
+  await appShell.openWorkspace("Data safety");
+  const recovery = new RecoveryPage(window);
+  await recovery.backupPathInput.fill(snapshotPath);
+  await recovery.backupCreateButton.click();
+  await expect(recovery.backupSuccess).toContainText(snapshotPath);
+
+  await appShell.openWorkspace("Import");
+  const history = new ImportHistoryPage(window);
+  await history.open();
+  await history.requestUndo("synthetic-combined-payment.csv");
+  await history.confirmUndo();
+  await expect(history.undoResult).toContainText("1 imported item removed.");
+
+  await electronApp.close();
+  const restartedApp = await electron.launch({
+    args: [
+      "--lang=en-GB",
+      `--user-data-dir=${join(dirname(databasePath), "electron-profile")}`,
+      join(process.cwd(), "out", "main", "index.js"),
+    ],
+    env: {
+      ...process.env,
+      BUDGET_DB_PATH: databasePath,
+      BUDGET_TEST_LEDGER_SEED: "empty",
+      NODE_ENV: "test",
+    },
+  });
+  try {
+    const restartedWindow = await restartedApp.firstWindow();
+    await restartedWindow.waitForLoadState("domcontentloaded");
+    const restartedShell = new AppShellPage(restartedWindow);
+    await restartedShell.openWorkspace("Loans");
+    const restartedLoans = new LoanRegistryPage(restartedWindow);
+    await restartedLoans.selectLoan("Combined loan one");
+    const restartedLoan = restartedLoans.loan("Combined loan one");
+    await restartedLoan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+    const restartedReview = restartedLoan.getByRole("region", {
+      name: "Mortgage payment review", exact: true,
+    });
+    await restartedReview.getByLabel("Payment account").selectOption(accountId);
+    await restartedReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+    await expect(restartedReview.getByRole("region", {
+      name: "Grouped mortgage payments", exact: true,
+    })).toContainText("Original transaction evidence is unavailable");
+
+    await restartedShell.openWorkspace("Data safety");
+    const restartedRecovery = new RecoveryPage(restartedWindow);
+    await restartedRecovery.restorePathInput.fill(snapshotPath);
+    await restartedRecovery.reviewSnapshotButton.click();
+    await expect(restartedRecovery.snapshotReviewSuccess).toBeVisible();
+    restartedWindow.once("dialog", async (dialog) => {
+      expect(dialog.type()).toBe("confirm");
+      await dialog.accept();
+    });
+    await restartedRecovery.restoreButton.click();
+    await expect(restartedRecovery.restoreSuccess).toContainText("Restore complete.");
+
+    await restartedShell.openWorkspace("Review");
+    const restoredDashboard = new DashboardPage(restartedWindow);
+    await restoredDashboard.selectMonth("2026-01");
+    const restoredObligations = restoredDashboard.monthlyTotalsSection.getByRole("list", {
+      name: "Mortgage obligations", exact: true,
+    });
+    for (const loanLabel of ["Combined loan one", "Combined loan two"]) {
+      await expect(restoredObligations.getByRole("listitem").filter({ hasText: loanLabel }))
+        .toContainText("Combined payment needs review");
+    }
+    await restoredObligations.getByRole("button", {
+      name: "Review payments for Combined loan one", exact: true,
+    }).click();
+    await restartedReview.getByLabel("Payment account").selectOption(accountId);
+    await restartedReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+    const restoredGroup = restartedReview.getByRole("region", {
+      name: "Grouped mortgage payments", exact: true,
+    });
+    await expect(restoredGroup).toContainText("Potential combined payment");
+    await expect(restoredGroup).toContainText("Synthetic combined mortgage payment");
+    await expect(restoredGroup).toContainText("Combined loan one");
+    await expect(restoredGroup).toContainText("Combined loan two");
+    await expect(restoredGroup).toContainText("No payment allocation has been recorded.");
+  } finally {
+    await restartedApp.close();
+  }
 });
 
 test("links an explicit mortgage reversal and preserves both booked transactions after restart", async ({

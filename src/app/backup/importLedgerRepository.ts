@@ -1,5 +1,6 @@
 import { merchantSearchValue, serializeTransactionCategoryAllocations } from "./ledgerTransactionRows.js";
 import { DatabaseSync } from "node:sqlite";
+import { beginLedgerWrite, finishLedgerWrite, rollbackLedgerWrite } from "./ledgerWriteTransaction.js";
 import {
   matchPendingTransactionObservations,
   type PendingTransactionMatchCandidate,
@@ -149,7 +150,7 @@ export function createImportLedgerRepository(db: DatabaseSync): ImportLedgerRepo
       WHERE id = ? AND reconciled_transaction_id IS NULL
     `);
 
-    db.exec("BEGIN");
+    const nested = beginLedgerWrite(db, "deferred");
     try {
       insertImportJob.run(
         importJob.id,
@@ -297,10 +298,10 @@ export function createImportLedgerRepository(db: DatabaseSync): ImportLedgerRepo
         persistTransactionBaseline(db, importJob.id, transaction);
       }
 
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
       return insertedCount;
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }
@@ -313,7 +314,7 @@ export function createImportLedgerRepository(db: DatabaseSync): ImportLedgerRepo
   "INSERT INTO transactions (id, household_id, account_id, booked_at_iso, booked_at_millis, amount_minor, merchant_raw, merchant_search, currency_code, source_type, source_reference, category_id, import_job_id, categorization_json, category_allocations_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
     );
 
-    db.exec("BEGIN");
+    const nested = beginLedgerWrite(db, "deferred");
     try {
       insertImportJob.run(
         importJob.id,
@@ -346,9 +347,9 @@ export function createImportLedgerRepository(db: DatabaseSync): ImportLedgerRepo
       );
       persistImportJobOperation(db, importJob, [transaction]);
       persistTransactionBaseline(db, importJob.id, transaction);
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
   }
