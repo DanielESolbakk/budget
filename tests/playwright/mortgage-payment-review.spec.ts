@@ -972,6 +972,28 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   expect(await window.evaluate(() =>
     document.documentElement.scrollWidth <= document.documentElement.clientWidth
   )).toBe(true);
+  await window.setViewportSize({ width: 1280, height: 1000 });
+  await expect.poll(() => window.evaluate(() => globalThis.innerWidth)).toBe(1280);
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    const browser = BrowserWindow.getAllWindows()[0];
+    if (browser === undefined) throw new Error("Electron window is unavailable.");
+    browser.webContents.setZoomFactor(2);
+  });
+  await expect.poll(() => window.evaluate(() => globalThis.innerWidth))
+    .toBeGreaterThanOrEqual(600);
+  await expect.poll(() => window.evaluate(() => globalThis.innerWidth))
+    .toBeLessThanOrEqual(680);
+  const zoomedAmounts = loanObligation.locator(".mortgage-cash-event-values");
+  await expect(zoomedAmounts).toBeVisible();
+  await expect.poll(() => zoomedAmounts.evaluate((node) =>
+    Number.parseFloat(getComputedStyle(node).fontSize)
+  )).toBeGreaterThanOrEqual(14);
+  await expect.poll(() => window.evaluate(() =>
+    document.documentElement.scrollWidth - document.documentElement.clientWidth
+  )).toBeLessThanOrEqual(0);
+  await electronApp.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.webContents.setZoomFactor(1);
+  });
   await review.getByRole("button", { name: "Reject payment proposal", exact: true }).click();
   await expect(review.getByRole("status")).toContainText("Payment proposal rejected.");
   await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
