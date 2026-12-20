@@ -94,6 +94,112 @@ async function createContinuityFixture(directory: string, linked: boolean | "unc
 }
 
 describe("mortgage reconciliation", () => {
+  it("automatically associates unique covered payments once and respects an explicit unlink", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-automatic-association-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      const before = database.getTransactionsForAccount(context.accountId);
+
+      expect(service.associateAutomaticPayments(context)).toMatchObject([
+        { action: "confirm", decisionOrigin: "automatic", transactionId: "payment-january" },
+      ]);
+      expect(service.associateAutomaticPayments(context)).toEqual([]);
+      const backupPath = join(directory, "automatic-backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: backupPath });
+      expect(JSON.parse(readFileSync(backupPath, "utf8"))).toMatchObject({
+        metadata: { version: "31" },
+        mortgagePaymentDecisions: [{ decisionOrigin: "automatic" }],
+      });
+      const legacy = JSON.parse(readFileSync(backupPath, "utf8"));
+      legacy.metadata.version = "30";
+      delete legacy.mortgagePaymentDecisions[0].decisionOrigin;
+      const legacyPath = join(directory, "legacy-backup.json");
+      writeFileSync(legacyPath, JSON.stringify(legacy), "utf8");
+      expect(restoreBackupSnapshot({ snapshotPath: legacyPath })).toMatchObject({
+        mortgagePaymentDecisions: [{ action: "confirm", transactionId: "payment-january" }],
+        mortgagePaymentScopes: [{ accountId: context.accountId, scope: "full" }],
+      });
+      const january = service.previewAutomaticMatches(context).associations
+        .find((association) => association.transactionId === "payment-january");
+      if (january === undefined) throw new Error("Expected the January association.");
+      service.unlinkPayment({ ...context, decisionId: january.decisionId });
+      expect(service.associateAutomaticPayments(context)).toEqual([]);
+      expect(database.getTransactionsForAccount(context.accountId)).toEqual(before);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps ambiguous automatic evidence under review, including after backup restore", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-automatic-ambiguity-"));
+    const fixture = await createContinuityFixture(directory, "unconfirmed");
+    let { database, service } = fixture;
+    const { context } = fixture;
+    try {
+      expect(service.associateAutomaticPayments(context)).toEqual([]);
+      service.savePaymentScope({ ...context, scope: "full" });
+      const original = database.loadLedgerSnapshotData();
+      const payment = original.transactions.find((transaction) => transaction.id === "payment-january");
+      if (payment === undefined) throw new Error("Expected the January payment.");
+      database.replaceLedgerSnapshotData({
+        ...original,
+        transactions: [...original.transactions, { ...payment, id: "competing-payment" }],
+      });
+
+      expect(service.associateAutomaticPayments(context)).toEqual([]);
+      database.replaceLedgerSnapshotData(original);
+      expect(service.associateAutomaticPayments(context)).toHaveLength(1);
+      const linked = database.loadLedgerSnapshotData();
+      database.replaceLedgerSnapshotData({
+        ...linked,
+        transactions: [...linked.transactions, { ...payment, id: "competing-payment" }],
+      });
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "needs-review" },
+      ]);
+      const snapshotPath = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      database.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+      service = createMortgageReconciliationService(database);
+      expect(database.listMortgagePaymentDecisions(context.householdId)).toMatchObject([
+        { transactionId: "payment-january", decisionOrigin: "automatic" },
+      ]);
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "needs-review" },
+      ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("requires review of an automatic link when the selected payment account changes", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-automatic-scope-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      const original = database.loadLedgerSnapshotData();
+      database.replaceLedgerSnapshotData({
+        ...original,
+        accounts: [...original.accounts, {
+          id: "account-b", householdId: context.householdId, name: "Other", currencyCode: "NOK",
+        }],
+      });
+      service.savePaymentScope({ ...context, scope: "full" });
+      expect(service.associateAutomaticPayments(context)).toHaveLength(1);
+      service.savePaymentScope({ ...context, accountId: "account-b", scope: "full" });
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "needs-review" },
+      ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("reports affected linked payments after undo until the user unlinks them, including after restart", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-undo-review-"));
     const fixture = await createContinuityFixture(directory, true);

@@ -32,6 +32,13 @@ describe("mortgage association benchmark", () => {
     expect(result.metrics.timings.finalPreviewMs).toBeGreaterThanOrEqual(0);
     expect(result.metrics.timings.totalAssociationWorkflowMs).toBeGreaterThan(0);
     expect(result.metrics.processPeakRssKiB).toBeGreaterThan(0);
+    expect(result.metrics).toMatchObject({
+      automaticAssociation: {
+        linkedCount: 24,
+        allLinksUseExpectedSyntheticTransactions: true,
+        workflowMs: expect.any(Number),
+      },
+    });
     expect(result.metadata.serviceSourceStableDuringRun).toBe(true);
 
     const output = JSON.stringify(result);

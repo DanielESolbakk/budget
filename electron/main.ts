@@ -380,6 +380,7 @@ app.whenReady().then(async () => {
     sampleTargetStore,
     spendableCashService: runtime.spendableCashService,
     cashflowScenarioService: runtime.cashflowScenarioService,
+    mortgageReconciliationService: runtime.mortgageReconciliationService,
     runtimeState,
     ledgerOperationCoordinator,
     dashboardProvider, exchangeRateImportDialog,
@@ -428,6 +429,7 @@ app.whenReady().then(async () => {
     learnedCategoryRules: runtime.learnedCategoryRules,
     importPreviewRegistry,
     ledgerOperationCoordinator,
+    mortgageReconciliationService: runtime.mortgageReconciliationService,
     activeImportPreflights, resolveDefaultAccountId, accountBelongsToHousehold,
     applyRuntimeLedgerSnapshot,
   });

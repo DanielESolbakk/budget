@@ -90,6 +90,7 @@ Use the following locked stack unless superseded by a later ADR:
 - A source-only loan is an explicitly incomplete local loan state. Unknown balances and terms remain unknown, and accepted bank-plan versions retain immutable provenance.
 - Existing manual corrections and household choices are preserved. Disputed fields are shown with both values and provenance and are not overwritten without explicit resolution.
 - The versioned household backup snapshot is the related local export for this slice and preserves evidence and stable obligations through backup/restore. Ledger CSV remains transaction-only; no separate per-loan export is in scope.
+- Automatic payment decisions retain their origin for later revalidation. Ledger generation 4 and snapshot version 31 prevent older compatible readers from treating those decisions as user-confirmed; generation 3 ledgers migrate and versions 27 through 30 remain restorable.
 - Mortgage HTML parsing uses deterministic file and structure limits as input-safety guardrails. They are not benchmark-derived responsiveness claims; timed mortgage benchmarks, runner-profile gates, and platform-specific performance claims are outside the current Story scope.
 
 ### Native Currency Precision

@@ -14,7 +14,7 @@ import { validateExchangeRate } from "../../src/domain/money/exchangeRates.js";
 import { isCurrencyCode, validateMonthlyCategoryTargetInput } from "../../src/domain/types.js";
 import { validateReportingPeriodRule } from "../../src/shared/applicationPreferences.js";
 import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
-import { assertDatabaseGeneration, type LedgerChannelContext } from "./context.js";
+import { assertDatabaseGeneration, associateMortgagePaymentsAfterSave, type LedgerChannelContext } from "./context.js";
 import {
   parseAccountBalanceCheckpointInput,
   parseAccountStatementCoveragePeriodInput,
@@ -33,6 +33,7 @@ export function registerReportsChannels({
   cashflowScenarioService,
   runtimeState,
   ledgerOperationCoordinator,
+  mortgageReconciliationService,
   dashboardProvider,
   exchangeRateImportDialog
 }: Pick<LedgerChannelContext,
@@ -45,6 +46,7 @@ export function registerReportsChannels({
   | "cashflowScenarioService"
   | "runtimeState"
   | "ledgerOperationCoordinator"
+  | "mortgageReconciliationService"
   | "dashboardProvider"
   | "exchangeRateImportDialog"
 >): void {
@@ -221,6 +223,10 @@ export function registerReportsChannels({
     const period = parseAccountStatementCoveragePeriodInput(input);
     return ledgerOperationCoordinator.runExclusive(() => {
       localLedgerDatabase.saveAccountStatementCoveragePeriod(period);
+      associateMortgagePaymentsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        { householdId: sampleHousehold.id, accountId: period.accountId, savedDescription: "Statement coverage" },
+      );
       return period;
     });
   });

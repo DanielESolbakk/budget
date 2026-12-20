@@ -274,6 +274,22 @@ export async function runMortgageAssociationBenchmark(
       loanId: acceptedEvidence.loanId,
       accountId: syntheticData.accounts[0]!.id,
     };
+    const snapshotBeforeAutomatic = database.loadLedgerSnapshotData();
+    const automaticStartedAt = performance.now();
+    reconciliation.savePaymentScope({ ...context, scope: "full" });
+    const automaticDecisions = reconciliation.associateAutomaticPayments(context);
+    const automaticPreview = reconciliation.previewAutomaticMatches(context);
+    const automaticWorkflowMs = performance.now() - automaticStartedAt;
+    const automaticLinks = automaticPreview.associations.filter((association) => association.status === "linked");
+    const automaticIds = new Set(automaticLinks.map((association) => association.transactionId));
+    const allAutomaticLinksUseExpectedSyntheticTransactions =
+      automaticDecisions.length === MONTHLY_PAYMENT_COUNT && automaticLinks.length === MONTHLY_PAYMENT_COUNT &&
+      automaticIds.size === MONTHLY_PAYMENT_COUNT &&
+      [...automaticIds].every((id) => syntheticData.mortgageTransactionIds.has(id));
+    if (!allAutomaticLinksUseExpectedSyntheticTransactions) {
+      throw new Error("Synthetic automatic mortgage association did not preserve the expected links.");
+    }
+    database.replaceLedgerSnapshotData(snapshotBeforeAutomatic);
     const associationWorkflowStartedAt = performance.now();
     const initialPreviewStartedAt = performance.now();
     const initialPreview = reconciliation.previewAutomaticMatches(context);
@@ -351,6 +367,11 @@ export async function runMortgageAssociationBenchmark(
         hostProfile: getHostProfile(),
       },
       metrics: {
+        automaticAssociation: {
+          linkedCount: automaticLinks.length,
+          allLinksUseExpectedSyntheticTransactions: allAutomaticLinksUseExpectedSyntheticTransactions,
+          workflowMs: automaticWorkflowMs,
+        },
         correctness: {
           previewMatchCount: initialPreview.matches.length,
           previewCashEventCount: initialPreview.cashEvents.length,

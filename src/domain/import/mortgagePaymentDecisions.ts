@@ -18,6 +18,7 @@ export interface MortgagePaymentDecision extends MortgageObligationIdentity {
   readonly reversalTransactionId?: string;
   readonly reversalTransactionRevision?: string;
   readonly matchMethod?: "manual" | "automatic";
+  readonly decisionOrigin?: "user" | "automatic";
   readonly recordedAtIso: string;
 }
 
@@ -66,6 +67,10 @@ export function assessMortgagePaymentDecisions(
           decision.reversalTransactionRevision !== undefined) ||
       (decision.matchMethod !== undefined && decision.matchMethod !== "manual" &&
         decision.matchMethod !== "automatic") ||
+      (decision.decisionOrigin !== undefined && decision.decisionOrigin !== "user" &&
+        decision.decisionOrigin !== "automatic") ||
+      (decision.decisionOrigin === "automatic" &&
+        (decision.action !== "confirm" || decision.matchMethod === "manual")) ||
       ids.has(decision.id) || sequences.has(decision.sequence) ||
       (householdId !== undefined && householdId !== decision.householdId)
     ) {

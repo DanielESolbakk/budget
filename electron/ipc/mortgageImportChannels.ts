@@ -10,7 +10,7 @@ import { isCurrencyCode } from "../../src/domain/types.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import { validateMortgageScheduleHeaderMapping } from "../../src/domain/import/rogalandMortgageHtml.js";
 import { isMortgageManualTermField, validateMortgageManualTermValue } from "../../src/domain/mortgageManualTerms.js";
-import type { LedgerChannelContext } from "./context.js";
+import { associateMortgagePaymentsAfterSave, type LedgerChannelContext } from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
 import type { MortgageScheduleHeaderMapping } from "../../src/shared/mortgageBankEvidence.js";
 import type {
@@ -423,6 +423,10 @@ export function registerMortgageImportChannels({
       if (summary === undefined) {
         throw new Error("Mortgage evidence was saved but its summary could not be loaded.");
       }
+      associateMortgagePaymentsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        { householdId: evidence.householdId, loanId: evidence.loanId, savedDescription: "Mortgage evidence" },
+      );
       return summary;
     });
   });
@@ -486,6 +490,10 @@ export function registerMortgageImportChannels({
         householdId: metadata.household.id, loanId, accountId, scope,
       });
       runtimeState.ledgerGeneration += 1;
+      associateMortgagePaymentsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        { householdId: metadata.household.id, loanId, accountId, savedDescription: "The payment scope" },
+      );
       return result;
     });
   });
@@ -527,6 +535,10 @@ export function registerMortgageImportChannels({
         householdId: metadata.household.id, loanId, accountId, candidate, currencyCode, searchWindowDays,
       });
       runtimeState.ledgerGeneration += 1;
+      associateMortgagePaymentsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        { householdId: metadata.household.id, accountId, savedDescription: "The transaction currency" },
+      );
       return transaction;
     });
   });

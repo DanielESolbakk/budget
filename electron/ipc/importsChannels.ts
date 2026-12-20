@@ -29,7 +29,7 @@ import type { ImportJobHistoryEntry } from "../../src/domain/import/importJobHis
 import { decodeCsvBytes, parseRogalandCsvText } from "../../src/domain/import/parseCsvText.js";
 import { defaultParserAdapterRegistry } from "../../src/domain/import/parserAdapterRegistry.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
-import type { LedgerChannelContext } from "./context.js";
+import { associateMortgagePaymentsAfterSave, type LedgerChannelContext } from "./context.js";
 import {
   csvPreviewFailure,
   csvPreviewReceiptFailure,
@@ -49,6 +49,7 @@ export function registerImportsChannels({
   learnedCategoryRules,
   importPreviewRegistry,
   ledgerOperationCoordinator,
+  mortgageReconciliationService,
   activeImportPreflights,
   resolveDefaultAccountId,
   accountBelongsToHousehold,
@@ -62,6 +63,7 @@ export function registerImportsChannels({
   | "learnedCategoryRules"
   | "importPreviewRegistry"
   | "ledgerOperationCoordinator"
+  | "mortgageReconciliationService"
   | "activeImportPreflights"
   | "resolveDefaultAccountId"
   | "accountBelongsToHousehold"
@@ -69,10 +71,13 @@ export function registerImportsChannels({
 >): void {
   type AppendImport = typeof localLedgerDatabase.appendImportJobAndTransactions;
 
-  function runClaimedStatementImport<T>(previewId: string, run: (append: AppendImport) => T): T {
+  function runClaimedStatementImport<T>(
+    previewId: string, householdId: string, accountId: string, run: (append: AppendImport) => T
+  ): T {
     let committed = false;
+    let result: T;
     try {
-      return run((...args) => {
+      result = run((...args) => {
         const insertedCount = localLedgerDatabase.appendImportJobAndTransactions(...args);
         committed = true;
         importPreviewRegistry.complete(previewId);
@@ -87,6 +92,13 @@ export function registerImportsChannels({
     } finally {
       if (!committed) importPreviewRegistry.release(previewId);
     }
+    if (committed) {
+      associateMortgagePaymentsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        { householdId, accountId, savedDescription: "The imported statement" },
+      );
+    }
+    return result;
   }
 
   ipcMain.handle("import:preflight:cancel", (event, requestId: unknown): boolean => {
@@ -319,7 +331,7 @@ export function registerImportsChannels({
         throw error;
       }
 
-      return runClaimedStatementImport(parsedInput.previewId!, (appendImportJobAndTransactions) => {
+      return runClaimedStatementImport(parsedInput.previewId!, householdId, accountId, (appendImportJobAndTransactions) => {
         const csvText = decodeCsvBytes(csvBytes);
         const rows = parseRogalandCsvText(csvText);
         const canonicalPath = process.platform === "win32" ? resolve(request.filePath).toLowerCase() : resolve(request.filePath);
@@ -522,7 +534,7 @@ export function registerImportsChannels({
       const importJobId = `import-pdf-${randomUUID()}`;
       const now = new Date().toISOString();
 
-      return runClaimedStatementImport(parsedInput.previewId!, (appendImportJobAndTransactions) =>
+      return runClaimedStatementImport(parsedInput.previewId!, householdId, accountId, (appendImportJobAndTransactions) =>
         runPdfImportWorkflow({
           pdfText,
           sourceDocument,

@@ -144,4 +144,11 @@ describe("mortgage payment decisions", () => {
         .toThrow(/unlink/i);
     }
   });
+
+  it("rejects an automatically created decision that claims a manual match", () => {
+    const decision: MortgagePaymentDecision = {
+      ...rejected, action: "confirm", decisionOrigin: "automatic", matchMethod: "manual",
+    };
+    expect(() => assessMortgagePaymentDecisions([decision])).toThrow(/invalid/i);
+  });
 });

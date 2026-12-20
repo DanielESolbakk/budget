@@ -33,6 +33,11 @@ export interface MortgageAssociationBenchmarkResult {
     hostProfile: MortgageAssociationBenchmarkHostProfile;
   };
   metrics: {
+    automaticAssociation: {
+      linkedCount: number;
+      allLinksUseExpectedSyntheticTransactions: boolean;
+      workflowMs: number;
+    };
     correctness: {
       previewMatchCount: number;
       previewCashEventCount: number;

@@ -349,7 +349,7 @@ export function MortgagePaymentReview({
   return (
     <section role="region" aria-label="Mortgage payment review" aria-busy={isWorking}>
       <h5 ref={reviewHeading} tabIndex={-1}>Mortgage payment review</h5>
-      <p>A link records your decision; it does not prove payment or arrears.</p>
+      <p>Links do not prove payment or arrears. You can review or unlink them.</p>
       <label>
         Payment account
         <select
@@ -797,6 +797,7 @@ export function MortgagePaymentReview({
                   <p>
                     Confirmed link for period starting {association.periodStartIso}
                     {association.status === "needs-review" ? " — needs review" : ""}.{" "}
+                    {association.decisionOrigin === "automatic" && "Automatically linked. "}
                     {association.bookedTransaction === null
                       ? "Booked transaction no longer available."
                       : `${association.bookedTransaction.bookedAtIso}, ${association.bookedTransaction.merchantRaw}, ${
