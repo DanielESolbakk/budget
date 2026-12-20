@@ -207,6 +207,36 @@ describe("mortgage bank refresh and lifecycle", () => {
       expect(versionA.documents).toEqual(sourceBefore);
     });
 
+    it("retains both a repayment and corrected rate change when evaluating undo", () => {
+      const rate: LoanChangeRecord = {
+        id: "rate-change", loanId: "loan-a", householdId: "household-a",
+        effectiveDateIso: "2028-04-01", recordedAtIso: "2028-03-15T09:00:00.000Z",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      };
+      const repayment: LoanChangeRecord = {
+        id: "extra-repayment", loanId: "loan-a", householdId: "household-a",
+        effectiveDateIso: "2028-04-15", recordedAtIso: "2028-03-16T09:00:00.000Z",
+        change: { kind: "extra-repayment", amountMinor: 25_000 },
+      };
+      const correction: LoanChangeRecord = {
+        ...rate, id: "rate-correction", effectiveDateIso: "2028-05-01",
+        recordedAtIso: "2028-03-17T09:00:00.000Z",
+        correction: { action: "supersede", targetEventId: rate.id },
+      };
+      const changes: LoanChangeHistoryEntry[] = [rate, repayment, correction];
+      const before = structuredClone(changes);
+
+      expect(getInvalidatedMortgageSchedulePeriodKeys(versionA, acceptA, getEffectiveLoanChangeRecords(changes)))
+        .toEqual(["2028", "2028-04", "2028-05"]);
+      expect(getMortgageUndoConflicts(acceptB, [acceptA, acceptB], [versionA, versionB], changes))
+        .toEqual([
+          { kind: "loan-change", eventId: "extra-repayment", effectiveDateIso: "2028-04-15" },
+          { kind: "loan-change", eventId: "rate-correction", effectiveDateIso: "2028-05-01" },
+          { kind: "predecessor-invalid", periodKeys: ["2028", "2028-04", "2028-05"] },
+        ]);
+      expect(changes).toEqual(before);
+    });
+
     it("requires a fresh conflict evaluation after a later change is reversed", () => {
       const reviewedA: MortgageEvidenceVersion = {
         ...versionA,
