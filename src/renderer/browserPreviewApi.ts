@@ -292,6 +292,7 @@ export function resolveRendererBudgetApi(
       previewUndo: desktopOnlyAction,
       getPaymentScope: desktopOnlyAction,
       reviewImportedPayments: desktopOnlyAction,
+      listPaymentsNeedingReview: desktopOnlyAction,
       savePaymentScope: desktopOnlyAction,
       previewPayments: desktopOnlyAction,
       confirmPaymentCurrency: desktopOnlyAction,

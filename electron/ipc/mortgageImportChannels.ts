@@ -460,6 +460,16 @@ export function registerMortgageImportChannels({
     });
   });
 
+  ipcMain.handle("mortgageImport:listPaymentsNeedingReview", (event, input: unknown) => {
+    assertTrustedRenderer(event);
+    const { loanId } = parseLoanIdInput(input);
+    return ledgerOperationCoordinator.runExclusive(() => {
+      const metadata = localLedgerDatabase.loadRuntimeMetadata();
+      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      return mortgageReconciliationService.listPaymentsNeedingReview({ householdId: metadata.household.id, loanId });
+    });
+  });
+
   ipcMain.handle("mortgageImport:savePaymentScope", (event, input: unknown) => {
     assertTrustedRenderer(event);
     if (!isRecord(input)) throw new Error("Mortgage payment scope request must be an object.");

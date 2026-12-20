@@ -25,6 +25,7 @@ import type {
   MortgagePaymentScope,
   MortgagePaymentScopeSetting,
   MortgageImportReviewHint,
+  MortgageUndoPaymentReview,
 } from "../shared/mortgageCashEvents.js";
 import type { MortgagePaymentDecision } from "../domain/import/mortgagePaymentDecisions.js";
 import type { MortgageHistoricalPaymentDecision } from "../domain/import/mortgageHistoricalPaymentDecisions.js";
@@ -232,6 +233,7 @@ export interface MortgageImportApi {
   previewUndo: (loanId: string) => Promise<MortgageEvidenceUndoPreview>;
   getPaymentScope: (loanId: string) => Promise<MortgagePaymentScope | null>;
   reviewImportedPayments: (importJobId: string) => Promise<readonly MortgageImportReviewHint[]>;
+  listPaymentsNeedingReview: (loanId: string) => Promise<readonly MortgageUndoPaymentReview[]>;
   savePaymentScope: (input: {
     loanId: string; accountId: string; scope: MortgagePaymentScopeSetting["scope"];
   }) => Promise<MortgagePaymentScope>;
@@ -608,6 +610,8 @@ const budgetApi: BudgetApi = {
       ipcRenderer.invoke("mortgageImport:getPaymentScope", { loanId }),
     reviewImportedPayments: (importJobId) =>
       ipcRenderer.invoke("mortgageImport:reviewImportedPayments", { importJobId }),
+    listPaymentsNeedingReview: (loanId) =>
+      ipcRenderer.invoke("mortgageImport:listPaymentsNeedingReview", { loanId }),
     savePaymentScope: (input) =>
       ipcRenderer.invoke("mortgageImport:savePaymentScope", input),
     previewPayments: (input) =>
