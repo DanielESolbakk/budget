@@ -2070,6 +2070,34 @@ describe("mortgage bank refresh recovery", () => {
           .flatMap((document) => document.parsedDocument.scheduleRows))
           .toEqual(originalScheduleRows);
 
+        const refreshedDetailsPath = join(directory, "refreshed-details.html");
+        writeFileSync(refreshedDetailsPath, readFileSync(
+          join(fixtures, "rogaland-2026-11-mortgage-details-dated.html"), "utf8"
+        ).replace("21.11.2026", "23.11.2026"), "utf8");
+        timestamp = Date.parse("2026-11-24T12:00:00.000Z");
+        const refresh = await service.previewFiles({
+          filePaths: [refreshedDetailsPath, join(fixtures, "rogaland-2026-11-mortgage-schedule.html")],
+          target: { kind: "existing", loanId },
+          attachmentConfirmed: true,
+        });
+        const refreshed = service.acceptPreview(refresh.previewId, false, false, { kind: "same-loan" });
+        const undo = service.previewUndo(loanId);
+        expect(undo.conflicts).toEqual([]);
+        const undoResult = service.confirmUndo(undo.previewId);
+        expect(undoResult.restoredVersionId).toBe(accepted.id);
+        expect(service.confirmUndo(undo.previewId)).toEqual(undoResult);
+        expect(service.listEvidenceSummaries().find((summary) => summary.isActive)?.id).toBe(accepted.id);
+        expect(service.listEvidenceSummaries().find((summary) => summary.id === refreshed.id)?.isActive).toBe(false);
+        expect(registry.listChanges(loanId)).toEqual([rateChange, extraRepayment, correction, closure]);
+        expect(getEffectiveLoanChangeRecords(registry.listChanges(loanId))).toEqual([
+          rateChange, closure, correction,
+        ]);
+        expect(service.listEvidenceSummaries().find((summary) => summary.isActive))
+          .toMatchObject({ retiredSchedulePeriodKeys: ["2026-12"] });
+        expect(cashEvents(database)).toEqual(expectedCashEvents);
+        expect(database.loadLedgerSnapshotData().transactions).toEqual([transaction]);
+        expect(database.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
+
         database.close();
         databaseIsOpen = false;
         reopenedDatabase = createLocalLedgerDatabase({ dbPath: databasePath });
