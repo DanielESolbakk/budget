@@ -184,6 +184,7 @@ export function ReviewWorkspace({
             <MonthlyTotalsSection
               viewContract={state.viewContract}
               refreshKey={refreshKey}
+              ledgerReplacementRevision={ledgerReplacementRevision}
               {...(onOpenMortgageReview === undefined ? {} : { onOpenMortgageReview })}
               onOpenTransactions={() => {
                 if (snapshot !== null) onOpenPeriodTransactions(

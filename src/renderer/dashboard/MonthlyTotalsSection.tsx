@@ -1,5 +1,7 @@
 import React from "react";
 import type { DashboardViewContract } from "../../shared/dashboard.js";
+import { filterMortgageCashEvents, type MortgageCashEvent } from "../../shared/mortgageCashEvents.js";
+import type { Account } from "../../domain/types.js";
 import { MortgageCashEventsList } from "../MortgageCashEventsList.js";
 import {
   getAdjacentReportingPeriod,
@@ -29,6 +31,7 @@ export interface MonthlyTotalsSectionProps {
   onOpenMortgageReview?: (loanId: string) => void;
   isChangingPeriod?: boolean;
   isReportStale?: boolean;
+  ledgerReplacementRevision?: number;
 }
 
 type LoadedDashboardViewContract = Exclude<DashboardViewContract, { state: "loading" }>;
@@ -41,6 +44,7 @@ export function MonthlyTotalsSection({
   onOpenMortgageReview,
   isChangingPeriod = false,
   isReportStale = false,
+  ledgerReplacementRevision = 0,
 }: MonthlyTotalsSectionProps): React.JSX.Element {
   const isPaydayPeriod = viewContract.state !== "loading" &&
     viewContract.snapshot.reportingPeriodRule.type !== "calendar-month";
@@ -103,18 +107,12 @@ export function MonthlyTotalsSection({
         Income minus expenses; not spendable cash until your next income.
       </p>
       <MonthlyComparisonSummary viewContract={viewContract} refreshKey={refreshKey} />
-      {mortgageCashEvents.length > 0 && (
-        <div className="mortgage-cash-events">
-          <h3>Scheduled mortgage obligations</h3>
-          <p className="field-help">
-            Scheduled obligations are separate from recorded transaction totals. A missing payment link does not establish arrears.
-          </p>
-          <MortgageCashEventsList
-            events={mortgageCashEvents}
-            {...(onOpenMortgageReview === undefined ? {} : { onOpenMortgageReview })}
-          />
-        </div>
-      )}
+      <MortgageOverview
+        key={ledgerReplacementRevision}
+        events={mortgageCashEvents}
+        refreshKey={refreshKey}
+        {...(onOpenMortgageReview === undefined ? {} : { onOpenMortgageReview })}
+      />
       <div className="monthly-report-actions">
         {onOpenTransactions !== undefined && (
           <button
@@ -151,6 +149,101 @@ export function MonthlyTotalsSection({
         </div>
       )}
     </section>
+  );
+}
+
+function MortgageOverview({
+  events,
+  refreshKey,
+  onOpenMortgageReview,
+}: {
+  events: readonly MortgageCashEvent[];
+  refreshKey: number;
+  onOpenMortgageReview?: (loanId: string) => void;
+}): React.JSX.Element | null {
+  const [accountId, setAccountId] = React.useState("");
+  const [currencyCode, setCurrencyCode] = React.useState("");
+  const [accounts, setAccounts] = React.useState<Account[]>([]);
+  const [accountState, setAccountState] = React.useState<"loading" | "ready" | "error">("loading");
+  const [retryCount, setRetryCount] = React.useState(0);
+  const hasEvents = events.length > 0;
+  const shouldLoadAccounts = hasEvents || accountId !== "" || currencyCode !== "";
+
+  React.useEffect(() => {
+    if (!shouldLoadAccounts) return;
+    let active = true;
+    setAccountState("loading");
+    window.budgetApi.accounts.getCurrent()
+      .then((context) => {
+        if (!active) return;
+        if (context === null) throw new Error("Household accounts are unavailable.");
+        setAccounts(context.accounts);
+        setAccountState("ready");
+      })
+      .catch(() => {
+        if (active) setAccountState("error");
+      });
+    return () => { active = false; };
+  }, [shouldLoadAccounts, refreshKey, retryCount]);
+
+  if (!shouldLoadAccounts) return null;
+
+  const currencies = [...new Set([
+    ...events.map((event) => event.currencyCode),
+    ...(currencyCode === "" ? [] : [currencyCode]),
+  ])].sort();
+  const visibleEvents = filterMortgageCashEvents(events, {
+    ...(accountId === "" ? {} : { accountId }),
+    ...(currencyCode === "" ? {} : { currencyCode }),
+  });
+  const selectedAccountUnavailable = accountId !== "" && !accounts.some((account) => account.id === accountId);
+
+  return (
+    <div className="mortgage-cash-events">
+      <h3>Scheduled mortgage obligations</h3>
+      <p className="field-help">
+        Scheduled obligations are separate from recorded transaction totals. A missing payment link does not establish arrears.
+      </p>
+      <div className="mortgage-overview-filters" role="group" aria-label="Mortgage obligation filters">
+        <label>
+          Mortgage account
+          <select value={accountId} disabled={accountState !== "ready"} onChange={(event) => setAccountId(event.target.value)}>
+            <option value="">All accounts</option>
+            {selectedAccountUnavailable && <option value={accountId}>Previously selected account unavailable</option>}
+            {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+          </select>
+        </label>
+        <label>
+          Mortgage currency
+          <select value={currencyCode} onChange={(event) => setCurrencyCode(event.target.value)}>
+            <option value="">All currencies</option>
+            {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+          </select>
+        </label>
+        {(accountId !== "" || currencyCode !== "") && (
+          <button type="button" className="action-secondary" onClick={() => {
+            setAccountId("");
+            setCurrencyCode("");
+          }}>Clear mortgage filters</button>
+        )}
+      </div>
+      <p className="field-help">
+        Filters apply only to mortgage obligations; income and expenses remain household-wide.
+        Unknown, partial and grouped payment scopes remain visible when filtering accounts.
+      </p>
+      {accountState === "error" && (
+        <p role="alert">
+          Unable to load household accounts.{" "}
+          <button type="button" onClick={() => setRetryCount((count) => count + 1)}>Try again</button>
+        </p>
+      )}
+      {visibleEvents.length === 0
+        ? <p role="status">No mortgage obligations match these filters for this period.</p>
+        : <MortgageCashEventsList
+            events={visibleEvents}
+            {...(onOpenMortgageReview === undefined ? {} : { onOpenMortgageReview })}
+          />}
+    </div>
   );
 }
 
