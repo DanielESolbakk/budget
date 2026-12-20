@@ -311,14 +311,18 @@ export function LoanChangeHistoryPanel({
         </div>
         {changeKind === "rate-change" && (
           <div className="loan-field">
-            <label htmlFor={`${prefix}-rate`}>Annual interest rate (%)</label>
+            <label htmlFor={`${prefix}-rate`}>Nominal annual rate (%)</label>
             <input
               id={`${prefix}-rate`}
+              aria-describedby={`${prefix}-rate-help`}
               inputMode="decimal"
               onChange={(event) => setRatePercent(event.currentTarget.value)}
               required
               value={ratePercent}
             />
+            <p className="loan-required-note" id={`${prefix}-rate-help`}>
+              Enter the nominal rate from your loan terms. The effective rate is recorded separately.
+            </p>
           </div>
         )}
         {changeKind === "extra-repayment" && (
