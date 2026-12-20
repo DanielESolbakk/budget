@@ -197,45 +197,56 @@ function MortgageOverview({
     ...(currencyCode === "" ? {} : { currencyCode }),
   });
   const selectedAccountUnavailable = accountId !== "" && !accounts.some((account) => account.id === accountId);
+  const activeFilterCount = Number(accountId !== "") + Number(currencyCode !== "");
 
   return (
     <div className="mortgage-cash-events">
-      <h3>Scheduled mortgage obligations</h3>
-      <p className="field-help">
-        Scheduled obligations are separate from recorded transaction totals. A missing payment link does not establish arrears.
-      </p>
-      <div className="mortgage-overview-filters" role="group" aria-label="Mortgage obligation filters">
-        <label>
-          Mortgage account
-          <select value={accountId} disabled={accountState !== "ready"} onChange={(event) => setAccountId(event.target.value)}>
-            <option value="">All accounts</option>
-            {selectedAccountUnavailable && <option value={accountId}>Previously selected account unavailable</option>}
-            {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
-          </select>
-        </label>
-        <label>
-          Mortgage currency
-          <select value={currencyCode} onChange={(event) => setCurrencyCode(event.target.value)}>
-            <option value="">All currencies</option>
-            {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
-          </select>
-        </label>
-        {(accountId !== "" || currencyCode !== "") && (
-          <button type="button" className="action-secondary" onClick={() => {
-            setAccountId("");
-            setCurrencyCode("");
-          }}>Clear mortgage filters</button>
-        )}
+      <div className="mortgage-overview-header">
+        <h3>Mortgage payments</h3>
+        <details className="mortgage-filter-disclosure">
+          <summary>
+            Filter mortgages {activeFilterCount > 0 && <span>{activeFilterCount} active</span>}
+          </summary>
+          <div className="mortgage-overview-filters" role="group" aria-label="Mortgage obligation filters">
+            <label>
+              Mortgage account
+              <select value={accountId} disabled={accountState !== "ready"} onChange={(event) => setAccountId(event.target.value)}>
+                <option value="">All accounts</option>
+                {selectedAccountUnavailable && <option value={accountId}>Previously selected account unavailable</option>}
+                {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+              </select>
+            </label>
+            <label>
+              Mortgage currency
+              <select value={currencyCode} onChange={(event) => setCurrencyCode(event.target.value)}>
+                <option value="">All currencies</option>
+                {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+              </select>
+            </label>
+            {activeFilterCount > 0 && (
+              <button type="button" className="action-secondary" onClick={() => {
+                setAccountId("");
+                setCurrencyCode("");
+              }}>Clear mortgage filters</button>
+            )}
+          </div>
+          <p className="field-help">
+            Mortgage filters do not change income or expenses. Uncertain account matches stay visible.
+          </p>
+          <p className="field-help">
+            Scheduled obligations are separate from recorded transaction totals. A missing payment link does not establish arrears.
+          </p>
+        </details>
       </div>
-      <p className="field-help">
-        Filters apply only to mortgage obligations; income and expenses remain household-wide.
-        Unknown, partial and grouped payment scopes remain visible when filtering accounts.
-      </p>
+      {accountState === "loading" && <p role="status">Loading mortgage accounts...</p>}
       {accountState === "error" && (
         <p role="alert">
           Unable to load household accounts.{" "}
           <button type="button" onClick={() => setRetryCount((count) => count + 1)}>Try again</button>
         </p>
+      )}
+      {accountState === "ready" && selectedAccountUnavailable && (
+        <p role="status">Previously selected mortgage account unavailable. Open filters to change it.</p>
       )}
       {visibleEvents.length === 0
         ? <p role="status">No mortgage obligations match these filters for this period.</p>

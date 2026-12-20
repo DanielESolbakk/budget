@@ -1882,6 +1882,40 @@ section[aria-label="Payday-period totals"] dd[aria-label="Period net"] {
   align-items: flex-start;
 }
 
+.mortgage-overview-header {
+  display: flow-root;
+}
+
+.mortgage-overview-header h3 {
+  float: left;
+  margin: 0.65rem 1rem 0 0;
+}
+
+.mortgage-filter-disclosure > summary {
+  margin-left: auto;
+}
+
+.mortgage-filter-disclosure > summary,
+.mortgage-overview-details > summary {
+  width: fit-content;
+  min-height: 44px;
+  padding-block: 0.65rem;
+  color: var(--orange);
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.mortgage-filter-disclosure > summary span {
+  margin-left: 0.25rem;
+  color: var(--paper-muted);
+  font-weight: 400;
+}
+
+.mortgage-filter-disclosure .field-help {
+  margin-top: 0.5rem;
+}
+
 .mortgage-overview-filters {
   display: flex;
   flex-wrap: wrap;
@@ -1908,6 +1942,63 @@ section[aria-label="Payday-period totals"] dd[aria-label="Period net"] {
   white-space: normal;
 }
 
+.mortgage-cash-events .financial-rows .mortgage-overview-obligation {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.4rem;
+  justify-items: start;
+}
+
+.mortgage-overview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.4rem 1rem;
+  width: 100%;
+}
+
+.mortgage-overview-heading .mortgage-cash-event-values {
+  display: grid;
+  flex: 0 1 auto;
+  min-width: 11.25rem;
+  text-align: right;
+}
+
+.mortgage-overview-title {
+  display: grid;
+  min-width: 0;
+  gap: 0.2rem;
+}
+
+.mortgage-overview-title > span,
+.mortgage-overview-heading .mortgage-cash-event-values > span {
+  color: var(--paper-muted);
+  font-size: 0.875rem;
+}
+
+.mortgage-overview-title time {
+  white-space: nowrap;
+}
+
+.mortgage-overview-heading .mortgage-cash-event-values strong {
+  font-size: 1.15rem;
+}
+
+.mortgage-overview-status {
+  font-weight: 600;
+}
+
+.mortgage-overview-details {
+  width: 100%;
+}
+
+.mortgage-overview-detail-values {
+  display: grid;
+  gap: 0.2rem;
+  margin-top: 0.5rem;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 680px) {
   .mortgage-cash-events .financial-rows li {
     display: grid;
@@ -1916,6 +2007,10 @@ section[aria-label="Payday-period totals"] dd[aria-label="Period net"] {
   }
 
   .mortgage-cash-events .financial-row-value {
+    text-align: left;
+  }
+
+  .mortgage-overview-heading .mortgage-cash-event-values {
     text-align: left;
   }
 }

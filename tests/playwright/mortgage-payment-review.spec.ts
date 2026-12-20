@@ -89,6 +89,26 @@ test("opens the selected loan review from the overview and import setup reminder
     exact: true,
   });
   await expect(overviewReviewButton).toBeVisible();
+  const compactObligation = dashboard.monthlyTotalsSection.getByRole("list", {
+    name: "Mortgage obligations", exact: true,
+  }).getByRole("listitem");
+  const filterToggle = dashboard.monthlyTotalsSection.getByText(/^Filter mortgages/);
+  const mortgageAccount = dashboard.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage account" });
+  await expect(filterToggle).toBeVisible();
+  await expect(mortgageAccount).toBeHidden();
+  await filterToggle.focus();
+  await window.keyboard.press("Enter");
+  await expect(mortgageAccount).toBeVisible();
+  await window.keyboard.press("Enter");
+  await expect(mortgageAccount).toBeHidden();
+  const plannedPrincipal = compactObligation.getByText("Planned principal 1 000,00 kr.", { exact: true });
+  await expect(plannedPrincipal).toBeHidden();
+  const paymentDetails = compactObligation.getByText("Payment details", { exact: true });
+  await paymentDetails.focus();
+  await window.keyboard.press("Enter");
+  await expect(plannedPrincipal).toBeVisible();
+  await window.keyboard.press("Enter");
+  await expect(plannedPrincipal).toBeHidden();
   const compactSectionWidth = await dashboard.monthlyTotalsSection.evaluate((section) => ({
     scrollWidth: section.scrollWidth,
     clientWidth: section.clientWidth,
@@ -1426,6 +1446,10 @@ test("shows split mortgage debits across accounts for review without recording a
   await expect(dashboard.expenseValue).toContainText("1 100,00");
   await dashboard.filterMortgageAccount("Savings");
   await dashboard.filterMortgageCurrency("NOK");
+  await dashboard.monthlyTotalsSection.getByText(/^Filter mortgages/).click();
+  await expect(dashboard.monthlyTotalsSection.getByText(/Filter mortgages.*2 active/))
+    .toBeVisible();
+  await dashboard.monthlyTotalsSection.getByText(/^Filter mortgages/).click();
   await expect(obligation).toContainText("Split payment needs review");
   await expect(dashboard.expenseValue).toContainText("1 100,00");
   const reviewButtonBox = await obligation.getByRole("button", {
@@ -1466,7 +1490,7 @@ test("shows split mortgage debits across accounts for review without recording a
     .getByRole("button", { name: "Link to loan", exact: true }).click();
   await expect(review).toContainText("Historical loan link saved.");
   await appShell.openWorkspace("Review");
-  await expect(obligation).toContainText("No confirmed payment link");
+  await expect(obligation).toContainText("Payment not confirmed");
 
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Split review mortgage");
@@ -1557,6 +1581,7 @@ test("shows split mortgage debits across accounts for review without recording a
 
     await restartedShell.openWorkspace("Review");
     await restartedDashboard.selectMonth("2026-01");
+    await restartedDashboard.openMortgageFilters();
     await expect(restartedDashboard.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage account" }))
       .toHaveValue("");
     await expect(restartedDashboard.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage currency" }))
@@ -2030,6 +2055,8 @@ test("links an explicit mortgage reversal and preserves both booked transactions
   const obligation = dashboard.monthlyTotalsSection.getByRole("list", {
     name: "Mortgage obligations", exact: true,
   }).getByRole("listitem");
+  await expect(obligation.getByText("Explicit reversal linked. Payment review remains open.", { exact: true }))
+    .toBeVisible();
   await expect(obligation).toContainText("Explicit reversal linked: Synthetic mortgage refund");
   await expect(obligation).toContainText(/Previously linked\s+−1\s?100,00/);
   await expect(obligation).not.toContainText(/Previously linked\s+1\s?100,00/);
