@@ -22,6 +22,7 @@ import {
   type MortgageScheduleYearSummary,
 } from "../../../domain/import/mortgageScheduleCoverage.js";
 import { useImportPreflight } from "../../import/useImportPreflight.js";
+import { formatReportingDate } from "../../reportingPeriodDisplay.js";
 import { errorMessage } from "../registryErrorMessage.js";
 import { formatAmount } from "./loanFormState.js";
 import { MortgagePaymentReview } from "./MortgagePaymentReview.js";
@@ -882,6 +883,13 @@ export function LoanMortgageImportPanel({
   const [undoError, setUndoError] = React.useState<string | null>(null);
   const undoReviewButtonRef = React.useRef<HTMLButtonElement>(null);
   const [undoStatus, setUndoStatus] = React.useState<string | null>(null);
+  const [undoReviewPayments, setUndoReviewPayments] =
+    React.useState<MortgageEvidenceUndoPreview["linkedPayments"]>([]);
+  const [undoPaymentReviewRequest, setUndoPaymentReviewRequest] = React.useState<{
+    accountId: string;
+    requestId: number;
+  } | null>(null);
+  const undoPaymentReviewRequestId = React.useRef(0);
   const [isUndoWorking, setIsUndoWorking] = React.useState(false);
   const [periodReconciliationError, setPeriodReconciliationError] = React.useState<string | null>(null);
   const [periodReconciliationStatus, setPeriodReconciliationStatus] = React.useState<{
@@ -986,6 +994,7 @@ export function LoanMortgageImportPanel({
       setStatus(null);
       setUndoPreview(null);
       setLocallyUndoneVersionId(undoPreview.selectedVersionId);
+      setUndoReviewPayments(undoPreview.linkedPayments);
       setUndoStatus(
         result.restoredVersionId === null
           ? "No active bank plan is selected."
@@ -1528,12 +1537,19 @@ export function LoanMortgageImportPanel({
   }: (typeof scheduleMappingFieldDefinitions)[number]) => {
     if (selectedMappingCandidate === undefined) return null;
     const key = scheduleMappingFieldKey(selectedMappingCandidate, field);
+    const selectedHeader = scheduleMappingFields[key] ?? "";
+    const headers = selectedMappingCandidate.candidate.sourceHeaders;
+    const matchingIndexes = headers.flatMap((header, index) => header === selectedHeader ? [index] : []);
+    const sampleIndex = matchingIndexes.length === 1 ? matchingIndexes[0] : undefined;
+    const sampleId = `mortgage-mapping-${preview?.previewId ?? ""}-${field}-sample`;
     return (
       <label key={field}>
         {label}
         <select
           aria-label={label}
-          aria-describedby={`mortgage-mapping-${preview?.previewId ?? ""}-${field}-hint`}
+          aria-describedby={`mortgage-mapping-${preview?.previewId ?? ""}-${field}-hint${
+            selectedHeader === "" ? "" : ` ${sampleId}`
+          }`}
           aria-required={required}
           value={scheduleMappingFields[key] ?? ""}
           onChange={(event) => {
@@ -1552,6 +1568,17 @@ export function LoanMortgageImportPanel({
           ))}
         </select>
         <span id={`mortgage-mapping-${preview?.previewId ?? ""}-${field}-hint`}>{description}</span>
+        {selectedHeader !== "" && (
+          <span id={sampleId}>
+            {sampleIndex === undefined
+              ? "More than one column has this name; check the source table."
+              : `Sample for ${selectedHeader}: ${
+                selectedMappingCandidate.candidate.sampleRows
+                  .map((row) => row[sampleIndex] || "Empty")
+                  .join("; ") || "No sample values"
+              }`}
+          </span>
+        )}
       </label>
     );
   };
@@ -1956,6 +1983,7 @@ export function LoanMortgageImportPanel({
                     <div className="loan-mortgage-evidence-undo-actions">
                       <button
                         type="button"
+                        className={undoPreview.conflicts.length > 0 && !isUndoWorking ? "undo-blocked" : undefined}
                         disabled={isUndoWorking || undoPreview.conflicts.length > 0}
                         onClick={() => void confirmEvidenceUndo()}
                       >
@@ -1974,6 +2002,41 @@ export function LoanMortgageImportPanel({
               )}
             </>
           )}
+          {undoReviewPayments.length > 0 && (
+            <div role="region" aria-label="Payments to review after undo">
+              <h5>Payments to review after undo</h5>
+              <p>These links may need review. Find the payments again to check their current status.</p>
+              <ul>
+                {undoReviewPayments.map((payment) => (
+                  <li key={payment.decisionId}>
+                    {payment.bookedTransaction === null
+                      ? "Booked transaction unavailable"
+                      : `${formatReportingDate(payment.bookedTransaction.bookedAtIso.slice(0, 10))}: ${
+                        payment.bookedTransaction.merchantRaw
+                      }, ${formatEvidenceAmount(
+                        payment.bookedTransaction.amountMinor, payment.bookedTransaction.currencyCode
+                      )}`}
+                    {" "}({payment.accountName}; bank period {formatReportingDate(payment.periodStartIso)})
+                  </li>
+                ))}
+              </ul>
+              {[...new Map(undoReviewPayments.map((payment) => [
+                payment.accountId, payment.accountName,
+              ])).entries()].map(([accountId, accountName]) => (
+                <button
+                  key={accountId}
+                  type="button"
+                  disabled={isUndoWorking}
+                  onClick={() => setUndoPaymentReviewRequest({
+                    accountId,
+                    requestId: ++undoPaymentReviewRequestId.current,
+                  })}
+                >
+                  Review payments in {accountName}
+                </button>
+              ))}
+            </div>
+          )}
           {undoPreview === null && undoError !== null && <p role="alert">{undoError}</p>}
         </section>
       )}
@@ -1981,6 +2044,10 @@ export function LoanMortgageImportPanel({
         <MortgagePaymentReview key={`${loanId}:${activeEvidence?.id ?? "none"}`} loanId={loanId}
           onPaymentChanged={onMortgageDataChanged}
           openRequestId={openPaymentReviewRequestId ?? null}
+          accountReviewRequest={undoPaymentReviewRequest}
+          onAccountReviewRequestHandled={(requestId) => setUndoPaymentReviewRequest((request) =>
+            request?.requestId === requestId ? null : request
+          )}
           {...(onPaymentReviewRequestHandled === undefined
             ? {}
             : { onOpenRequestHandled: onPaymentReviewRequestHandled })} />
@@ -2584,6 +2651,7 @@ export function LoanMortgageImportPanel({
                   <label>
                     <input
                       checked={continuityKind === "replacement"}
+                      aria-describedby={`mortgage-replacement-hint-${preview.previewId}`}
                       disabled={isWorking || availableRelatedLoans.length === 0}
                       name={`mortgage-continuity-${preview.previewId}`}
                       onChange={() => setContinuityKind("replacement")}
@@ -2591,6 +2659,9 @@ export function LoanMortgageImportPanel({
                     />
                     Replacement loan
                   </label>
+                  <p id={`mortgage-replacement-hint-${preview.previewId}`} className="loan-mortgage-import-note">
+                    This loan replaces another existing loan; choose which one and when.
+                  </p>
                   {continuityKind === "replacement" && (
                     <div className="loan-mortgage-continuity-fields">
                       <label htmlFor={`mortgage-replaced-loan-${preview.previewId}`}>
@@ -2623,6 +2694,7 @@ export function LoanMortgageImportPanel({
                   <label>
                     <input
                       checked={continuityKind === "additional-borrowing"}
+                      aria-describedby={`mortgage-additional-hint-${preview.previewId}`}
                       disabled={isWorking || availableRelatedLoans.length === 0}
                       name={`mortgage-continuity-${preview.previewId}`}
                       onChange={() => setContinuityKind("additional-borrowing")}
@@ -2630,6 +2702,9 @@ export function LoanMortgageImportPanel({
                     />
                     Additional borrowing
                   </label>
+                  <p id={`mortgage-additional-hint-${preview.previewId}`} className="loan-mortgage-import-note">
+                    This loan adds borrowing alongside another existing loan; neither loan is replaced.
+                  </p>
                   {continuityKind === "additional-borrowing" && (
                     <div className="loan-mortgage-continuity-fields">
                       <label htmlFor={`mortgage-related-loan-${preview.previewId}`}>

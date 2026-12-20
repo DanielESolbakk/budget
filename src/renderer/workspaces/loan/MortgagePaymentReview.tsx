@@ -34,11 +34,15 @@ export function MortgagePaymentReview({
   onPaymentChanged,
   openRequestId,
   onOpenRequestHandled,
+  accountReviewRequest,
+  onAccountReviewRequestHandled,
 }: {
   readonly loanId: string;
   readonly onPaymentChanged: () => void;
   readonly openRequestId?: number | null;
   readonly onOpenRequestHandled?: (requestId: number) => void;
+  readonly accountReviewRequest?: { readonly accountId: string; readonly requestId: number } | null;
+  readonly onAccountReviewRequestHandled?: (requestId: number) => void;
 }): React.JSX.Element {
   const [isOpen, setIsOpen] = React.useState(false);
   const [accounts, setAccounts] = React.useState<readonly Account[]>([]);
@@ -59,15 +63,22 @@ export function MortgagePaymentReview({
   const [status, setStatus] = React.useState<string | null>(null);
   const generation = React.useRef(0);
   const handledOpenRequestId = React.useRef<number | null>(null);
+  const handledAccountReviewRequestId = React.useRef<number | null>(null);
   const reviewHeading = React.useRef<HTMLHeadingElement>(null);
 
   React.useEffect(() => () => { generation.current += 1; }, []);
 
-  const openReview = React.useCallback(async (): Promise<void> => {
+  const openReview = React.useCallback(async (requestedAccountId?: string): Promise<void> => {
     const request = ++generation.current;
     setIsOpen(true);
     setIsWorking(true);
     setError(null);
+    if (requestedAccountId !== undefined) {
+      setAccountId("");
+      setPreview(null);
+      setHistorical(null);
+      setStatus(null);
+    }
     try {
       const [context, savedScope] = await Promise.all([
         window.budgetApi.accounts.getCurrent(),
@@ -76,7 +87,17 @@ export function MortgagePaymentReview({
       if (context === null) throw new Error("The household is not available.");
       if (request === generation.current) {
         setAccounts(context.accounts);
-        if (savedScope !== null) {
+        if (requestedAccountId !== undefined) {
+          if (!context.accounts.some((account) => account.id === requestedAccountId)) {
+            setAccountId("");
+            throw new Error("The affected payment account is no longer available. Choose an available account.");
+          }
+          setAccountId(requestedAccountId);
+          setCashScope(savedScope?.accountId === requestedAccountId && !savedScope.requiresReconfirmation
+            ? savedScope.scope : "unknown");
+          setScopeNeedsReview(savedScope?.accountId === requestedAccountId && savedScope.requiresReconfirmation);
+          setStatus("Find payment proposals to review the affected links using current evidence.");
+        } else if (savedScope !== null) {
           setAccountId(savedScope.accountId);
           setCashScope(savedScope.requiresReconfirmation ? "unknown" : savedScope.scope);
           setScopeNeedsReview(savedScope.requiresReconfirmation);
@@ -95,6 +116,14 @@ export function MortgagePaymentReview({
     void openReview();
     onOpenRequestHandled?.(openRequestId);
   }, [onOpenRequestHandled, openRequestId, openReview]);
+
+  React.useEffect(() => {
+    if (accountReviewRequest == null || handledAccountReviewRequestId.current === accountReviewRequest.requestId) return;
+    handledAccountReviewRequestId.current = accountReviewRequest.requestId;
+    void openReview(accountReviewRequest.accountId);
+    reviewHeading.current?.focus();
+    onAccountReviewRequestHandled?.(accountReviewRequest.requestId);
+  }, [accountReviewRequest, onAccountReviewRequestHandled, openReview]);
 
   React.useEffect(() => {
     if (isOpen) reviewHeading.current?.focus();
