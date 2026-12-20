@@ -69,6 +69,15 @@ test("opens the selected loan review from the overview and import setup reminder
   await evidencePreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(evidencePreview).toBeHidden();
 
+  await loans.addLoan({
+    label: "Other mortgage",
+    principal: "200000",
+    annualInterestRate: "5",
+    termYears: "25",
+    paymentAmount: "1500",
+    paymentFrequency: "monthly",
+    currencyCode: "NOK",
+  });
   await appShell.openWorkspace("Review");
   const dashboard = new DashboardPage(window);
   await dashboard.selectMonth("2026-01");
@@ -1056,7 +1065,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   const importButton = loan.getByRole("button", { name: "Import mortgage evidence", exact: true });
   if (await importButton.isVisible()) await importButton.click();
   await panel.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
-  await importPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+  await importPreview.getByRole("radio", { name: "This updates the existing plan for this loan", exact: true }).check();
   await importPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(importPreview).toBeHidden();
   const refreshedReview = await openPaymentReview();
@@ -1108,6 +1117,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   const reviewedLoan = loans.loan("Payment review mortgage");
   await reviewedLoan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
   const undoReview = reviewedLoan.getByRole("region", { name: "Mortgage evidence undo review", exact: true });
+  await expect(undoReview.getByText(/linked payments? will need review after undo/i)).toBeVisible();
   await expect(undoReview).toContainText("Second synthetic lender payment");
   await undoReview.getByRole("button", { name: "Confirm mortgage evidence undo", exact: true }).click();
   await reviewedLoan.getByRole("button", { name: "Review mortgage evidence undo", exact: true }).click();
@@ -1457,7 +1467,7 @@ test("shows both original obligations beside an unresolved combined payment from
     await preview.getByRole("button", {
       name: `Confirm attachment to ${loanLabel}`, exact: true,
     }).click();
-    await preview.getByRole("radio", { name: "Start a new evidence baseline", exact: true }).check();
+    await preview.getByRole("radio", { name: "Start a new plan history for this loan", exact: true }).check();
     await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
     await expect(preview).toBeHidden();
   };

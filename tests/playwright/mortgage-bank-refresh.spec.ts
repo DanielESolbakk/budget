@@ -57,10 +57,10 @@ test("replacement refresh and dependent undo keep the loan journey and forecast 
     const preview = loan.getByRole("region", { name: `Mortgage evidence preview for ${label}`, exact: true });
     if (decision === undefined) {
       await preview.getByRole("button", { name: `Confirm attachment to ${label}`, exact: true }).click();
-      const baseline = preview.getByRole("radio", { name: "Start a new evidence baseline", exact: true });
+      const baseline = preview.getByRole("radio", { name: "Start a new plan history for this loan", exact: true });
       if (await baseline.isVisible()) await baseline.check();
     } else if (decision === "same") {
-      await preview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+      await preview.getByRole("radio", { name: "This updates the existing plan for this loan", exact: true }).check();
     } else {
       await preview.getByRole("radio", { name: "Replacement loan", exact: true }).check();
       await preview.getByLabel("Loan being replaced", { exact: true }).selectOption({ label: replaced! });
@@ -435,6 +435,14 @@ test("mapped refresh compares changed periods and requires an explicit continuit
   await expect(changeComparisonLink).toBeVisible();
   await changeComparisonLink.click();
   await expect(comparison).toBeInViewport();
+  await expect(refreshPreview.getByRole("radio", {
+    name: "This updates the existing plan for this loan",
+    exact: true,
+  })).toBeVisible();
+  const visibleChanges = comparison.getByRole("region", { name: "Key changes" });
+  await expect(visibleChanges).toBeVisible();
+  await expect(visibleChanges).toContainText("Effective annual rate: 5.25% → 5.45%");
+  await expect(visibleChanges).toContainText(/Payment: NOK\s*1\s*099,00 → NOK\s*999,00/);
   await expect(comparison).toContainText("2026-11");
   await expect(comparison).toContainText("Changed");
   const changedPeriods = comparison.locator("details")
@@ -464,12 +472,12 @@ test("mapped refresh compares changed periods and requires an explicit continuit
     { exact: true }
   )).toBeVisible();
   await expect(refreshPreview.getByText(
-    "Choose Same loan refresh when the bank has updated this loan. Choose Start a new evidence baseline when this file begins a separate plan history.",
+    "An updated plan stays connected to the existing plan history. A new history starts a separate chain for this loan. Earlier evidence is kept in either case.",
     { exact: true }
   )).toBeVisible();
   await expect(acceptButton).toBeDisabled();
   await refreshPreview.getByRole("radio", {
-    name: "Same loan refresh",
+    name: "This updates the existing plan for this loan",
     exact: true,
   }).check();
   await expect(acceptButton).toBeEnabled();
@@ -646,8 +654,8 @@ test("annual refresh shows unknown coverage instead of a monetary change", async
   await expect(comparison).toContainText("Annual coverage unknown");
   await expect(comparison).toContainText("annual amounts cannot be compared");
   await expect(comparison.getByRole("row", { name: /2026 Changed/ })).toHaveCount(0);
-  await expect(preview.getByRole("radio", { name: "Same loan refresh", exact: true })).toBeDisabled();
-  await preview.getByRole("radio", { name: "Start a new evidence baseline", exact: true }).check();
+  await expect(preview.getByRole("radio", { name: "This updates the existing plan for this loan", exact: true })).toBeDisabled();
+  await preview.getByRole("radio", { name: "Start a new plan history for this loan", exact: true }).check();
   await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(preview).toBeHidden();
 });
@@ -874,14 +882,14 @@ test("refresh blocks a different loan part without allowing a same-loan decision
   await expect(preview.getByLabel("Source details and checks", { exact: true }))
     .toHaveAttribute("open");
   await expect(preview.getByRole("radio", {
-    name: "Same loan refresh",
+    name: "This updates the existing plan for this loan",
     exact: true,
   })).toBeDisabled();
   await expect(preview.getByRole("radio", {
-    name: "Start a new evidence baseline",
+    name: "Start a new plan history for this loan",
     exact: true,
   })).toBeDisabled();
-  await expect(preview).not.toContainText("Start a new evidence baseline instead");
+  await expect(preview).not.toContainText("Comparable overlap is unavailable. Start a new plan history instead");
   await expect(preview).not.toContainText("No comparable schedule periods");
   await expect(preview).toContainText("Comparison is unavailable until the source conflict is resolved.");
   await expect(preview).toContainText("Choose files for the selected loan");
@@ -1050,11 +1058,11 @@ test("older evidence remains separate from the active dated plan after restart a
       }).click();
     } else {
       await expect(preview.getByRole("radio", {
-        name: "Same loan refresh",
+        name: "This updates the existing plan for this loan",
         exact: true,
       })).toBeDisabled();
       await preview.getByRole("radio", {
-        name: "Start a new evidence baseline",
+        name: "Start a new plan history for this loan",
         exact: true,
       }).check();
       await expect(preview).toContainText(
@@ -1119,7 +1127,7 @@ test("older evidence remains separate from the active dated plan after restart a
       name: "Mortgage evidence preview for Dated mortgage",
       exact: true,
     });
-    await restartedPreview.getByRole("radio", { name: "Start a new evidence baseline", exact: true }).check();
+    await restartedPreview.getByRole("radio", { name: "Start a new plan history for this loan", exact: true }).check();
     await restartedPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
     await expect(restartedPreview).toBeHidden();
     await expect(restartedPanel).toContainText("Evidence was already accepted. No new version was created.");
@@ -1220,7 +1228,7 @@ test("contradictory paired source dates cannot replace accepted evidence", async
   await expect(preview).not.toContainText("a source date is missing");
   await expect(preview).toContainText("Comparison is unavailable until the source conflict is resolved.");
   await expect(preview.getByRole("radio", {
-    name: "Start a new evidence baseline",
+    name: "Start a new plan history for this loan",
     exact: true,
   })).toBeDisabled();
   await expect(preview).not.toContainText("This evidence will be saved separately");
@@ -1526,7 +1534,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
     name: "Mortgage evidence preview for Change history mortgage",
     exact: true,
   });
-  await repeatPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+  await repeatPreview.getByRole("radio", { name: "This updates the existing plan for this loan", exact: true }).check();
   await repeatPreview.getByRole("button", {
     name: "Accept mortgage evidence",
     exact: true,
@@ -2031,7 +2039,7 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
     if (index === 0) {
       await preview.getByRole("button", { name: `Confirm attachment to ${label}`, exact: true }).click();
     } else {
-      await preview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+      await preview.getByRole("radio", { name: "This updates the existing plan for this loan", exact: true }).check();
     }
     await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
     await expect(preview).toBeHidden();
@@ -2124,6 +2132,11 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
   await reviewButton.click();
   const conflicts = review.getByRole("region", { name: "Undo conflicts", exact: true });
   await expect(conflicts).toContainText("Later loan change effective 2026-12-01");
+  await expect(conflicts.getByText(/correct a loan-change record only if it is inaccurate/i)).toBeVisible();
+  const changeLink = conflicts.getByRole("link", { name: "Review recorded loan changes" });
+  await expect(changeLink).toBeVisible();
+  await changeLink.click();
+  await expect(changes).toBeFocused();
   await expect(conflicts).toContainText("Undo cannot continue while any conflict remains.");
   await expect(conflicts).toContainText("Cancel to keep the current evidence selected.");
   await expect(conflicts).toContainText("Keep valid loan changes.");
@@ -2134,7 +2147,7 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
     .toBeDisabled();
   const outcome = review.getByRole("region", { name: "Undo outcome summary", exact: true });
   await expect(outcome).toBeVisible();
-  await expect(outcome).toContainText("Undo only changes which bank evidence is selected.");
+  await expect(outcome).toContainText("Undo changes which bank evidence is selected.");
   const impactDetails = outcome.locator("details").filter({ hasText: "Detailed undo impact" });
   await expect(impactDetails).toBeVisible();
   await expect(impactDetails).not.toHaveAttribute("open");
@@ -2315,7 +2328,7 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
     const restartedPreview = restartedLoan.getByRole("region", {
       name: `Mortgage evidence preview for ${label}`, exact: true,
     });
-    await restartedPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+    await restartedPreview.getByRole("radio", { name: "This updates the existing plan for this loan", exact: true }).check();
     await restartedPreview.getByRole("checkbox", {
       name: "I reviewed the source differences. Saved loan terms and actual balances remain unchanged.",
       exact: true,
@@ -2471,7 +2484,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   });
   await expect(undoOutcome).toContainText("No active bank plan will remain");
   await expect(undoOutcome).toContainText(
-    "Undo only changes which bank evidence is selected. The loan, its terms, actual balances, booked transactions, account checkpoints and recorded loan changes stay unchanged."
+    "Undo changes which bank evidence is selected. The loan, its terms, actual balances, booked transactions, account checkpoints and recorded loan changes stay unchanged."
   );
   await expect(undoOutcome).toContainText("1 actual balance entry will remain unchanged");
   await expect(refreshedUndoReview).toContainText(

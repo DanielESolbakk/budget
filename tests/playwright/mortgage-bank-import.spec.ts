@@ -284,7 +284,7 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
     exact: true,
   }).check();
   await replayPreview.getByRole("radio", {
-    name: "Same loan refresh",
+    name: "This updates the existing plan for this loan",
     exact: true,
   }).check();
   await replayAcceptButton.click();
@@ -541,11 +541,11 @@ test("requires disclosure before confirming an identity check from another insta
     exact: true,
   }).check();
   await expect(preview.getByRole("radio", {
-    name: "Same loan refresh",
+    name: "This updates the existing plan for this loan",
     exact: true,
   })).toBeDisabled();
   await preview.getByRole("radio", {
-    name: "Start a new evidence baseline",
+    name: "Start a new plan history for this loan",
     exact: true,
   }).check();
   await preview.getByRole("button", {
@@ -1382,16 +1382,23 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
     exact: true,
   });
   await expect(mapping).toBeVisible();
+  const optionalFee = mapping.locator("details").filter({ hasText: "Add an optional fee column" });
+  await expect(optionalFee.locator("summary")).toHaveCSS("display", "list-item");
+  await optionalFee.locator("summary").focus();
+  await window.keyboard.press("Enter");
+  await expect(optionalFee).toHaveAttribute("open");
+  await window.keyboard.press("Enter");
+  await expect(optionalFee).not.toHaveAttribute("open");
+  await expect(mapping.getByRole("table", { name: "Source table sample" })).toBeVisible();
+  await expect(mapping.getByText("Scroll sideways to see all columns when needed.")).toBeVisible();
+  await expect(mapping.getByText("The part that reduces the loan.")).toBeVisible();
   await expect(mapping).toContainText("2 schedule rows found");
   await expect(mapping).toContainText(
-    "Match each required field with the column that contains it. Open the sample rows if you need help."
+    "Use the sample rows to match each field with the column that contains it."
   );
   await expect(mapping).toContainText("Name this layout so you can recognize the format next time.");
   await expect(mapping.getByLabel("Layout name (required)", { exact: true }))
     .toHaveAttribute("aria-required", "true");
-  const sampleDetails = mapping.locator("details").filter({ hasText: "View sample rows" });
-  await expect(sampleDetails).not.toHaveAttribute("open");
-  await sampleDetails.locator("summary").click();
   await window.setViewportSize({ width: 390, height: 844 });
   await preview.getByRole("link", { name: "Jump to column mapping" }).click();
   await expect(mapping).toBeFocused();
@@ -1405,7 +1412,6 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
     .selectOption({ label: "Principal component" });
   await mapping.getByLabel("Interest column", { exact: true })
     .selectOption({ label: "Interest charge" });
-  const optionalFee = mapping.locator("details").filter({ hasText: "Add an optional fee column" });
   await expect(optionalFee).not.toHaveAttribute("open");
   await optionalFee.locator("summary").click();
   await mapping.getByLabel("Fee column (optional)", { exact: true })

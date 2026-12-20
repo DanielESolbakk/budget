@@ -386,8 +386,10 @@ export function LoanChangeHistoryPanel({
   return (
     <section
       className="loan-change-history-panel"
+      id={`loan-changes-${loanId}`}
       role="region"
       aria-label={`Real-world loan changes for ${loanLabel}`}
+      tabIndex={-1}
     >
       <h5>Real-world loan changes</h5>
       {isLoading ? (
