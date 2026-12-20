@@ -1470,7 +1470,7 @@ export function LoanMortgageImportPanel({
   }
   if (!hasBlockingSourceConflict && !isUnsupported && preview?.continuityDecisionRequired && continuityDecision === null) {
     requiredReviewSteps.push({
-      message: "Next: complete the evidence continuity decision.",
+      message: "Next: say whether this is an updated plan for the same loan or a new plan.",
       target: "continuity",
     });
   }
@@ -1506,6 +1506,38 @@ export function LoanMortgageImportPanel({
     selectedMappingFields.interest !== "" &&
     selectedMappingFields.payment !== "" &&
     selectedMappingFields.closingBalance !== "";
+  const renderScheduleMappingField = ({
+    field,
+    label,
+    required,
+  }: (typeof scheduleMappingFieldDefinitions)[number]) => {
+    if (selectedMappingCandidate === undefined) return null;
+    const key = scheduleMappingFieldKey(selectedMappingCandidate, field);
+    return (
+      <label key={field}>
+        {label}
+        <select
+          aria-label={label}
+          aria-required={required}
+          value={scheduleMappingFields[key] ?? ""}
+          onChange={(event) => {
+            const value = event.currentTarget.value;
+            setScheduleMappingFields((current) => ({
+              ...current,
+              [key]: value,
+            }));
+          }}
+        >
+          <option value="">Choose a column</option>
+          {selectedMappingCandidate.candidate.sourceHeaders.map((header, index) => (
+            <option key={`${index}:${header}`} value={header}>
+              {header}
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  };
   const refreshRows = preview?.refreshComparison === null ||
     preview?.refreshComparison === undefined
     ? []
@@ -1776,20 +1808,24 @@ export function LoanMortgageImportPanel({
                             </li>
                           ))}
                         </ul>
-                        <p>
-                          Cancel to keep the current evidence selected. The loan, actual balances, booked
-                          transactions, account checkpoints and recorded loan changes will remain unchanged.
-                        </p>
-                        {undoPreview.conflicts.some((conflict) => conflict.kind === "loan-change") && (
+                        <p>No changes are made unless you confirm. Cancel to keep the current evidence selected.</p>
+                        <details className="loan-mortgage-undo-details">
+                          <summary>What stays unchanged if I cancel?</summary>
                           <p>
-                            Keep valid loan changes. Correct a loan-change record only if it is inaccurate.
-                            After a correction, review undo again. A correction does not guarantee that undo
-                            will be safe.
+                            Cancel to keep the current evidence selected. The loan, actual balances, booked
+                            transactions, account checkpoints and recorded loan changes will remain unchanged.
                           </p>
-                        )}
-                        {undoPreview.conflicts.some((conflict) => conflict.kind === "predecessor-invalid") && (
-                          <p>The previous evidence cannot be restored safely.</p>
-                        )}
+                          {undoPreview.conflicts.some((conflict) => conflict.kind === "loan-change") && (
+                            <p>
+                              Keep valid loan changes. Correct a loan-change record only if it is inaccurate.
+                              After a correction, review undo again. A correction does not guarantee that undo
+                              will be safe.
+                            </p>
+                          )}
+                          {undoPreview.conflicts.some((conflict) => conflict.kind === "predecessor-invalid") && (
+                            <p>The previous evidence cannot be restored safely.</p>
+                          )}
+                        </details>
                       </section>
                     )}
                     <div
@@ -1812,80 +1848,82 @@ export function LoanMortgageImportPanel({
                         </>
                       )}
                       <p>
-                        The loan remains; manual terms, actual balances, booked transactions,
-                        account checkpoints and recorded loan changes stay unchanged.
-                      </p>
-                      <p>
-                        {actualBalanceCount === 0
-                          ? "No actual balance entries will be changed; repayment plans remain projections."
-                          : `${actualBalanceCount} actual balance ${
-                            actualBalanceCount === 1 ? "entry" : "entries"
-                          } will remain unchanged.`}
-                      </p>
-                      <p>
-                        {undoPreview.linkedPayments.length === 0
-                          ? "No active linked payments are recorded for this loan."
-                          : `${undoPreview.linkedPayments.length} linked payment${
-                            undoPreview.linkedPayments.length === 1 ? "" : "s"
-                          } will need review after undo.`}
-                      </p>
-                      <p>
-                        Protected records in the household: {
-                          undoPreview.protectedRecordCounts.bookedTransactions
-                        } booked transaction{
-                          undoPreview.protectedRecordCounts.bookedTransactions === 1 ? "" : "s"
-                        } and {
-                          undoPreview.protectedRecordCounts.accountCheckpoints
-                        } account checkpoint{
-                          undoPreview.protectedRecordCounts.accountCheckpoints === 1 ? "" : "s"
-                        }.
+                        Undo only changes which bank evidence is selected. The loan, its terms, actual balances,
+                        booked transactions, account checkpoints and recorded loan changes stay unchanged.
                       </p>
                       <p role="status">
-                        The household forecast does not include bank mortgage plans. Undo will not
-                        change the forecast, so it may not reflect upcoming mortgage payments.
+                        Bank repayment plans are not included in the household forecast, so upcoming payments may not appear there.
                       </p>
-                    </div>
-                    <p>
-                      Evidence roles in scope: {undoPreview.documentRoles.length === 0
-                        ? "none"
-                        : undoPreview.documentRoles.join(", ")}.
-                    </p>
-                    <p>
-                      Schedule periods in scope: {undoPreview.schedulePeriodKeys.length === 0
-                        ? "none"
-                        : undoPreview.schedulePeriodKeys.join(", ")}.
-                    </p>
-                    {undoPreview.linkedPayments.length > 0 && (
-                      <>
-                        <p>These linked payments need review after undo:</p>
-                        <ul>
-                          {undoPreview.linkedPayments.map((payment) => (
-                            <li key={payment.decisionId}>
-                              Bank period starting {payment.periodStartIso} (ends before{" "}
-                              {payment.periodEndExclusiveIso}), account {payment.accountName}:{" "}
-                              {payment.bookedTransaction === null
-                                ? "booked transaction no longer available"
-                                : `${payment.bookedTransaction.bookedAtIso}, ${
-                                  payment.bookedTransaction.merchantRaw
-                                }, ${formatEvidenceAmount(
-                                  payment.bookedTransaction.amountMinor, payment.bookedTransaction.currencyCode
-                                )}`}
-                              {payment.reversal !== null && (
-                                <>
-                                  {" "}Explicit reversal: {payment.reversal.bookedTransaction === null
-                                    ? "booked credit no longer available"
-                                    : `${payment.reversal.bookedTransaction.bookedAtIso}, ${
-                                      payment.reversal.bookedTransaction.merchantRaw
+                      <details className="loan-mortgage-undo-details">
+                        <summary>Detailed undo impact</summary>
+                        <p>
+                          {actualBalanceCount === 0
+                            ? "No actual balance entries will be changed; repayment plans remain projections."
+                            : `${actualBalanceCount} actual balance ${
+                              actualBalanceCount === 1 ? "entry" : "entries"
+                            } will remain unchanged.`}
+                        </p>
+                        <p>
+                          {undoPreview.linkedPayments.length === 0
+                            ? "No active linked payments are recorded for this loan."
+                            : `${undoPreview.linkedPayments.length} linked payment${
+                              undoPreview.linkedPayments.length === 1 ? "" : "s"
+                            } will need review after undo.`}
+                        </p>
+                        <p>
+                          Protected records in the household: {
+                            undoPreview.protectedRecordCounts.bookedTransactions
+                          } booked transaction{
+                            undoPreview.protectedRecordCounts.bookedTransactions === 1 ? "" : "s"
+                          } and {
+                            undoPreview.protectedRecordCounts.accountCheckpoints
+                          } account checkpoint{
+                            undoPreview.protectedRecordCounts.accountCheckpoints === 1 ? "" : "s"
+                          }.
+                        </p>
+                        <p>
+                          Evidence roles in scope: {undoPreview.documentRoles.length === 0
+                            ? "none"
+                            : undoPreview.documentRoles.join(", ")}.
+                        </p>
+                        <p>
+                          Schedule periods in scope: {undoPreview.schedulePeriodKeys.length === 0
+                            ? "none"
+                            : undoPreview.schedulePeriodKeys.join(", ")}.
+                        </p>
+                        {undoPreview.linkedPayments.length > 0 && (
+                          <>
+                            <p>These linked payments need review after undo:</p>
+                            <ul>
+                              {undoPreview.linkedPayments.map((payment) => (
+                                <li key={payment.decisionId}>
+                                  Bank period starting {payment.periodStartIso} (ends before{" "}
+                                  {payment.periodEndExclusiveIso}), account {payment.accountName}:{" "}
+                                  {payment.bookedTransaction === null
+                                    ? "booked transaction no longer available"
+                                    : `${payment.bookedTransaction.bookedAtIso}, ${
+                                      payment.bookedTransaction.merchantRaw
                                     }, ${formatEvidenceAmount(
-                                      payment.reversal.bookedTransaction.amountMinor,
-                                      payment.reversal.bookedTransaction.currencyCode
+                                      payment.bookedTransaction.amountMinor, payment.bookedTransaction.currencyCode
                                     )}`}
-                                </>)}
-                            </li>
-                          ))}
-                        </ul>
-                      </>
-                    )}
+                                  {payment.reversal !== null && (
+                                    <>
+                                      {" "}Explicit reversal: {payment.reversal.bookedTransaction === null
+                                        ? "booked credit no longer available"
+                                        : `${payment.reversal.bookedTransaction.bookedAtIso}, ${
+                                          payment.reversal.bookedTransaction.merchantRaw
+                                        }, ${formatEvidenceAmount(
+                                          payment.reversal.bookedTransaction.amountMinor,
+                                          payment.reversal.bookedTransaction.currencyCode
+                                        )}`}
+                                    </>)}
+                                </li>
+                              ))}
+                            </ul>
+                          </>
+                        )}
+                      </details>
+                    </div>
                     {undoError !== null && <p role="alert">{undoError}</p>}
                     <div className="loan-mortgage-evidence-undo-actions">
                       <button
@@ -2017,7 +2055,7 @@ export function LoanMortgageImportPanel({
               <p className="loan-required-note">
                 {isNewSourceOnlyTarget
                   ? "Choose saved Rogaland loan-details or repayment-plan HTML files, or both. We will read the figures for you to review before anything is saved. PDF and CSV loan files are not supported here."
-                  : "Select the saved loan-details page, repayment-plan page, or both. A single supported page can be reviewed as partial evidence."}
+                  : "Choose saved Rogaland loan-details and/or repayment-plan HTML files. One supported page can be reviewed as partial evidence. PDF and CSV files are not supported here."}
               </p>
               <button
                 disabled={isWorking}
@@ -2085,6 +2123,11 @@ export function LoanMortgageImportPanel({
                 {refreshSummary !== null && (
                   <p className="loan-mortgage-review-counts">{refreshSummary}</p>
                 )}
+                {preview.documents.some((document) => document.role === "schedule") && (
+                  <p className="loan-mortgage-forecast-note">
+                    The household forecast does not include bank repayment plans, so it may not show these payments.
+                  </p>
+                )}
                 {nextReviewAction !== null && (
                   <p className="loan-mortgage-review-next-step" role="status">
                     {nextReviewAction}
@@ -2120,7 +2163,7 @@ export function LoanMortgageImportPanel({
                   href={reviewNextStepHref}
                 >
                   {nextReviewStep?.target === "continuity"
-                    ? "Jump to change comparison"
+                    ? "See what changed"
                     : nextReviewStep?.target === "mapping"
                       ? "Jump to column mapping"
                       : "Jump to review actions"}
@@ -2133,10 +2176,9 @@ export function LoanMortgageImportPanel({
                   id={`mortgage-layout-mapping-${preview.previewId}`}
                   tabIndex={-1}
                 >
-                  <h6>Map repayment schedule columns</h6>
+                  <h6>Help the app read this schedule</h6>
                   <p className="loan-mortgage-import-note">
-                    Choose the matching source columns. The file is re-read and checked again;
-                    nothing is accepted until you review the mapped preview.
+                    Match each required field with the column that contains it. Open the sample rows if you need help.
                   </p>
                   {mappingCandidates.length > 1 && (
                     <label>
@@ -2164,70 +2206,57 @@ export function LoanMortgageImportPanel({
                     {selectedMappingCandidate.candidate.recordCount} schedule rows found in table{" "}
                     {selectedMappingCandidate.candidate.tableIndex + 1}.
                   </p>
-                  <div
-                    className="loan-mortgage-mapping-sample"
-                    role="region"
-                    aria-label="Scroll source table sample"
-                    tabIndex={0}
-                  >
-                    <table aria-label="Source table sample">
-                      <thead>
-                        <tr>
-                          {selectedMappingCandidate.candidate.sourceHeaders.map((header, index) => (
-                            <th key={`${index}:${header}`} scope="col">{header}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {selectedMappingCandidate.candidate.sampleRows.map((row, rowIndex) => (
-                          <tr key={rowIndex}>
-                            {row.map((value, cellIndex) => <td key={cellIndex}>{value}</td>)}
+                  <details className="loan-mortgage-mapping-sample-details">
+                    <summary>View sample rows</summary>
+                    <div
+                      className="loan-mortgage-mapping-sample"
+                      role="region"
+                      aria-label="Scroll source table sample"
+                      tabIndex={0}
+                    >
+                      <table aria-label="Source table sample">
+                        <thead>
+                          <tr>
+                            {selectedMappingCandidate.candidate.sourceHeaders.map((header, index) => (
+                              <th key={`${index}:${header}`} scope="col">{header}</th>
+                            ))}
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody>
+                          {selectedMappingCandidate.candidate.sampleRows.map((row, rowIndex) => (
+                            <tr key={rowIndex}>
+                              {row.map((value, cellIndex) => <td key={cellIndex}>{value}</td>)}
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </details>
                   <label>
-                    Layout name
+                    Layout name (required)
                     <input
-                      aria-label="Layout name"
+                      aria-required="true"
                       maxLength={100}
+                      required
                       value={scheduleMappingName}
                       onChange={(event) => setScheduleMappingName(event.currentTarget.value)}
                     />
                   </label>
+                  <p className="loan-mortgage-import-note">
+                    Name this layout so you can recognize the format next time.
+                  </p>
                   <fieldset className="loan-mortgage-layout-mapping-fields">
-                    <legend>Assign source columns</legend>
-                    {scheduleMappingFieldDefinitions.map(({ field, label, required }) => {
-                      const key = scheduleMappingFieldKey(selectedMappingCandidate, field);
-                      return (
-                        <label key={field}>
-                          {label}
-                          <select
-                            aria-label={label}
-                            aria-required={required}
-                            value={scheduleMappingFields[key] ?? ""}
-                            onChange={(event) => {
-                              const value = event.currentTarget.value;
-                              setScheduleMappingFields((current) => ({
-                                ...current,
-                                [key]: value,
-                              }));
-                            }}
-                          >
-                            <option value="">Choose a column</option>
-                            {selectedMappingCandidate.candidate.sourceHeaders.map(
-                              (header, index) => (
-                                <option key={`${index}:${header}`} value={header}>
-                                  {header}
-                                </option>
-                              )
-                            )}
-                          </select>
-                        </label>
-                      );
-                    })}
+                    <legend>Required columns</legend>
+                    {scheduleMappingFieldDefinitions
+                      .filter(({ required }) => required)
+                      .map(renderScheduleMappingField)}
                   </fieldset>
+                  <details className="loan-mortgage-optional-mapping">
+                    <summary>Add an optional fee column</summary>
+                    {scheduleMappingFieldDefinitions
+                      .filter(({ required }) => !required)
+                      .map(renderScheduleMappingField)}
+                  </details>
                   <button
                     disabled={isWorking || !isScheduleMappingReady}
                     onClick={() => void applyScheduleMapping(selectedMappingCandidate)}
@@ -2420,8 +2449,10 @@ export function LoanMortgageImportPanel({
                       : mortgageRefreshMessage(preview.refreshComparison)}
                   </p>
                   {preview.refreshComparison.detailChanges !== undefined && (
-                    <ul>
-                      {preview.refreshComparison.detailChanges.map((change) => {
+                    <details className="loan-mortgage-comparison-details">
+                      <summary>View changed loan details</summary>
+                      <ul>
+                        {preview.refreshComparison.detailChanges.map((change) => {
                         const label = change.field === "payoffDate"
                           ? "Payoff date"
                           : change.field === "nominalAnnualRateBasisPoints"
@@ -2434,14 +2465,18 @@ export function LoanMortgageImportPanel({
                             {label}: {display(change.previous)} → {display(change.current)}
                           </li>
                         );
-                      })}
-                    </ul>
+                        })}
+                      </ul>
+                    </details>
                   )}
                   {changedRefreshRows.length > 0 && (
-                    <MortgageRefreshPeriodTable
-                      rows={changedRefreshRows}
-                      label="Mortgage refresh periods"
-                    />
+                    <details className="loan-mortgage-comparison-details">
+                      <summary>View changed schedule periods</summary>
+                      <MortgageRefreshPeriodTable
+                        rows={changedRefreshRows}
+                        label="Mortgage refresh periods"
+                      />
+                    </details>
                   )}
                   {expiredRefreshRows.length > 0 && (
                     <details className="loan-mortgage-unchanged-periods">
@@ -2482,7 +2517,10 @@ export function LoanMortgageImportPanel({
                   className="loan-mortgage-continuity-decision"
                   disabled={isWorking || hasBlockingSourceConflict}
                 >
-                  <legend>Evidence continuity decision</legend>
+                  <legend>How does this bank plan relate to this loan?</legend>
+                  <p className="loan-mortgage-import-note">
+                    Choose Same loan refresh when the bank has updated this loan. Choose Start a new evidence baseline when this file begins a separate plan history.
+                  </p>
                   <label>
                     <input
                       checked={continuityKind === "same-loan"}
@@ -2572,7 +2610,7 @@ export function LoanMortgageImportPanel({
                   )}
                   {!hasBlockingSourceConflict && availableRelatedLoans.length === 0 && (
                     <p className="loan-mortgage-import-note">
-                      To choose replacement or additional borrowing, first add the other loan.
+                      If this is a replacement or second mortgage, cancel this review, add the other loan, then reopen the import and choose these files again.
                     </p>
                   )}
                   {!hasBlockingSourceConflict && (

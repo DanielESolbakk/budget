@@ -96,7 +96,7 @@ test("loan workflow previews and accepts paired mortgage evidence without changi
     exact: true,
   });
   await expect(importPanel.getByText(
-    "Select the saved loan-details page, repayment-plan page, or both. A single supported page can be reviewed as partial evidence.",
+    "Choose saved Rogaland loan-details and/or repayment-plan HTML files. One supported page can be reviewed as partial evidence. PDF and CSV files are not supported here.",
     { exact: true }
   )).toBeVisible();
   const chooseFilesButton = importPanel.getByRole("button", {
@@ -1383,6 +1383,15 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   });
   await expect(mapping).toBeVisible();
   await expect(mapping).toContainText("2 schedule rows found");
+  await expect(mapping).toContainText(
+    "Match each required field with the column that contains it. Open the sample rows if you need help."
+  );
+  await expect(mapping).toContainText("Name this layout so you can recognize the format next time.");
+  await expect(mapping.getByLabel("Layout name (required)", { exact: true }))
+    .toHaveAttribute("aria-required", "true");
+  const sampleDetails = mapping.locator("details").filter({ hasText: "View sample rows" });
+  await expect(sampleDetails).not.toHaveAttribute("open");
+  await sampleDetails.locator("summary").click();
   await window.setViewportSize({ width: 390, height: 844 });
   await preview.getByRole("link", { name: "Jump to column mapping" }).click();
   await expect(mapping).toBeFocused();
@@ -1390,12 +1399,15 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   await expect(sample.getByRole("columnheader", { name: "Payment month" })).toBeVisible();
   await expect(sample.getByRole("cell", { name: "Januar 2026" })).toBeVisible();
   await expect(sample.getByRole("cell", { name: "1 100,00" })).toBeVisible();
-  await mapping.getByLabel("Layout name", { exact: true }).fill("Synthetic redesigned schedule");
+  await mapping.getByLabel("Layout name (required)", { exact: true }).fill("Synthetic redesigned schedule");
   await mapping.getByLabel("Period column", { exact: true }).selectOption({ label: "Payment month" });
   await mapping.getByLabel("Principal column", { exact: true })
     .selectOption({ label: "Principal component" });
   await mapping.getByLabel("Interest column", { exact: true })
     .selectOption({ label: "Interest charge" });
+  const optionalFee = mapping.locator("details").filter({ hasText: "Add an optional fee column" });
+  await expect(optionalFee).not.toHaveAttribute("open");
+  await optionalFee.locator("summary").click();
   await mapping.getByLabel("Fee column (optional)", { exact: true })
     .selectOption({ label: "Service charge" });
   await mapping.getByLabel("Payment column", { exact: true }).selectOption({ label: "Total due" });
@@ -1487,7 +1499,7 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   await expect(preview).toContainText(
     "This repayment schedule uses an unfamiliar layout. Map its columns before reviewing the evidence."
   );
-  await incompatibleMapping.getByLabel("Layout name", { exact: true })
+  await incompatibleMapping.getByLabel("Layout name (required)", { exact: true })
     .fill("Ambiguous redesigned schedule");
   await incompatibleMapping.getByLabel("Period column", { exact: true })
     .selectOption({ label: "Payment month" });
@@ -1495,6 +1507,8 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
     .selectOption({ label: "Principal component" });
   await incompatibleMapping.getByLabel("Interest column", { exact: true })
     .selectOption({ label: "Interest charge" });
+  await incompatibleMapping.locator("details")
+    .filter({ hasText: "Add an optional fee column" }).locator("summary").click();
   await incompatibleMapping.getByLabel("Fee column (optional)", { exact: true })
     .selectOption({ label: "Service charge" });
   await incompatibleMapping.getByLabel("Payment column", { exact: true })
@@ -1529,7 +1543,9 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
   const newMapping = preview.getByRole("region", {
     name: "Mortgage schedule layout mapping", exact: true,
   });
-  await newMapping.getByLabel("Layout name", { exact: true }).fill("Second layout");
+  await newMapping.getByLabel("Layout name (required)", { exact: true }).fill("Second layout");
+  await newMapping.locator("details")
+    .filter({ hasText: "Add an optional fee column" }).locator("summary").click();
   for (const [label, column] of [
     ["Period column", "Payment month"],
     ["Principal column", "Principal component"],
@@ -1576,13 +1592,15 @@ test("maps an unfamiliar repayment schedule and reuses the layout after columns 
     name: "Mortgage schedule layout mapping",
     exact: true,
   });
-  await staleMapping.getByLabel("Layout name", { exact: true }).fill("Changed source schedule");
+  await staleMapping.getByLabel("Layout name (required)", { exact: true }).fill("Changed source schedule");
   await staleMapping.getByLabel("Period column", { exact: true })
     .selectOption({ label: "Payment month" });
   await staleMapping.getByLabel("Principal column", { exact: true })
     .selectOption({ label: "Principal component" });
   await staleMapping.getByLabel("Interest column", { exact: true })
     .selectOption({ label: "Interest charge" });
+  await staleMapping.locator("details")
+    .filter({ hasText: "Add an optional fee column" }).locator("summary").click();
   await staleMapping.getByLabel("Fee column (optional)", { exact: true })
     .selectOption({ label: "Service charge" });
   await staleMapping.getByLabel("Payment column", { exact: true })

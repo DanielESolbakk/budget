@@ -95,7 +95,7 @@ test("replacement refresh and dependent undo keep the loan journey and forecast 
   const review = replacement.getByRole("region", { name: "Mortgage evidence undo review" });
   await expect(review).toContainText("Successor");
   await expect(review).toContainText(/review and undo its replacement evidence first/i);
-  await expect(review).toContainText(/forecast does not include bank mortgage plans/i);
+  await expect(review).toContainText(/bank repayment plans are not included in the household forecast/i);
   await expect(review.getByRole("button", { name: "Confirm mortgage evidence undo" })).toBeDisabled();
   await window.setViewportSize({ width: 390, height: 844 });
   expect(await window.evaluate(() => document.documentElement.scrollWidth <= globalThis.innerWidth)).toBe(true);
@@ -221,7 +221,9 @@ test("an unsupported saved page explains recovery without changing active eviden
   await expect(preview).toContainText("format may not be supported");
   await expect(preview).not.toContainText("This evidence will be saved separately");
   await expect(preview).not.toContainText("complete the evidence continuity decision");
-  await expect(preview.getByRole("group", { name: "Evidence continuity decision" })).toHaveCount(0);
+  await expect(preview.getByRole("group", {
+    name: "How does this bank plan relate to this loan?",
+  })).toHaveCount(0);
   await expect(preview.getByRole("button", { name: "Accept mortgage evidence", exact: true })).toBeDisabled();
   await preview.getByRole("button", { name: "Cancel import", exact: true }).click();
   await loan.getByText("Imported mortgage evidence", { exact: true }).click();
@@ -390,7 +392,10 @@ test("refresh preview compares changed periods and requires an explicit continui
   await expect(reviewSummary).toContainText("1 unchanged period");
   await expect(reviewSummary).toContainText("actual balances remain unchanged");
   await expect(reviewSummary).toContainText(
-    "Next: complete the evidence continuity decision."
+    "The household forecast does not include bank repayment plans, so it may not show these payments."
+  );
+  await expect(reviewSummary).toContainText(
+    "Next: say whether this is an updated plan for the same loan or a new plan."
   );
   const comparison = refreshPreview.getByRole("region", {
     name: "Mortgage refresh comparison",
@@ -402,7 +407,7 @@ test("refresh preview compares changed periods and requires an explicit continui
   await expect(sourceDetails.getByText("Schedule consistency: valid.")).toBeVisible();
   await sourceDetails.getByText("View source details and checks", { exact: true }).click();
   const changeComparisonLink = reviewSummary.getByRole("link", {
-    name: "Jump to change comparison",
+    name: "See what changed",
     exact: true,
   });
   await expect(changeComparisonLink).toBeVisible();
@@ -410,6 +415,10 @@ test("refresh preview compares changed periods and requires an explicit continui
   await expect(comparison).toBeInViewport();
   await expect(comparison).toContainText("2026-11");
   await expect(comparison).toContainText("Changed");
+  const changedPeriods = comparison.locator("details")
+    .filter({ hasText: "View changed schedule periods" });
+  await expect(changedPeriods).not.toHaveAttribute("open");
+  await changedPeriods.locator("summary").click();
   await expect(comparison.getByRole("row", { name: /2026-12 Changed/ }))
     .toContainText(/Principal: NOK\s*1\s*000,00 → NOK\s*900,00/);
   await expect(comparison.getByRole("row").nth(1)).toContainText("2026-12");
@@ -417,6 +426,10 @@ test("refresh preview compares changed periods and requires an explicit continui
   await expect(unchangedPeriod).toBeHidden();
   await comparison.getByText("Show 1 unchanged period", { exact: true }).click();
   await expect(unchangedPeriod).toBeVisible();
+  const changedLoanDetails = comparison.locator("details")
+    .filter({ hasText: "View changed loan details" });
+  await expect(changedLoanDetails).not.toHaveAttribute("open");
+  await changedLoanDetails.locator("summary").click();
   await expect(comparison).toContainText("Effective annual rate: 5.25% → 5.45%");
   await expect(comparison).toContainText("Payoff date: 2050-12-15 → 2051-12-15");
   const acceptButton = refreshPreview.getByRole("button", {
@@ -425,7 +438,11 @@ test("refresh preview compares changed periods and requires an explicit continui
   });
   await expect(refreshPreview.getByRole("radio", { name: "Replacement loan", exact: true })).toBeDisabled();
   await expect(refreshPreview.getByText(
-    "To choose replacement or additional borrowing, first add the other loan.",
+    "If this is a replacement or second mortgage, cancel this review, add the other loan, then reopen the import and choose these files again.",
+    { exact: true }
+  )).toBeVisible();
+  await expect(refreshPreview.getByText(
+    "Choose Same loan refresh when the bank has updated this loan. Choose Start a new evidence baseline when this file begins a separate plan history.",
     { exact: true }
   )).toBeVisible();
   await expect(acceptButton).toBeDisabled();
@@ -514,6 +531,8 @@ test("rolling schedule coverage is not presented as changed payments", async ({
   await expect(summary).toContainText("1 added future period");
   await expect(summary).toContainText("1 expired past period");
   const comparison = preview.getByRole("region", { name: "Mortgage refresh comparison", exact: true });
+  await comparison.locator("details").filter({ hasText: "View changed schedule periods" })
+    .locator("summary").click();
   await expect(comparison.getByRole("row", { name: /2027-01 Added future coverage/ })).toBeVisible();
   const periods = comparison.getByRole("region", { name: "Mortgage refresh periods", exact: true });
   await expect(periods).toContainText("The new schedule extends beyond the previous evidence.");
@@ -635,7 +654,10 @@ test("a source-only loan change survives reload and exports with its evidence", 
   await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
   const form = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
   await form.getByLabel("Effective date", { exact: true }).fill("2026-12-01");
-  await form.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await form.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5.25");
+  await expect(form).toContainText(
+    "Enter the nominal rate from your loan terms. The effective rate is recorded separately."
+  );
   await form.getByRole("button", { name: "Save loan change", exact: true }).click();
   await expect(changes).toContainText("Rate change 5.25% effective 2026-12-01");
   await window.reload();
@@ -1200,7 +1222,7 @@ test("confirming the last affected period leaves the result visible", async ({
   const change = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
   await change.getByLabel("Effective date", { exact: true }).fill("2026-11-15");
   await change.getByLabel("Change type", { exact: true }).selectOption("rate-change");
-  await change.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await change.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5.25");
   await change.getByRole("button", { name: "Save loan change", exact: true }).click();
 
   await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
@@ -1228,7 +1250,7 @@ test("confirming the last affected period leaves the result visible", async ({
   await changes.getByRole("button", { name: "Record real-world loan change", exact: true }).click();
   await change.getByLabel("Effective date", { exact: true }).fill("2026-12-10");
   await change.getByLabel("Change type", { exact: true }).selectOption("rate-change");
-  await change.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.5");
+  await change.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5.5");
   await change.getByRole("button", { name: "Save loan change", exact: true }).click();
   await expect(review).toContainText("Bank period 2026-12 needs review");
   await expect(evidence.getByRole("status")).toHaveCount(0);
@@ -1258,7 +1280,7 @@ test("a stale period confirmation keeps keyboard focus on the error", async ({
   const change = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
   await change.getByLabel("Effective date", { exact: true }).fill("2026-11-15");
   await change.getByLabel("Change type", { exact: true }).selectOption("rate-change");
-  await change.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await change.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5.25");
   await change.getByRole("button", { name: "Save loan change", exact: true }).click();
   await loan.getByRole("button", { name: "Import mortgage evidence", exact: true }).click();
   await loan.getByRole("button", { name: "Choose mortgage HTML files", exact: true }).click();
@@ -1416,7 +1438,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
   });
   await changeForm.getByLabel("Effective date", { exact: true }).fill("2026-12-01");
   await changeForm.getByLabel("Change type", { exact: true }).selectOption("rate-change");
-  await changeForm.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await changeForm.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5.25");
   await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
 
   await expect(changePanel).toContainText("Rate change 5.25% effective 2026-12-01");
@@ -1443,7 +1465,7 @@ test("loan change corrections stay visible and invalidate only affected evidence
   await correctionForm.getByLabel("Correction action", { exact: true })
     .selectOption("supersede");
   await correctionForm.getByLabel("Effective date", { exact: true }).fill("2026-11-15");
-  await correctionForm.getByLabel("Annual interest rate (%)", { exact: true }).fill("5");
+  await correctionForm.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5");
   await correctionForm.getByRole("button", {
     name: "Append correction",
     exact: true,
@@ -1888,7 +1910,7 @@ test("the loan workspace records every supported effective-dated change type and
     await form.getByLabel("Effective date", { exact: true }).fill(effectiveDate);
     await form.getByLabel("Change type", { exact: true }).selectOption(kind);
     if (kind === "rate-change") {
-      await form.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+      await form.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5.25");
     } else if (kind === "extra-repayment") {
       await form.getByLabel("Extra repayment amount (NOK)", { exact: true }).fill("1000");
     } else if (kind === "refinancing") {
@@ -2024,7 +2046,7 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
   const changeForm = changes.getByRole("form", { name: "Add real-world loan change", exact: true });
   await changeForm.getByLabel("Effective date", { exact: true }).fill("2026-12-01");
   await changeForm.getByLabel("Change type", { exact: true }).selectOption("rate-change");
-  await changeForm.getByLabel("Annual interest rate (%)", { exact: true }).fill("5.25");
+  await changeForm.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5.25");
   await changeForm.getByRole("button", { name: "Save loan change", exact: true }).click();
   await expect(changeForm).toBeHidden();
 
@@ -2073,6 +2095,12 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
     .toBeDisabled();
   const outcome = review.getByRole("region", { name: "Undo outcome summary", exact: true });
   await expect(outcome).toBeVisible();
+  await expect(outcome).toContainText("Undo only changes which bank evidence is selected.");
+  const impactDetails = outcome.locator("details").filter({ hasText: "Detailed undo impact" });
+  await expect(impactDetails).toBeVisible();
+  await expect(impactDetails).not.toHaveAttribute("open");
+  await impactDetails.locator("summary").click();
+  await expect(impactDetails).toContainText("booked transactions");
   await expect(outcome).not.toContainText("If confirmed:");
   await expect(outcome).not.toContainText("will be selected again.");
   for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 800 }]) {
@@ -2130,7 +2158,7 @@ test("blocked mortgage evidence undo recovery explains safe cancellation and fre
   const correction = changes.getByRole("form", { name: "Correct real-world loan change", exact: true });
   await correction.getByLabel("Correction action", { exact: true }).selectOption("supersede");
   await correction.getByLabel("Effective date", { exact: true }).fill("2026-11-15");
-  await correction.getByLabel("Annual interest rate (%)", { exact: true }).fill("5");
+  await correction.getByLabel("Nominal annual rate (%)", { exact: true }).fill("5");
   await correction.getByRole("button", { name: "Append correction", exact: true }).click();
   await expect(correction).toBeHidden();
 
@@ -2404,7 +2432,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   });
   await expect(undoOutcome).toContainText("No active bank plan will remain");
   await expect(undoOutcome).toContainText(
-    "The loan remains; manual terms, actual balances, booked transactions, account checkpoints and recorded loan changes stay unchanged."
+    "Undo only changes which bank evidence is selected. The loan, its terms, actual balances, booked transactions, account checkpoints and recorded loan changes stay unchanged."
   );
   await expect(undoOutcome).toContainText("1 actual balance entry will remain unchanged");
   await expect(refreshedUndoReview).toContainText(
@@ -2412,13 +2440,7 @@ test("undo review refreshes after a later balance entry and preserves the loan",
   );
   const forecastDisclosure = undoOutcome.getByRole("status");
   await expect(forecastDisclosure).toContainText(
-    /household forecast does not include.*mortgage plans/i
-  );
-  await expect(forecastDisclosure).toContainText(
-    /undo will not change.*forecast/i
-  );
-  await expect(forecastDisclosure).toContainText(
-    /may not reflect.*mortgage payments/i
+    "Bank repayment plans are not included in the household forecast, so upcoming payments may not appear there."
   );
   await expect(refreshedUndoReview).toContainText(
     `Protected records in the household: ${protectedRecords.bookedTransactions} booked transaction${
