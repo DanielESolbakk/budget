@@ -80,6 +80,7 @@ export function associateMortgagePaymentsAfterSave(
 ): void {
   try {
     const scopes = context.localLedgerDatabase.listMortgagePaymentScopes(input.householdId);
+    preserveMortgagePaymentReviewsBeforeChange(context, input.householdId);
     for (const scope of scopes) {
       if ((input.accountId !== undefined && scope.accountId !== input.accountId) ||
           (input.loanId !== undefined && scope.loanId !== input.loanId)) continue;
@@ -91,6 +92,34 @@ export function associateMortgagePaymentsAfterSave(
   } catch (error) {
     throw new Error(
       `${input.savedDescription} was saved, but automatic payment association failed. Review the mortgage payments.`,
+      { cause: error },
+    );
+  }
+
+}
+
+export function preserveMortgagePaymentReviewsBeforeChange(
+  context: Pick<LedgerChannelContext, "localLedgerDatabase" | "mortgageReconciliationService" | "runtimeState">,
+  householdId: string,
+): void {
+  for (const scope of context.localLedgerDatabase.listMortgagePaymentScopes(householdId)) {
+    const decisions = context.mortgageReconciliationService.requireReviewForChangedAutomaticPayments({
+      householdId, loanId: scope.loanId,
+    });
+    if (decisions.length > 0) context.runtimeState.ledgerGeneration += 1;
+  }
+}
+
+export function updateMortgagePaymentReviewsAfterSave(
+  context: Pick<LedgerChannelContext, "localLedgerDatabase" | "mortgageReconciliationService" | "runtimeState">,
+  householdId: string,
+  savedDescription: string,
+): void {
+  try {
+    preserveMortgagePaymentReviewsBeforeChange(context, householdId);
+  } catch (error) {
+    throw new Error(
+      `${savedDescription} was saved, but mortgage payment review could not be updated. Review the mortgage payments.`,
       { cause: error },
     );
   }

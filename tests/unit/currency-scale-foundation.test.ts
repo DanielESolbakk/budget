@@ -35,9 +35,9 @@ describe("currency-scale snapshot boundary", () => {
       createdAtIso: "2026-05-01T00:00:00Z",
     });
 
-    expect(snapshot.metadata.version).toBe("31");
-    expect(validateBackupSnapshot(snapshot, "synthetic-v31.json")).toMatchObject({
-      metadata: { version: "31" },
+    expect(snapshot.metadata.version).toBe("32");
+    expect(validateBackupSnapshot(snapshot, "synthetic-v32.json")).toMatchObject({
+      metadata: { version: "32" },
     });
     const previousSnapshot = {
       ...snapshot,
@@ -52,8 +52,8 @@ describe("currency-scale snapshot boundary", () => {
     expect(validateBackupSnapshot(previousSnapshot27, "synthetic-v27.json")).toMatchObject({
       metadata: { version: "27" },
     });
-    const unsupportedSnapshot = { ...snapshot, metadata: { ...snapshot.metadata, version: "32" } };
-    expect(() => validateBackupSnapshot(unsupportedSnapshot, "synthetic-v32.json")).toThrow(
+    const unsupportedSnapshot = { ...snapshot, metadata: { ...snapshot.metadata, version: "33" } };
+    expect(() => validateBackupSnapshot(unsupportedSnapshot, "synthetic-v33.json")).toThrow(
       /unsupported snapshot version/i
     );
   });

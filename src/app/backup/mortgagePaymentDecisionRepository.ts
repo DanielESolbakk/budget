@@ -80,7 +80,7 @@ export function createMortgagePaymentDecisionRepository(db: DatabaseSync): Mortg
           SELECT 1 FROM transactions WHERE id = ? AND account_id = ? AND household_id = ?
         `).get(input.reversalTransactionId, input.accountId, input.householdId)
         : undefined;
-      if (version === undefined || (input.action !== "unlink" && transaction === undefined) ||
+      if (version === undefined || (input.action !== "unlink" && input.action !== "review" && transaction === undefined) ||
           (input.action === "reverse" && reversalTransaction === undefined)) {
         throw new Error("Mortgage payment evidence changed; review it again.");
       }

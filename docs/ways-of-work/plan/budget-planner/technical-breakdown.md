@@ -162,7 +162,7 @@ user interaction.
 - Maintain clear correction history or auditable rule provenance.
 - Keep imported projected debt, booked payments, manual corrections, and actual balance checkpoints as distinct records with source and date provenance.
 - Preserve accepted mortgage evidence and stable obligations through additive migrations and the versioned household backup snapshot export/restore. Persist grouped-payment review identity and obligation/transaction IDs without transaction snapshots or allocations so unresolved reviews survive import undo and backup/restore. Keep ledger CSV transaction-only; no separate per-loan export is in scope.
-- Record automatic mortgage associations separately from user decisions. Ledger generation 4 and snapshot version 31 protect that distinction from older readers; migrate generation 3 and continue restoring snapshots 27 through 30.
+- Record automatic mortgage associations separately from user decisions. Preserve a review requirement when automatic evidence becomes ambiguous, until the user confirms or unlinks it. Ledger generation 5 and snapshot version 32 protect this history from older readers; migrate generation 4 and continue restoring snapshots 27 through 31.
 
 ## Multi-Format Import Strategy
 

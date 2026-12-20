@@ -673,14 +673,10 @@ test(`automatically links an exact-date referenced payment when ${lastEvidence} 
   electronApp,
   window,
 }) => {
-  const accountId = await window.evaluate(async () => {
-    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
-    await api.setup.create({ householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK" });
-    const account = (await api.accounts.getCurrent())?.accounts[0];
-    if (account === undefined) throw new Error("Expected an account.");
-    return account.id;
-  });
-  await window.reload();
+  await window.getByLabel("Household name").fill("Synthetic household");
+  await window.getByLabel("Account name").fill("Current");
+  await window.getByRole("button", { name: "Create local ledger", exact: true }).click();
+  await expect(window.getByRole("heading", { name: "Budget Planner", exact: true })).toBeVisible();
 
   const csvPath = join(dirname(databasePath), "synthetic-date-window-payments.csv");
   writeFileSync(csvPath, [
@@ -743,31 +739,33 @@ test(`automatically links an exact-date referenced payment when ${lastEvidence} 
   await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(preview).toBeHidden();
 
-  const saveCoverage = async () => window.evaluate(async (selectedAccountId: string) => {
-    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
-    await api.accountCoverage.savePeriod({
-      id: "synthetic-date-window-coverage",
-      accountId: selectedAccountId,
-      startDateIso: "2026-01-26",
-      endDateIso: "2026-03-05",
-      currencyCode: "NOK",
-      sourceName: "Synthetic statement",
-      sourceType: "manual",
-      confirmed: true,
-      confirmedAtIso: "2026-03-06T00:00:00.000Z",
-    });
-  }, accountId);
+  const saveCoverage = async () => {
+    await appShell.openWorkspace("Accounts");
+    const coverage = window.getByRole("region", { name: "Account statement coverage", exact: true });
+    await coverage.getByLabel("Statement start date").fill("2026-01-26");
+    await coverage.getByLabel("Statement end date").fill("2026-03-05");
+    await coverage.getByLabel("Statement source").fill("Synthetic statement");
+    await coverage.getByRole("button", { name: "Save statement period", exact: true }).click();
+    const period = coverage.getByRole("group", { name: "Coverage period 2026-01-26 to 2026-03-05", exact: true });
+    await period.getByRole("button", { name: "Confirm coverage", exact: true }).click();
+    await expect(period.getByRole("button", { name: "Confirm coverage", exact: true })).toHaveCount(0);
+    await appShell.openWorkspace("Loans");
+    await loans.selectLoan("Date window mortgage");
+  };
   if (lastEvidence !== "coverage") await saveCoverage();
 
   await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
   const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
-  await review.getByLabel("Payment account").selectOption(accountId);
+  await review.getByLabel("Payment account").selectOption({ label: "Current" });
   await review.getByLabel("Does this account pay the whole scheduled amount?").selectOption("full");
   await review.getByRole("button", { name: "Save payment account and cash scope", exact: true }).click();
   if (lastEvidence === "coverage") {
     await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
     await expect(review).not.toContainText("Confirmed link for period");
     await saveCoverage();
+    if (!await review.isVisible()) {
+      await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+    }
   }
   if (lastEvidence === "statement") {
     await importStatement();
@@ -826,6 +824,49 @@ test(`automatically links an exact-date referenced payment when ${lastEvidence} 
       .sort((left, right) => left.id.localeCompare(right.id));
   });
   expect(bookedRowsAfter).toEqual(bookedRowsBefore);
+
+  if (lastEvidence === "scope") {
+    const competingPath = join(dirname(databasePath), "synthetic-competing-payment.csv");
+    writeFileSync(competingPath, [
+      "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
+      "01.02.2026;Synthetic competing payment;-1100.00;NOK;9988776655",
+    ].join("\n"), "utf8");
+    await electronApp.evaluate((_, selectedPath: string) => {
+      process.env["BUDGET_TEST_CSV_IMPORT_PATH"] = selectedPath;
+    }, competingPath);
+    await appShell.openWorkspace("Import");
+    const csv = new CsvImportPage(window);
+    await csv.chooseFileButton.click();
+    await csv.preview(competingPath);
+    await csv.confirmImportButton.click();
+    await expect(csv.successStatus).toContainText("Added 1 transaction");
+
+    await appShell.openWorkspace("Loans");
+    await loans.selectLoan("Date window mortgage");
+    if (!await review.isVisible()) {
+      await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+    }
+    await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+    await expect(review).toContainText("needs review");
+
+    await appShell.openWorkspace("Import");
+    const history = new ImportHistoryPage(window);
+    await history.open();
+    await history.requestUndo("synthetic-competing-payment.csv");
+    await history.confirmUndo();
+    await expect(history.undoResult).toContainText("1 imported item removed.");
+
+    await appShell.openWorkspace("Loans");
+    await loans.selectLoan("Date window mortgage");
+    if (!await review.isVisible()) {
+      await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+    }
+    await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+    await expect(review).toContainText("needs review");
+    await review.getByRole("button", { name: "Confirm reviewed link", exact: true }).click();
+    await expect(review).toContainText("Payment link confirmed.");
+    await expect(review).not.toContainText("needs review");
+  }
 });
 }
 
@@ -861,6 +902,10 @@ test("reviews mortgage payments through undo, restart and unlink without changin
       await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
     }
     await expect(review).toBeVisible();
+    const historicalHeading = review.getByRole("heading", { name: "Historical loan payments", exact: true });
+    await expect.poll(() => historicalHeading.evaluate((heading) =>
+      Number.parseFloat(getComputedStyle(heading).fontSize)
+    )).toBeGreaterThanOrEqual(14);
     return review;
   };
   const importCsvPayment = async (

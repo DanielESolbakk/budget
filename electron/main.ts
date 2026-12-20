@@ -394,6 +394,7 @@ app.whenReady().then(async () => {
     assertTrustedRenderer,
     localLedgerDatabase: runtime.localLedgerDatabase,
     accountLifecycleService: runtime.accountLifecycleService,
+    mortgageReconciliationService: runtime.mortgageReconciliationService,
     sampleHousehold, runtimeState, ledgerOperationCoordinator, applyRuntimeLedgerSnapshot,
   });
   registerRecurringChannels({
@@ -409,6 +410,10 @@ app.whenReady().then(async () => {
     propertyRegistry: runtime.propertyRegistry,
     holdingRegistry: runtime.holdingRegistry,
     loanRegistry: runtime.loanRegistry,
+    localLedgerDatabase: runtime.localLedgerDatabase,
+    mortgageReconciliationService: runtime.mortgageReconciliationService,
+    runtimeState,
+    sampleHousehold,
     ledgerOperationCoordinator,
   });
   registerMortgageImportChannels({
@@ -450,6 +455,7 @@ app.whenReady().then(async () => {
     runtimeState,
     learnedCategoryRules: runtime.learnedCategoryRules,
     ledgerOperationCoordinator,
+    mortgageReconciliationService: runtime.mortgageReconciliationService,
     applyTransactionListTestControl,
   });
 

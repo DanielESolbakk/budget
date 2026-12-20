@@ -16,7 +16,11 @@ import { normalizeMerchantName } from "../../src/domain/merchant/normalizeMercha
 import { isCurrencyCode, type ManualEntryInput } from "../../src/domain/types.js";
 import type { TransactionCategoryEditResult } from "../../src/shared/transactionCategoryEdit.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
-import type { LedgerChannelContext } from "./context.js";
+import {
+  preserveMortgagePaymentReviewsBeforeChange,
+  updateMortgagePaymentReviewsAfterSave,
+  type LedgerChannelContext,
+} from "./context.js";
 import {
   parseCategoryCreateInput,
   parseCategoryRenameInput,
@@ -39,6 +43,7 @@ export function registerReviewLedgerChannels({
   runtimeState,
   learnedCategoryRules,
   ledgerOperationCoordinator,
+  mortgageReconciliationService,
   applyTransactionListTestControl
 }: Pick<LedgerChannelContext,
   | "ipcMain"
@@ -49,6 +54,7 @@ export function registerReviewLedgerChannels({
   | "runtimeState"
   | "learnedCategoryRules"
   | "ledgerOperationCoordinator"
+  | "mortgageReconciliationService"
   | "applyTransactionListTestControl"
 >): void {
 
@@ -141,6 +147,9 @@ export function registerReviewLedgerChannels({
         };
       }
 
+        preserveMortgagePaymentReviewsBeforeChange(
+          { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+        );
         const response = submitManualEntry(
           inputRecord as unknown as ManualEntryInput,
           typeof inputRecord.accountId === "string"
@@ -148,6 +157,12 @@ export function registerReviewLedgerChannels({
             : [],
           localLedgerDatabase
         );
+        if (response.ok) {
+          updateMortgagePaymentReviewsAfterSave(
+            { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+            sampleHousehold.id, "The manual transaction",
+          );
+        }
         return response;
       });
     }
@@ -164,6 +179,9 @@ export function registerReviewLedgerChannels({
     const currencyCode = request.correction.currencyCode.trim().toUpperCase();
     if (isCurrencyCode(currencyCode)) assertCurrencyAvailable(currencyCode);
     return ledgerOperationCoordinator.runExclusive(() => {
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+      );
       const result = applyImportReviewCorrection(
         localLedgerDatabase,
         sampleHousehold.id,
@@ -172,7 +190,13 @@ export function registerReviewLedgerChannels({
         new Date().toISOString(),
         learnedCategoryRules
       );
-      if (result.ok) runtimeState.ledgerGeneration += 1;
+      if (result.ok) {
+        runtimeState.ledgerGeneration += 1;
+        updateMortgagePaymentReviewsAfterSave(
+          { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+          sampleHousehold.id, "The import correction",
+        );
+      }
       return result;
     });
   });

@@ -187,6 +187,10 @@ export interface MortgageReconciliationService {
     readonly loanId: string;
     readonly accountId: string;
   }) => readonly MortgagePaymentDecision[];
+  requireReviewForChangedAutomaticPayments: (input: {
+    readonly householdId: string;
+    readonly loanId: string;
+  }) => readonly MortgagePaymentDecision[];
   previewAutomaticMatches: (input: {
     readonly householdId: string;
     readonly loanId: string;
@@ -492,10 +496,36 @@ export function createMortgageReconciliationService(
         }
       }),
     listCashEvents: (input) => service.previewAutomaticMatches(input).cashEvents,
-    associateAutomaticPayments: (input) => {
-      const scope = service.getPaymentScope(input);
-      if (scope === null || scope.accountId !== input.accountId || scope.requiresReconfirmation) return [];
+    requireReviewForChangedAutomaticPayments: (input) => {
       const decisions: MortgagePaymentDecision[] = [];
+      const active = getActiveMortgagePaymentDecisions(database.listMortgagePaymentDecisions(input.householdId))
+        .filter((decision) => decision.loanId === input.loanId && decision.action === "confirm" &&
+          decision.decisionOrigin === "automatic");
+      for (const accountId of new Set(active.map((decision) => decision.accountId))) {
+        const preview = service.previewAutomaticMatches({ ...input, accountId });
+        for (const association of preview.associations.filter((entry) => entry.status === "needs-review")) {
+          const original = active.find((decision) => decision.id === association.decisionId);
+          if (original === undefined) continue;
+          decisions.push(database.appendMortgagePaymentDecision({
+            ...original,
+            id: randomUUID(),
+            action: "review",
+            recordedAtIso: new Date().toISOString(),
+          }, () => {
+            const current = service.previewAutomaticMatches({ ...input, accountId }).associations
+              .find((entry) => entry.decisionId === original.id);
+            if (current?.status !== "needs-review") {
+              throw new Error("Mortgage payment evidence changed; review it again.");
+            }
+          }));
+        }
+      }
+      return decisions;
+    },
+    associateAutomaticPayments: (input) => {
+      const decisions = [...service.requireReviewForChangedAutomaticPayments(input)];
+      const scope = service.getPaymentScope(input);
+      if (scope === null || scope.accountId !== input.accountId || scope.requiresReconfirmation) return decisions;
       for (const proposal of service.previewAutomaticMatches(input).matches) {
         decisions.push(recordProposal({ ...input, proposal }, "confirm", "automatic"));
       }
@@ -564,7 +594,8 @@ export function createMortgageReconciliationService(
     unlinkPayment: ({ householdId, loanId, decisionId }) => {
       const original = database.listMortgagePaymentDecisions(householdId)
         .find((decision) => decision.id === decisionId && decision.loanId === loanId &&
-          (decision.action === "confirm" || decision.action === "reconfirm" || decision.action === "reverse"));
+          (decision.action === "confirm" || decision.action === "reconfirm" ||
+            decision.action === "review" || decision.action === "reverse"));
       if (original === undefined) throw new Error("Mortgage payment association is not active.");
       return database.appendMortgagePaymentDecision({
         id: randomUUID(),
@@ -587,7 +618,8 @@ export function createMortgageReconciliationService(
           .find((decision) => decision.obligationId === original.obligationId &&
             decision.transactionId === original.transactionId);
         if (latest?.id !== decisionId ||
-            (latest.action !== "confirm" && latest.action !== "reconfirm" && latest.action !== "reverse")) {
+            (latest.action !== "confirm" && latest.action !== "reconfirm" &&
+              latest.action !== "review" && latest.action !== "reverse")) {
           throw new Error("Mortgage payment association changed; review it again.");
         }
       });
@@ -1360,7 +1392,7 @@ export function createMortgageReconciliationService(
           const booked = bookedById.get(decision.transactionId);
           const source = sourceByObligation.get(decision.obligationId);
           const pair = JSON.stringify([decision.obligationId, decision.transactionId]);
-          const unchanged = decision.action !== "reverse" && source?.sourceValidity === "active" &&
+          const unchanged = decision.action !== "reverse" && decision.action !== "review" && source?.sourceValidity === "active" &&
             transaction?.revision === decision.transactionRevision &&
             source.sourceVersionId === decision.sourceVersionId &&
             (obligation?.revision === decision.obligationRevision ||

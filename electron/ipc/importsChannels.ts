@@ -29,7 +29,12 @@ import type { ImportJobHistoryEntry } from "../../src/domain/import/importJobHis
 import { decodeCsvBytes, parseRogalandCsvText } from "../../src/domain/import/parseCsvText.js";
 import { defaultParserAdapterRegistry } from "../../src/domain/import/parserAdapterRegistry.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
-import { associateMortgagePaymentsAfterSave, type LedgerChannelContext } from "./context.js";
+import {
+  associateMortgagePaymentsAfterSave,
+  preserveMortgagePaymentReviewsBeforeChange,
+  updateMortgagePaymentReviewsAfterSave,
+  type LedgerChannelContext,
+} from "./context.js";
 import {
   csvPreviewFailure,
   csvPreviewReceiptFailure,
@@ -77,6 +82,9 @@ export function registerImportsChannels({
     let committed = false;
     let result: T;
     try {
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, householdId,
+      );
       result = run((...args) => {
         const insertedCount = localLedgerDatabase.appendImportJobAndTransactions(...args);
         committed = true;
@@ -116,12 +124,20 @@ export function registerImportsChannels({
 
   ipcMain.handle("import:history:undo", (event, importJobId: unknown) => {
     assertTrustedRenderer(event);
+    const validatedImportJobId = parseNonEmptyString(importJobId, "importJobId");
     return ledgerOperationCoordinator.runExclusive(() => {
-      const result = localLedgerDatabase.undoImportJob(parseNonEmptyString(importJobId, "importJobId"));
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+      );
+      const result = localLedgerDatabase.undoImportJob(validatedImportJobId);
       const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
       if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
       runtimeState.ledgerGeneration += 1;
       importPreviewRegistry.invalidateAll();
+      updateMortgagePaymentReviewsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        sampleHousehold.id, "The import undo",
+      );
       return result;
     });
   });
