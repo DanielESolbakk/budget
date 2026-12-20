@@ -8,6 +8,7 @@ import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapsho
 import { createLoanRegistry } from "../../src/app/loanRegistry.js";
 import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
 import { createMortgageBankImportService } from "../../src/app/mortgageBankImportService.js";
+import { createMortgageReconciliationService } from "../../src/app/mortgageReconciliationService.js";
 import { getEffectiveLoanChangeRecords } from "../../src/domain/loanChangeEvents.js";
 import type {
   AccountBalanceCheckpoint,
@@ -2037,6 +2038,17 @@ describe("mortgage bank refresh recovery", () => {
           invalidatedSchedulePeriodKeys: [],
           retiredSchedulePeriodKeys: ["2026-12"],
         });
+        const cashEvents = (ledger: ReturnType<typeof createLocalLedgerDatabase>) =>
+          createMortgageReconciliationService(ledger).listCashEvents({
+            householdId: household.id, loanId, accountId: account.id,
+          }).map(({ loanId: eventLoanId, periodStartIso, amountMinor, sourceValidity }) => ({
+            loanId: eventLoanId, periodStartIso, amountMinor, sourceValidity,
+          }));
+        const expectedCashEvents = [
+          { loanId, periodStartIso: "2026-11-01", amountMinor: 110_000, sourceValidity: "active" },
+          { loanId, periodStartIso: "2026-12-01", amountMinor: 109_900, sourceValidity: "superseded" },
+        ];
+        expect(cashEvents(database)).toEqual(expectedCashEvents);
         expect(registry.listChanges(loanId)).toEqual([
           rateChange,
           extraRepayment,
@@ -2065,6 +2077,7 @@ describe("mortgage bank refresh recovery", () => {
         expect(reopenedDatabase.listLoanChangeEvents(household.id))
           .toEqual([rateChange, extraRepayment, correction, closure]);
         expect(reopenedDatabase.listLoanRecords(household.id).map((loan) => loan.id)).toEqual([loanId]);
+        expect(cashEvents(reopenedDatabase)).toEqual(expectedCashEvents);
         expect(reopenedDatabase.listMortgageEvidenceVersions(household.id, loanId)
           .find((version) => version.id === accepted.id)?.documents
           .filter((document) => document.role === "schedule")
@@ -2097,6 +2110,7 @@ describe("mortgage bank refresh recovery", () => {
           expect(restoredDatabase.listLoanChangeEvents(household.id))
             .toEqual([rateChange, extraRepayment, correction, closure]);
           expect(restoredDatabase.listLoanRecords(household.id).map((loan) => loan.id)).toEqual([loanId]);
+          expect(cashEvents(restoredDatabase)).toEqual(expectedCashEvents);
         } finally {
           restoredDatabase.close();
         }
