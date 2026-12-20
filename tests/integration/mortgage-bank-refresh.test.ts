@@ -1851,7 +1851,7 @@ describe("mortgage bank refresh recovery", () => {
 
       const originalChange = loans.listChanges(loanId)[0];
       if (originalChange === undefined) throw new Error("Expected a recorded loan change.");
-      loans.correctChange({
+      const recordedCorrection = loans.correctChange({
         action: "supersede",
         loanId,
         targetEventId: originalChange.id,
@@ -1881,7 +1881,7 @@ describe("mortgage bank refresh recovery", () => {
       expect(() => service.confirmUndo(undo.previewId)).toThrow(/resolve.*loan change/i);
       expect(service.listEvidenceSummaries().find((summary) => summary.isActive)?.id).toBe(later.id);
 
-      loans.correctChange({ action: "void", loanId, targetEventId: correction.id });
+      const correctionReversal = loans.correctChange({ action: "void", loanId, targetEventId: correction.id });
       expect(() => service.confirmUndo(undo.previewId)).toThrow(/changed after undo preview/i);
       const freshUndo = service.previewUndo(loanId);
       expect(freshUndo.conflicts).toEqual([{
@@ -1889,11 +1889,15 @@ describe("mortgage bank refresh recovery", () => {
         periodKeys: ["2026-12"],
       }]);
       expect(() => service.confirmUndo(freshUndo.previewId)).toThrow(/previous.*evidence/i);
-      loans.correctChange({ action: "void", loanId, targetEventId: originalChange.id });
+      const originalReversal = loans.correctChange({ action: "void", loanId, targetEventId: originalChange.id });
+      const historyBeforeUndo = [originalChange, recordedCorrection, correctionReversal, originalReversal];
+      expect(loans.listChanges(loanId)).toEqual(historyBeforeUndo);
       const resolvedUndo = service.previewUndo(loanId);
       expect(resolvedUndo.conflicts).toEqual([]);
       expect(service.confirmUndo(resolvedUndo.previewId).restoredVersionId).not.toBeNull();
-      expect(loans.listChanges(loanId)).toHaveLength(4);
+      expect(loans.listChanges(loanId)).toEqual(historyBeforeUndo);
+      expect(service.confirmUndo(resolvedUndo.previewId).restoredVersionId).not.toBeNull();
+      expect(loans.listChanges(loanId)).toEqual(historyBeforeUndo);
       timestamp = Date.parse("2026-11-24T12:00:00.000Z");
       loans.recordChange({
         loanId,
