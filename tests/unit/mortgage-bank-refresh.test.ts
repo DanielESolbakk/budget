@@ -239,6 +239,37 @@ describe("mortgage bank refresh and lifecycle", () => {
         ]);
       expect(changes).toEqual(before);
       expect(versionA.documents).toEqual(sourceBefore);
+
+      const reversals: LoanChangeHistoryEntry[] = [
+        {
+          id: "void-correction", loanId: "loan-a", householdId: "household-a",
+          recordedAtIso: "2028-03-18T09:00:00.000Z",
+          correction: { action: "void", targetEventId: correction.id },
+        },
+        {
+          id: "void-rate", loanId: "loan-a", householdId: "household-a",
+          recordedAtIso: "2028-03-19T09:00:00.000Z",
+          correction: { action: "void", targetEventId: rate.id },
+        },
+        {
+          id: "void-repayment", loanId: "loan-a", householdId: "household-a",
+          recordedAtIso: "2028-03-20T09:00:00.000Z",
+          correction: { action: "void", targetEventId: repayment.id },
+        },
+      ];
+      const resolvedHistory = [...changes, ...reversals];
+      const resolvedBefore = structuredClone(resolvedHistory);
+      expect(getEffectiveLoanChangeRecords(resolvedHistory)).toEqual([]);
+      expect(getMortgageUndoConflicts(acceptB, [acceptA, acceptB], [versionA, versionB], resolvedHistory))
+        .toEqual([]);
+      expect(getMortgageEvidenceLifecycleState([acceptA, acceptB, undoB, {
+        ...undoB, id: "repeat-undo", recordedAtIso: "2028-06-11T09:00:00.000Z",
+      }], "loan-a")).toEqual({
+        selectedVersionId: versionA.id,
+        activeAcceptanceEventId: acceptA.id,
+        undoneAcceptanceEventIds: [acceptB.id],
+      });
+      expect(resolvedHistory).toEqual(resolvedBefore);
     });
 
     it("requires a fresh conflict evaluation after a later change is reversed", () => {
