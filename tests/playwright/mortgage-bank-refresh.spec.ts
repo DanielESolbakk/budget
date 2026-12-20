@@ -397,12 +397,13 @@ test("mapped refresh compares changed periods and requires an explicit continuit
     exact: true,
   });
   await expect(mapping).toBeVisible();
-  await mapping.getByLabel("Layout name", { exact: true }).fill("Synthetic mapped refresh");
+  await mapping.getByLabel("Layout name (required)", { exact: true }).fill("Synthetic mapped refresh");
   await mapping.getByLabel("Period column", { exact: true }).selectOption({ label: "Payment month" });
   await mapping.getByLabel("Principal column", { exact: true })
     .selectOption({ label: "Principal component" });
   await mapping.getByLabel("Interest column", { exact: true })
     .selectOption({ label: "Interest charge" });
+  await mapping.getByText("Add an optional fee column", { exact: true }).click();
   await mapping.getByLabel("Fee column (optional)", { exact: true })
     .selectOption({ label: "Service charge" });
   await mapping.getByLabel("Payment column", { exact: true }).selectOption({ label: "Total due" });
@@ -497,7 +498,10 @@ test("mapped refresh compares changed periods and requires an explicit continuit
     name: "Mortgage schedule layout mapping",
     exact: true,
   })).toHaveCount(0);
-  await replayPreview.getByRole("radio", { name: "Same loan refresh", exact: true }).check();
+  await replayPreview.getByRole("radio", {
+    name: "This updates the existing plan for this loan",
+    exact: true,
+  }).check();
   await replayPreview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(replayPreview).toBeHidden();
   const importPanel = history.getByRole("region", {
