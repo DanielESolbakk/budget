@@ -221,11 +221,14 @@ describe("mortgage bank refresh and lifecycle", () => {
       const correction: LoanChangeRecord = {
         ...rate, id: "rate-correction", effectiveDateIso: "2028-05-01",
         recordedAtIso: "2028-03-17T09:00:00.000Z",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
         correction: { action: "supersede", targetEventId: rate.id },
       };
       const changes: LoanChangeHistoryEntry[] = [rate, repayment, correction];
       const before = structuredClone(changes);
+      const sourceBefore = structuredClone(versionA.documents);
 
+      expect(getEffectiveLoanChangeRecords(changes)).toEqual([repayment, correction]);
       expect(getInvalidatedMortgageSchedulePeriodKeys(versionA, acceptA, getEffectiveLoanChangeRecords(changes)))
         .toEqual(["2028", "2028-04", "2028-05"]);
       expect(getMortgageUndoConflicts(acceptB, [acceptA, acceptB], [versionA, versionB], changes))
@@ -235,6 +238,7 @@ describe("mortgage bank refresh and lifecycle", () => {
           { kind: "predecessor-invalid", periodKeys: ["2028", "2028-04", "2028-05"] },
         ]);
       expect(changes).toEqual(before);
+      expect(versionA.documents).toEqual(sourceBefore);
     });
 
     it("requires a fresh conflict evaluation after a later change is reversed", () => {
