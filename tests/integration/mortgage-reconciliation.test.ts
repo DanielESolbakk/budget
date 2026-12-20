@@ -18,6 +18,10 @@ import { createBackupSnapshot } from "../../src/app/backup/createBackupSnapshot.
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 import { exportLoanHistoryToFile } from "../../src/app/exportLoanHistory.js";
 import { exportLedgerCsvToFile } from "../../src/app/exportCsv.js";
+import { LedgerOperationCoordinator } from "../../src/app/ledgerOperationCoordinator.js";
+import { registerReviewLedgerChannels } from "../../electron/ipc/reviewLedgerChannels.js";
+import { createAccountLifecycleService } from "../../src/app/accountLifecycleService.js";
+import { registerSetupChannels } from "../../electron/ipc/setupChannels.js";
 import {
   getInvalidatedMortgageSchedulePeriodKeys,
   getMortgageSchedulePeriodReconciliationCandidates,
@@ -108,10 +112,16 @@ describe("mortgage reconciliation", () => {
       const backupPath = join(directory, "automatic-backup.json");
       createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: backupPath });
       expect(JSON.parse(readFileSync(backupPath, "utf8"))).toMatchObject({
-        metadata: { version: "31" },
+        metadata: { version: "32" },
         mortgagePaymentDecisions: [{ decisionOrigin: "automatic" }],
       });
       const legacy = JSON.parse(readFileSync(backupPath, "utf8"));
+      legacy.metadata.version = "31";
+      const version31Path = join(directory, "version-31-backup.json");
+      writeFileSync(version31Path, JSON.stringify(legacy), "utf8");
+      expect(restoreBackupSnapshot({ snapshotPath: version31Path })).toMatchObject({
+        mortgagePaymentDecisions: [{ action: "confirm", decisionOrigin: "automatic" }],
+      });
       legacy.metadata.version = "30";
       delete legacy.mortgagePaymentDecisions[0].decisionOrigin;
       const legacyPath = join(directory, "legacy-backup.json");
@@ -177,6 +187,71 @@ describe("mortgage reconciliation", () => {
     }
   });
 
+  it.each(["confirm", "unlink"] as const)(
+    "keeps an automatic link under review after ambiguity clears until the user chooses to %s",
+    async (action) => {
+      const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-persistent-review-"));
+      const fixture = await createContinuityFixture(directory, "unconfirmed");
+      let { database, service } = fixture;
+      const { context } = fixture;
+      try {
+        service.savePaymentScope({ ...context, scope: "full" });
+        expect(service.associateAutomaticPayments(context)).toHaveLength(1);
+        const linked = database.loadLedgerSnapshotData();
+        const payment = linked.transactions.find((transaction) => transaction.id === "payment-january");
+        if (payment === undefined) throw new Error("Expected the January payment.");
+        database.replaceLedgerSnapshotData({
+          ...linked,
+          transactions: [...linked.transactions, { ...payment, id: "competing-payment" }],
+        });
+        service.associateAutomaticPayments(context);
+        expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+          { transactionId: "payment-january", status: "needs-review" },
+        ]);
+        const recorded = database.listMortgagePaymentDecisions(context.householdId);
+        service.associateAutomaticPayments(context);
+        service.previewAutomaticMatches(context);
+        expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual(recorded);
+        const ambiguous = database.loadLedgerSnapshotData();
+        database.replaceLedgerSnapshotData({
+          ...ambiguous,
+          transactions: ambiguous.transactions.filter((transaction) => transaction.id !== "competing-payment"),
+        });
+        const snapshotPath = join(directory, "backup.json");
+        createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
+        const oldFormat = JSON.parse(readFileSync(snapshotPath, "utf8"));
+        oldFormat.metadata.version = "31";
+        const invalidOldPath = join(directory, "invalid-version-31.json");
+        writeFileSync(invalidOldPath, JSON.stringify(oldFormat), "utf8");
+        expect(() => restoreBackupSnapshot({ snapshotPath: invalidOldPath })).toThrow(/mortgage payment decisions/i);
+        database.close();
+        database = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+        database.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath }));
+        service = createMortgageReconciliationService(database);
+        const preview = service.previewAutomaticMatches(context);
+        const association = preview.associations.find((entry) => entry.transactionId === "payment-january");
+        expect(association).toMatchObject({ status: "needs-review" });
+        if (association === undefined) throw new Error("Expected the original association.");
+        if (action === "confirm") {
+          if (association.reviewProposal === null) throw new Error("Expected a current review proposal.");
+          service.reconfirmPayment({ ...context, decisionId: association.decisionId, proposal: association.reviewProposal });
+        } else {
+          service.unlinkPayment({ ...context, decisionId: association.decisionId });
+        }
+        expect(service.associateAutomaticPayments(context)).toEqual([]);
+        const associations = service.previewAutomaticMatches(context).associations;
+        expect(associations).toHaveLength(action === "confirm" ? 1 : 0);
+        expect(associations).toMatchObject(action === "confirm"
+          ? [{ transactionId: "payment-january", status: "linked", decisionOrigin: "user" }]
+          : []);
+        expect(database.getTransactionsForAccount(context.accountId)).toEqual(linked.transactions);
+      } finally {
+        database.close();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    }
+  );
+
   it("requires review of an automatic link when the selected payment account changes", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-automatic-scope-"));
     const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
@@ -188,9 +263,97 @@ describe("mortgage reconciliation", () => {
           id: "account-b", householdId: context.householdId, name: "Other", currencyCode: "NOK",
         }],
       });
+
       service.savePaymentScope({ ...context, scope: "full" });
       expect(service.associateAutomaticPayments(context)).toHaveLength(1);
       service.savePaymentScope({ ...context, accountId: "account-b", scope: "full" });
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "needs-review" },
+      ]);
+      service.associateAutomaticPayments({ ...context, accountId: "account-b" });
+      service.savePaymentScope({ ...context, scope: "full" });
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "needs-review" },
+      ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an automatic payment under review when a competing manual transaction is later removed", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-manual-ambiguity-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerReviewLedgerChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        learnedCategoryRules: new Map(),
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        applyTransactionListTestControl: async () => undefined,
+      } as never);
+      const addManual = handlers.get("transaction:addManual");
+      if (addManual === undefined) throw new Error("Manual entry channel was not registered.");
+      const result = await addManual({}, {
+        householdId: context.householdId, accountId: context.accountId, bookedAtIso: "2026-01-29",
+        amountMinor: -110000, currencyCode: "NOK", merchantRaw: "Another synthetic payment",
+      }) as { ok: boolean; transaction?: { id: string } };
+      expect(result.ok).toBe(true);
+      if (result.transaction === undefined) throw new Error("Expected the manual transaction.");
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "needs-review" },
+      ]);
+      const snapshot = database.loadLedgerSnapshotData();
+      database.replaceLedgerSnapshotData({
+        ...snapshot, transactions: snapshot.transactions.filter((transaction) => transaction.id !== result.transaction?.id),
+      });
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "needs-review" },
+      ]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("retains review after the payment account is archived and restored", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-account-lifecycle-"));
+    const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
+    try {
+      database.createAccount({ householdId: context.householdId, accountName: "Other", currencyCode: "NOK" });
+      service.savePaymentScope({ ...context, scope: "full" });
+      service.associateAutomaticPayments(context);
+      const handlers = new Map<string, (...args: unknown[]) => unknown>();
+      registerSetupChannels({
+        ipcMain: {
+          handle: (name: string, handler: (...args: unknown[]) => unknown) => handlers.set(name, handler),
+        },
+        assertTrustedRenderer: () => undefined,
+        localLedgerDatabase: database,
+        accountLifecycleService: createAccountLifecycleService(database),
+        mortgageReconciliationService: service,
+        sampleHousehold: { id: context.householdId, name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" },
+        runtimeState: { ledgerGeneration: 0, databaseGeneration: 0 },
+        ledgerOperationCoordinator: new LedgerOperationCoordinator(),
+        applyRuntimeLedgerSnapshot: () => undefined,
+      } as never);
+      const archive = handlers.get("account:archive");
+      const restore = handlers.get("account:restore");
+      if (archive === undefined || restore === undefined) throw new Error("Account lifecycle channels were not registered.");
+      await archive({}, context.accountId);
+      expect(service.previewAutomaticMatches(context).associations).toMatchObject([
+        { transactionId: "payment-january", status: "needs-review" },
+      ]);
+      await restore({}, context.accountId);
       expect(service.previewAutomaticMatches(context).associations).toMatchObject([
         { transactionId: "payment-january", status: "needs-review" },
       ]);

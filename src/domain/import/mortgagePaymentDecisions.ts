@@ -13,7 +13,7 @@ export interface MortgagePaymentDecision extends MortgageObligationIdentity {
   readonly transactionId: string;
   readonly obligationRevision: string;
   readonly transactionRevision: string;
-  readonly action: "confirm" | "reconfirm" | "reject" | "unlink" | "reverse";
+  readonly action: "confirm" | "reconfirm" | "review" | "reject" | "unlink" | "reverse";
   readonly reversalOfDecisionId?: string;
   readonly reversalTransactionId?: string;
   readonly reversalTransactionRevision?: string;
@@ -28,7 +28,8 @@ export function getActiveMortgagePaymentDecisions(
   assessMortgagePaymentDecisions(decisions);
   const active = new Map<string, MortgagePaymentDecision>();
   for (const decision of [...decisions].sort((left, right) => left.sequence - right.sequence)) {
-    if (decision.action === "confirm" || decision.action === "reconfirm" || decision.action === "reverse") {
+    if (decision.action === "confirm" || decision.action === "reconfirm" ||
+        decision.action === "review" || decision.action === "reverse") {
       active.set(decision.obligationId, decision);
     }
     if (decision.action === "unlink") active.delete(decision.obligationId);
@@ -54,7 +55,7 @@ export function assessMortgagePaymentDecisions(
         decision.transactionRevision].some((value) => typeof value !== "string" || value.trim() === "") ||
       !Number.isSafeInteger(decision.sequence) || decision.sequence <= 0 ||
       !decision.recordedAtIso.includes("T") || Number.isNaN(Date.parse(decision.recordedAtIso)) ||
-      !["confirm", "reconfirm", "reject", "unlink", "reverse"].includes(decision.action) ||
+      !["confirm", "reconfirm", "review", "reject", "unlink", "reverse"].includes(decision.action) ||
       (decision.action === "reverse"
         ? typeof decision.reversalOfDecisionId !== "string" ||
           decision.reversalOfDecisionId.trim() === "" ||
@@ -70,7 +71,7 @@ export function assessMortgagePaymentDecisions(
       (decision.decisionOrigin !== undefined && decision.decisionOrigin !== "user" &&
         decision.decisionOrigin !== "automatic") ||
       (decision.decisionOrigin === "automatic" &&
-        (decision.action !== "confirm" || decision.matchMethod === "manual")) ||
+        ((decision.action !== "confirm" && decision.action !== "review") || decision.matchMethod === "manual")) ||
       ids.has(decision.id) || sequences.has(decision.sequence) ||
       (householdId !== undefined && householdId !== decision.householdId)
     ) {
@@ -88,6 +89,19 @@ export function assessMortgagePaymentDecisions(
       if (active !== undefined || activeByTransaction.has(decision.transactionId) ||
           reversalTransactionIds.has(decision.transactionId)) {
         throw new Error("Mortgage obligation or payment already has a confirmed association.");
+      }
+      activeByObligation.set(decision.obligationId, decision);
+      activeByTransaction.set(decision.transactionId, decision);
+      continue;
+    }
+    if (decision.action === "review") {
+      if (decision.decisionOrigin !== "automatic" || active === undefined || active.action !== "confirm" ||
+          active.decisionOrigin !== "automatic" || active.transactionId !== decision.transactionId ||
+          active.accountId !== decision.accountId || active.sourceVersionId !== decision.sourceVersionId ||
+          active.obligationRevision !== decision.obligationRevision ||
+          active.transactionRevision !== decision.transactionRevision ||
+          (active.matchMethod ?? "automatic") !== (decision.matchMethod ?? "automatic")) {
+        throw new Error("Mortgage payment review does not reference an automatic association.");
       }
       activeByObligation.set(decision.obligationId, decision);
       activeByTransaction.set(decision.transactionId, decision);

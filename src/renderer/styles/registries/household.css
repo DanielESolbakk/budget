@@ -486,6 +486,14 @@
   font-size: 0.9rem;
 }
 
+.household-workspace .mortgage-payment-review h5 {
+  font-size: 1rem;
+}
+
+.household-workspace .mortgage-payment-review h6 {
+  font-size: 0.9rem;
+}
+
 .loan-mortgage-review-summary {
   display: grid;
   gap: 0.45rem;

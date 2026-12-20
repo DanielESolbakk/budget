@@ -347,7 +347,7 @@ export function MortgagePaymentReview({
   }
 
   return (
-    <section role="region" aria-label="Mortgage payment review" aria-busy={isWorking}>
+    <section className="mortgage-payment-review" role="region" aria-label="Mortgage payment review" aria-busy={isWorking}>
       <h5 ref={reviewHeading} tabIndex={-1}>Mortgage payment review</h5>
       <p>Links do not prove payment or arrears. You can review or unlink them.</p>
       <label>

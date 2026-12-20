@@ -14,7 +14,7 @@ import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlit
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 
 describe("currency-scale database boundary", () => {
-  it.each([1, 2, 3])("migrates ledger generation %i without losing transactions and reopens it safely", (generation) => {
+  it.each([1, 2, 3, 4])("migrates ledger generation %i without losing transactions and reopens it safely", (generation) => {
     const directory = mkdtempSync(join(tmpdir(), "budget-currency-migration-"));
     const dbPath = join(directory, "ledger.sqlite");
     const transaction = {
@@ -59,7 +59,7 @@ describe("currency-scale database boundary", () => {
       expect(ledger.getTransactionById(transaction.id)).toEqual(transaction);
       const current = new DatabaseSync(dbPath);
       try {
-        expect(current.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+        expect(current.prepare("PRAGMA user_version").get()?.user_version).toBe(5);
       } finally {
         current.close();
       }
@@ -202,7 +202,7 @@ describe("currency-scale database boundary", () => {
       expect(before.transactions).toEqual(expect.arrayContaining(transactions));
       createBackupSnapshot({ ...before, outputPath: snapshotPath });
       const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as { metadata: { version: string } };
-      expect(snapshot.metadata.version).toBe("31");
+      expect(snapshot.metadata.version).toBe("32");
       const previousPath = join(directory, "previous-version.json");
       writeFileSync(previousPath, JSON.stringify({
         ...snapshot, metadata: { ...snapshot.metadata, version: "27" },

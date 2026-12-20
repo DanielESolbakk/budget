@@ -14,7 +14,12 @@ import { validateExchangeRate } from "../../src/domain/money/exchangeRates.js";
 import { isCurrencyCode, validateMonthlyCategoryTargetInput } from "../../src/domain/types.js";
 import { validateReportingPeriodRule } from "../../src/shared/applicationPreferences.js";
 import { assertStoredCurrenciesAvailable } from "../../src/shared/currencyReleaseGate.js";
-import { assertDatabaseGeneration, associateMortgagePaymentsAfterSave, type LedgerChannelContext } from "./context.js";
+import {
+  assertDatabaseGeneration,
+  associateMortgagePaymentsAfterSave,
+  preserveMortgagePaymentReviewsBeforeChange,
+  type LedgerChannelContext,
+} from "./context.js";
 import {
   parseAccountBalanceCheckpointInput,
   parseAccountStatementCoveragePeriodInput,
@@ -222,6 +227,9 @@ export function registerReportsChannels({
     assertTrustedRenderer(event);
     const period = parseAccountStatementCoveragePeriodInput(input);
     return ledgerOperationCoordinator.runExclusive(() => {
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+      );
       localLedgerDatabase.saveAccountStatementCoveragePeriod(period);
       associateMortgagePaymentsAfterSave(
         { localLedgerDatabase, mortgageReconciliationService, runtimeState },

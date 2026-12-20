@@ -151,4 +151,22 @@ describe("mortgage payment decisions", () => {
     };
     expect(() => assessMortgagePaymentDecisions([decision])).toThrow(/invalid/i);
   });
+
+  it("preserves automatic evidence when marking an association for review", () => {
+    const confirmed: MortgagePaymentDecision = {
+      ...rejected, action: "confirm", decisionOrigin: "automatic",
+    };
+    const review: MortgagePaymentDecision = { ...confirmed, id: "review", sequence: 2, action: "review" };
+    expect(getActiveMortgagePaymentDecisions([confirmed, review])).toEqual([review]);
+    for (const change of [
+      { transactionId: "different-payment" },
+      { sourceVersionId: "different-source" },
+      { obligationRevision: "different-revision" },
+      { decisionOrigin: "user" as const },
+    ]) {
+      expect(() => assessMortgagePaymentDecisions([confirmed, { ...review, ...change }]))
+        .toThrow(/review/i);
+    }
+    expect(() => assessMortgagePaymentDecisions([review])).toThrow(/review/i);
+  });
 });

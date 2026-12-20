@@ -10,7 +10,12 @@ import { isCurrencyCode } from "../../src/domain/types.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import { validateMortgageScheduleHeaderMapping } from "../../src/domain/import/rogalandMortgageHtml.js";
 import { isMortgageManualTermField, validateMortgageManualTermValue } from "../../src/domain/mortgageManualTerms.js";
-import { associateMortgagePaymentsAfterSave, type LedgerChannelContext } from "./context.js";
+import {
+  associateMortgagePaymentsAfterSave,
+  preserveMortgagePaymentReviewsBeforeChange,
+  updateMortgagePaymentReviewsAfterSave,
+  type LedgerChannelContext,
+} from "./context.js";
 import { parseNonEmptyString } from "./validation.js";
 import type { MortgageScheduleHeaderMapping } from "../../src/shared/mortgageBankEvidence.js";
 import type {
@@ -410,6 +415,11 @@ export function registerMortgageImportChannels({
     assertTrustedRenderer(event);
     const request = parseAcceptInput(input);
     return ledgerOperationCoordinator.runExclusive(async () => {
+      const metadata = localLedgerDatabase.loadRuntimeMetadata();
+      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
+      );
       await mortgageBankImportService.revalidatePreview(request.previewId);
       const evidence = mortgageBankImportService.acceptPreview(
         request.previewId,
@@ -486,6 +496,9 @@ export function registerMortgageImportChannels({
     return ledgerOperationCoordinator.runExclusive(() => {
       const metadata = localLedgerDatabase.loadRuntimeMetadata();
       if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
+      );
       const result = mortgageReconciliationService.savePaymentScope({
         householdId: metadata.household.id, loanId, accountId, scope,
       });
@@ -531,6 +544,9 @@ export function registerMortgageImportChannels({
     return ledgerOperationCoordinator.runExclusive(() => {
       const metadata = localLedgerDatabase.loadRuntimeMetadata();
       if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
+      );
       const transaction = mortgageReconciliationService.confirmPaymentCurrency({
         householdId: metadata.household.id, loanId, accountId, candidate, currencyCode, searchWindowDays,
       });
@@ -704,8 +720,17 @@ export function registerMortgageImportChannels({
     assertTrustedRenderer(event);
     const request = parseUndoPreviewIdInput(input);
     return ledgerOperationCoordinator.runExclusive(() => {
+      const metadata = localLedgerDatabase.loadRuntimeMetadata();
+      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
+      );
       const undo = mortgageBankImportService.confirmUndo(request.previewId);
       runtimeState.ledgerGeneration += 1;
+      updateMortgagePaymentReviewsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        metadata.household.id, "The mortgage evidence undo",
+      );
       return undo;
     });
   });
@@ -731,8 +756,17 @@ export function registerMortgageImportChannels({
     assertTrustedRenderer(event);
     const request = parseManualTermCorrection(input);
     return ledgerOperationCoordinator.runExclusive(() => {
+      const metadata = localLedgerDatabase.loadRuntimeMetadata();
+      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
+      );
       const terms = mortgageBankImportService.saveManualTermCorrection(request);
       runtimeState.ledgerGeneration += 1;
+      updateMortgagePaymentReviewsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        metadata.household.id, "The mortgage term correction",
+      );
       return terms;
     });
   });
@@ -741,8 +775,17 @@ export function registerMortgageImportChannels({
     assertTrustedRenderer(event);
     const request = parsePeriodReconciliationInput(input);
     return ledgerOperationCoordinator.runExclusive(() => {
+      const metadata = localLedgerDatabase.loadRuntimeMetadata();
+      if (metadata === null) throw new Error("Local household is not available for mortgage payment review.");
+      preserveMortgagePaymentReviewsBeforeChange(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
+      );
       const reconciliation = mortgageBankImportService.reconcileInvalidatedPeriod(request);
       runtimeState.ledgerGeneration += 1;
+      updateMortgagePaymentReviewsAfterSave(
+        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+        metadata.household.id, "The mortgage period reconciliation",
+      );
       return reconciliation;
     });
   });

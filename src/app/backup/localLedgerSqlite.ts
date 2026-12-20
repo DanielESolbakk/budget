@@ -67,7 +67,7 @@ function defaultLocalDatabasePath(): string {
 }
 
 const LEDGER_APPLICATION_ID = 0x42554447;
-const LEDGER_GENERATION = 4;
+const LEDGER_GENERATION = 5;
 const SQLITE_READONLY_ROLLBACK = 776;
 const INCOMPATIBLE_LEDGER_MESSAGE =
   "Incompatible or unsupported ledger database format. The existing file was not modified. " +
@@ -90,7 +90,8 @@ function assertCompatibleLedger(db: DatabaseSync): void {
     "SELECT name FROM sqlite_schema WHERE type = 'table' AND name = 'ledger_format'"
   ).get();
   if (applicationId !== LEDGER_APPLICATION_ID ||
-      (generation !== 1 && generation !== 2 && generation !== 3 && generation !== LEDGER_GENERATION) ||
+      (generation !== 1 && generation !== 2 && generation !== 3 && generation !== 4 &&
+        generation !== LEDGER_GENERATION) ||
       formatTable === undefined) {
     throw new Error(INCOMPATIBLE_LEDGER_MESSAGE);
   }
@@ -112,7 +113,7 @@ function migrateCurrencyConfirmation(db: DatabaseSync): void {
     if (db.prepare("PRAGMA user_version").get()?.user_version === 1) {
       db.exec("ALTER TABLE transactions ADD COLUMN currency_confirmation_json TEXT");
     }
-    if (db.prepare("PRAGMA user_version").get()?.user_version !== 3) {
+    if (Number(db.prepare("PRAGMA user_version").get()?.user_version) < 3) {
       db.exec("CREATE TABLE mortgage_payment_scopes (loan_id TEXT PRIMARY KEY, household_id TEXT NOT NULL, setting_json TEXT NOT NULL)");
     }
     db.prepare("UPDATE ledger_format SET schema_hash = ?").run(ledgerSchemaHash(db));

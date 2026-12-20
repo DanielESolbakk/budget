@@ -56,6 +56,15 @@ describe("backup version capabilities", () => {
           transactionCategoryEdits: [],
         },
       });
+
+    });
+  });
+
+  it("restores a version 31 backup", () => {
+    const value = snapshot();
+    value.metadata = { ...(value.metadata as object), version: "31" };
+    withSnapshot(value, snapshotPath => {
+      expect(restoreBackupSnapshot({ snapshotPath })).toMatchObject({ mortgagePaymentScopes: [] });
     });
   });
 
@@ -129,7 +138,7 @@ describe("backup version capabilities", () => {
     });
   });
 
-  it.each(["0", "32", "01", 10, null])("rejects unsupported version %j", version => {
+  it.each(["0", "33", "01", 10, null])("rejects unsupported version %j", version => {
     const value = snapshot();
     value.metadata = { ...(value.metadata as object), version };
     withSnapshot(value, snapshotPath => {
