@@ -5,6 +5,7 @@ import { _electron as electron } from "@playwright/test";
 import { test, expect } from "./fixtures/electron.js";
 import { LoanRegistryPage } from "./pom/LoanRegistryPage.js";
 import { DashboardPage } from "./pom/DashboardPage.js";
+import { LedgerPage } from "./pom/LedgerPage.js";
 import { CsvImportPage } from "./pom/CsvImportPage.js";
 import { AppShellPage } from "./pom/AppShellPage.js";
 import { ImportHistoryPage } from "./pom/ImportHistoryPage.js";
@@ -25,6 +26,7 @@ test("opens the selected loan review from the overview and import setup reminder
     await api.setup.create({ householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK" });
     const account = (await api.accounts.getCurrent())?.accounts[0];
     if (account === undefined) throw new Error("Expected an account.");
+    await api.accounts.create({ accountName: "Savings", currencyCode: "NOK" });
     return account.id;
   });
   await window.reload();
@@ -112,6 +114,7 @@ test("opens the selected loan review from the overview and import setup reminder
   await appShell.openWorkspace("Import");
   const csv = new CsvImportPage(window);
   await csv.chooseFileButton.click();
+  await csv.accountSelect.selectOption(accountId);
   await csv.preview(csvPath);
   await csv.confirmImportButton.click();
   await expect(csv.successStatus).toContainText("Added 1 transaction");
@@ -154,6 +157,12 @@ test("opens the selected loan review from the overview and import setup reminder
   await expect(overviewObligation).toContainText("Remaining 0,00 kr");
   await expect(overviewObligation).toContainText("Difference 0,00 kr");
   await expect(overviewObligation).toContainText("Unknown statement coverage");
+  await dashboard.filterMortgageAccount("Savings");
+  await expect(dashboard.monthlyTotalsSection.getByRole("status")
+    .filter({ hasText: "No mortgage obligations match" })).toBeVisible();
+  await expect(dashboard.expenseValue).toContainText("1 100,00");
+  await dashboard.filterMortgageAccount("Current");
+  await expect(overviewObligation).toContainText("Payment linked");
 
   const snapshotPath = join(dirname(databasePath), "mortgage-payment-review-snapshot.json");
   await appShell.openWorkspace("Data safety");
@@ -1414,6 +1423,40 @@ test("shows split mortgage debits across accounts for review without recording a
     name: "Mortgage obligations", exact: true,
   }).getByRole("listitem");
   await expect(obligation).toContainText("Split payment needs review");
+  await expect(dashboard.expenseValue).toContainText("1 100,00");
+  await dashboard.filterMortgageAccount("Savings");
+  await dashboard.filterMortgageCurrency("NOK");
+  await expect(obligation).toContainText("Split payment needs review");
+  await expect(dashboard.expenseValue).toContainText("1 100,00");
+  const reviewButtonBox = await obligation.getByRole("button", {
+    name: "Review payments for Split review mortgage",
+  }).boundingBox();
+  const amountsBox = await obligation.locator(".mortgage-cash-event-values").boundingBox();
+  if (reviewButtonBox === null || amountsBox === null) throw new Error("Expected visible mortgage controls.");
+  expect(reviewButtonBox.height).toBeLessThan(80);
+  expect(amountsBox.width).toBeGreaterThanOrEqual(180);
+  await window.setViewportSize({ width: 390, height: 844 });
+  expect(await window.evaluate(() =>
+    document.documentElement.scrollWidth <= document.documentElement.clientWidth
+  )).toBe(true);
+  await window.setViewportSize({ width: 1280, height: 800 });
+  await dashboard.selectMonth("2026-02");
+  await expect(dashboard.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage account" }))
+    .toHaveValue(otherAccountId);
+  await expect(dashboard.monthlyTotalsSection.getByRole("status")
+    .filter({ hasText: "No mortgage obligations match" })).toBeVisible();
+  await dashboard.selectMonth("2026-01");
+  await expect(obligation).toContainText("Split payment needs review");
+  await appShell.openWorkspace("Transactions");
+  const ledger = new LedgerPage(window);
+  await ledger.openMoreFilters();
+  await expect(ledger.accountInput).toHaveValue("");
+  await ledger.accountInput.selectOption(accountId);
+  await appShell.openWorkspace("Review");
+  await expect(dashboard.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage account" }))
+    .toHaveValue(otherAccountId);
+  await dashboard.filterMortgageAccount("All accounts");
+  await dashboard.filterMortgageCurrency("All currencies");
 
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Split review mortgage");
@@ -1495,6 +1538,11 @@ test("shows split mortgage debits across accounts for review without recording a
     });
     await expect(restartedGroupReview).toContainText("Original transaction evidence is unavailable");
 
+    await restartedShell.openWorkspace("Review");
+    const restartedDashboard = new DashboardPage(restartedWindow);
+    await restartedDashboard.selectMonth("2026-01");
+    await restartedDashboard.filterMortgageAccount("Savings");
+    await restartedDashboard.filterMortgageCurrency("NOK");
     await restartedShell.openWorkspace("Data safety");
     const restartedRecovery = new RecoveryPage(restartedWindow);
     await restartedRecovery.restorePathInput.fill(snapshotPath);
@@ -1507,6 +1555,12 @@ test("shows split mortgage debits across accounts for review without recording a
     await restartedRecovery.restoreButton.click();
     await expect(restartedRecovery.restoreSuccess).toContainText("Restore complete.");
 
+    await restartedShell.openWorkspace("Review");
+    await restartedDashboard.selectMonth("2026-01");
+    await expect(restartedDashboard.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage account" }))
+      .toHaveValue("");
+    await expect(restartedDashboard.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage currency" }))
+      .toHaveValue("");
     await restartedShell.openWorkspace("Loans");
     await restartedLoans.selectLoan("Split review mortgage");
     if (!(await restartedReview.isVisible())) {

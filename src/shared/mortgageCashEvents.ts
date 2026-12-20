@@ -100,6 +100,21 @@ export interface MortgageCashEvent extends MortgageObligationIdentity {
   };
 }
 
+export function filterMortgageCashEvents(
+  events: readonly MortgageCashEvent[],
+  filters: { readonly accountId?: string; readonly currencyCode?: CurrencyCode },
+): MortgageCashEvent[] {
+  return events.filter((event) => {
+    if (filters.currencyCode !== undefined && event.currencyCode !== filters.currencyCode) return false;
+    if (filters.accountId === undefined) return true;
+    if (event.cashScope.status !== "full" || event.cashScope.accountIds.length === 0 ||
+        event.settlement.status === "split-review" || event.settlement.status === "combined-review") {
+      return true;
+    }
+    return event.cashScope.accountIds.includes(filters.accountId);
+  });
+}
+
 export interface MortgageAutomaticMatchPreview {
   readonly obligationId: string;
   readonly obligationRevision: string;

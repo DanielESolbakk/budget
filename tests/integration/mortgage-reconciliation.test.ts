@@ -26,6 +26,7 @@ import { registerReportsChannels } from "../../electron/ipc/reportsChannels.js";
 import { registerRegistriesChannels } from "../../electron/ipc/registriesChannels.js";
 import { digestImportBytes, ImportPreviewRegistry } from "../../src/app/import/importPreviewRegistry.js";
 import { createAccountLifecycleService } from "../../src/app/accountLifecycleService.js";
+import { filterMortgageCashEvents } from "../../src/shared/mortgageCashEvents.js";
 import { registerSetupChannels } from "../../electron/ipc/setupChannels.js";
 import {
   getInvalidatedMortgageSchedulePeriodKeys,
@@ -1750,6 +1751,15 @@ describe("mortgage reconciliation", () => {
       expect(selectedDashboard.snapshot.mortgageCashEvents[0]?.cashScope).toMatchObject({
         accountIds: [context.accountId], status: "full",
       });
+      expect(filterMortgageCashEvents(selectedDashboard.snapshot.mortgageCashEvents, {
+        accountId: second.id,
+      })).toEqual([]);
+      expect(filterMortgageCashEvents(selectedDashboard.snapshot.mortgageCashEvents, {
+        accountId: context.accountId, currencyCode: "NOK",
+      })).toEqual(selectedDashboard.snapshot.mortgageCashEvents);
+      expect(filterMortgageCashEvents(selectedDashboard.snapshot.mortgageCashEvents, {
+        currencyCode: "EUR",
+      })).toEqual([]);
       const raw = new DatabaseSync(join(directory, "ledger.sqlite"));
       try {
         const row = raw.prepare("SELECT documents_json FROM mortgage_evidence_versions WHERE loan_id = ?")

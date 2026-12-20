@@ -103,6 +103,16 @@ export class DashboardPage {
       .waitFor({ state: "visible" });
   }
 
+  async filterMortgageAccount(account: string): Promise<void> {
+    await this.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage account", exact: true })
+      .selectOption({ label: account });
+  }
+
+  async filterMortgageCurrency(currency: string): Promise<void> {
+    await this.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage currency", exact: true })
+      .selectOption({ label: currency });
+  }
+
   get zeroActivityStatus() {
     return this.page.getByRole("status", { name: "Monthly activity" });
   }
