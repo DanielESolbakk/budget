@@ -132,6 +132,51 @@ describe("mortgage bank refresh recovery", () => {
     }
   });
 
+  it("preserves later loan changes and corrections when a safe undo is repeated", async () => {
+    const fixture = await createReplacementChainFixture();
+    try {
+      let id = 0;
+      const loans = createLoanRegistry(fixture.database, {
+        createId: () => `later-change-${++id}`,
+        now: () => new Date("2026-11-25T13:00:00.000Z"),
+      });
+      const change = loans.recordChange({
+        loanId: "replacement",
+        effectiveDateIso: "2026-12-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+      });
+      const correction = loans.correctChange({
+        action: "supersede",
+        loanId: "replacement",
+        targetEventId: change.id,
+        effectiveDateIso: "2026-12-01",
+        change: { kind: "rate-change", annualInterestRateBasisPoints: 500 },
+      });
+      const blocked = fixture.service.previewUndo("replacement");
+      expect(blocked.conflicts).toContainEqual({
+        kind: "loan-change", eventId: correction.id, effectiveDateIso: "2026-12-01",
+      });
+      expect(() => fixture.service.confirmUndo(blocked.previewId)).toThrow(/resolve.*loan change/i);
+
+      const correctionReversal = loans.correctChange({
+        action: "void", loanId: "replacement", targetEventId: correction.id,
+      });
+      const changeReversal = loans.correctChange({
+        action: "void", loanId: "replacement", targetEventId: change.id,
+      });
+      const history = [change, correction, correctionReversal, changeReversal];
+      expect(loans.listChanges("replacement")).toEqual(history);
+      const safe = fixture.service.previewUndo("replacement");
+      expect(safe.conflicts).toEqual([]);
+      const result = fixture.service.confirmUndo(safe.previewId);
+      expect(result.restoredVersionId).not.toBeNull();
+      expect(fixture.service.confirmUndo(safe.previewId)).toEqual(result);
+      expect(loans.listChanges("replacement")).toEqual(history);
+    } finally {
+      fixture.close();
+    }
+  });
+
   it("blocks undoing a replacement required by an active later replacement", async () => {
     const fixture = await createReplacementChainFixture();
     try {
