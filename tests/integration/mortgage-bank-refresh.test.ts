@@ -2003,6 +2003,13 @@ describe("mortgage bank refresh recovery", () => {
         expect(originalScheduleRows).not.toHaveLength(0);
         const { transaction, checkpoint } = addProtectedRecords(database, household.id, account.id);
 
+        const rateChange = registry.recordChange({
+          loanId,
+          effectiveDateIso: "2026-12-01",
+          change: { kind: "rate-change", annualInterestRateBasisPoints: 525 },
+        });
+        expect(service.listEvidenceSummaries()[0]?.invalidatedSchedulePeriodKeys)
+          .toEqual(["2026-12"]);
         const extraRepayment = registry.recordChange({
           loanId,
           effectiveDateIso: "2026-12-01",
@@ -2031,10 +2038,12 @@ describe("mortgage bank refresh recovery", () => {
           retiredSchedulePeriodKeys: ["2026-12"],
         });
         expect(registry.listChanges(loanId)).toEqual([
+          rateChange,
           extraRepayment,
           correction,
           closure,
         ]);
+        expect(database.listLoanRecords(household.id).map((loan) => loan.id)).toEqual([loanId]);
         expect(database.loadLedgerSnapshotData().transactions).toEqual([transaction]);
         expect(database.listAccountBalanceCheckpoints(account.id)).toEqual([checkpoint]);
         const persistedVersion = database.listMortgageEvidenceVersions(
@@ -2054,7 +2063,8 @@ describe("mortgage bank refresh recovery", () => {
           retiredSchedulePeriodKeys: ["2026-12"],
         });
         expect(reopenedDatabase.listLoanChangeEvents(household.id))
-          .toEqual([extraRepayment, correction, closure]);
+          .toEqual([rateChange, extraRepayment, correction, closure]);
+        expect(reopenedDatabase.listLoanRecords(household.id).map((loan) => loan.id)).toEqual([loanId]);
         expect(reopenedDatabase.listMortgageEvidenceVersions(household.id, loanId)
           .find((version) => version.id === accepted.id)?.documents
           .filter((document) => document.role === "schedule")
@@ -2066,7 +2076,8 @@ describe("mortgage bank refresh recovery", () => {
           outputPath: snapshotPath,
         });
         const restored = restoreBackupSnapshot({ snapshotPath });
-        expect(restored.loanChangeEvents).toEqual([extraRepayment, correction, closure]);
+        expect(restored.loanChangeEvents).toEqual([rateChange, extraRepayment, correction, closure]);
+        expect(restored.loanRecords.map((loan) => loan.id)).toEqual([loanId]);
         expect(restored.transactions).toEqual([transaction]);
         expect(restored.accountBalanceCheckpoints).toEqual([checkpoint]);
         expect(restored.mortgageEvidenceVersions.find(
@@ -2075,6 +2086,20 @@ describe("mortgage bank refresh recovery", () => {
           .filter((document) => document.role === "schedule")
           .flatMap((document) => document.parsedDocument.scheduleRows))
           .toEqual(originalScheduleRows);
+        const restoredDatabase = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+        try {
+          restoredDatabase.replaceLedgerSnapshotData(restored);
+          expect(createMortgageBankImportService(restoredDatabase).listEvidenceSummaries()
+            .find((summary) => summary.isActive)).toMatchObject({
+            invalidatedSchedulePeriodKeys: [],
+            retiredSchedulePeriodKeys: ["2026-12"],
+          });
+          expect(restoredDatabase.listLoanChangeEvents(household.id))
+            .toEqual([rateChange, extraRepayment, correction, closure]);
+          expect(restoredDatabase.listLoanRecords(household.id).map((loan) => loan.id)).toEqual([loanId]);
+        } finally {
+          restoredDatabase.close();
+        }
       } finally {
         if (databaseIsOpen) database.close();
         reopenedDatabase?.close();
