@@ -132,7 +132,7 @@ describe("mortgage reconciliation", () => {
     }
   });
 
-  it("rejects an automatic proposal after the selected payment account changes", async () => {
+  it("rejects an automatic proposal after the selected payment account or loan changes", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-account-switch-"));
     const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");
     try {
@@ -147,7 +147,89 @@ describe("mortgage reconciliation", () => {
       expect(() => service.confirmAutomaticMatch({
         ...context, accountId: otherAccount.id, proposal,
       })).toThrow(/evidence changed/i);
+
+      const otherLoan = createLoanRegistry(database).create({
+        label: "Other synthetic mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 500,
+        termMonths: 300,
+        paymentAmountMinor: 110_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+      });
+      expect(() => service.confirmAutomaticMatch({
+        ...context, loanId: otherLoan.id, proposal,
+      })).toThrow(/evidence changed/i);
       expect(database.listMortgagePaymentDecisions(context.householdId)).toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps the full scheduled and booked cash amounts when loan responsibility is 50 percent", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-shared-responsibility-"));
+    const schedulePath = join(directory, "schedule.html");
+    writeFileSync(schedulePath, scheduleHtml, "utf8");
+    const database = createLocalLedgerDatabase({
+      dbPath: join(directory, "ledger.sqlite"),
+      seedData: {
+        household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
+        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        transactions: [{
+          id: "payment-a", householdId: "household-a", accountId: "account-a",
+          bookedAtIso: "2026-02-01", amountMinor: -110000, currencyCode: "NOK",
+          merchantRaw: "Synthetic lender", sourceReference: "loan-123", sourceType: "manual",
+        }],
+        importJobs: [],
+        monthlyCategoryTargets: [],
+      },
+    });
+
+    try {
+      database.saveAccountStatementCoveragePeriod({
+        id: "coverage-a", accountId: "account-a", startDateIso: "2026-01-26", endDateIso: "2026-02-02",
+        currencyCode: "NOK", sourceName: "Synthetic statement", sourceType: "manual",
+        confirmed: true, confirmedAtIso: "2026-02-03T00:00:00.000Z",
+      });
+      const loans = createLoanRegistry(database);
+      const loan = loans.create({
+        label: "Synthetic mortgage",
+        principalMinor: 10_000_000,
+        annualInterestRateBasisPoints: 500,
+        termMonths: 300,
+        paymentAmountMinor: 110_000,
+        paymentFrequency: "monthly",
+        currencyCode: "NOK",
+      });
+      loans.updateResponsibilityShare({ loanId: loan.id, responsibilityShareBasisPoints: 5_000 });
+
+      const importer = createMortgageBankImportService(database);
+      const preview = await importer.previewFiles({
+        filePaths: [schedulePath],
+        target: { kind: "existing", loanId: loan.id },
+        attachmentConfirmed: true,
+      });
+      importer.acceptPreview(preview.previewId, true);
+
+      const service = createMortgageReconciliationService(database);
+      const context = { householdId: "household-a", loanId: loan.id, accountId: "account-a" };
+      service.savePaymentScope({ ...context, scope: "full" });
+      const proposal = service.previewAutomaticMatches(context).matches[0];
+      if (proposal === undefined) throw new Error("Expected an automatic mortgage payment proposal.");
+      const transactionBefore = database.getTransactionById("payment-a");
+      service.confirmAutomaticMatch({ ...context, proposal });
+
+      expect(loans.list()).toMatchObject([{ id: loan.id, responsibilityShareBasisPoints: 5_000 }]);
+      expect(service.listCashEvents(context)[0]).toMatchObject({
+        amountMinor: 110_000,
+        plannedComponents: { principalMinor: 100_000, interestMinor: 9_000, feeMinor: 1_000 },
+        settlement: { status: "booked", bookedAmountMinor: -110_000 },
+      });
+      const februaryView = queryHouseholdDashboardView(database, "household-a", "2026-02");
+      expect(februaryView.state === "loading" ? null : februaryView.snapshot.monthlyTotals.expenseMinor)
+        .toBe(110_000);
+      expect(database.getTransactionById("payment-a")).toEqual(transactionBefore);
     } finally {
       database.close();
       rmSync(directory, { recursive: true, force: true });
