@@ -30,9 +30,8 @@ import { decodeCsvBytes, parseRogalandCsvText } from "../../src/domain/import/pa
 import { defaultParserAdapterRegistry } from "../../src/domain/import/parserAdapterRegistry.js";
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import {
-  associateMortgagePaymentsAfterSave,
+  associateMortgagePayments,
   preserveMortgagePaymentReviewsBeforeChange,
-  updateMortgagePaymentReviewsAfterSave,
   type LedgerChannelContext,
 } from "./context.js";
 import {
@@ -86,7 +85,21 @@ export function registerImportsChannels({
         { localLedgerDatabase, mortgageReconciliationService, runtimeState }, householdId,
       );
       result = run((...args) => {
-        const insertedCount = localLedgerDatabase.appendImportJobAndTransactions(...args);
+        const previousGeneration = runtimeState.ledgerGeneration;
+        let insertedCount: number;
+        try {
+          insertedCount = localLedgerDatabase.runAtomicLedgerWrite(() => {
+            const count = localLedgerDatabase.appendImportJobAndTransactions(...args);
+            associateMortgagePayments(
+              { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+              { householdId, accountId },
+            );
+            return count;
+          });
+        } catch (error) {
+          runtimeState.ledgerGeneration = previousGeneration;
+          throw error;
+        }
         committed = true;
         importPreviewRegistry.complete(previewId);
         return insertedCount;
@@ -99,12 +112,6 @@ export function registerImportsChannels({
       );
     } finally {
       if (!committed) importPreviewRegistry.release(previewId);
-    }
-    if (committed) {
-      associateMortgagePaymentsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-        { householdId, accountId, savedDescription: "The imported statement" },
-      );
     }
     return result;
   }
@@ -129,15 +136,24 @@ export function registerImportsChannels({
       preserveMortgagePaymentReviewsBeforeChange(
         { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
       );
-      const result = localLedgerDatabase.undoImportJob(validatedImportJobId);
+      const previousGeneration = runtimeState.ledgerGeneration;
+      let result: ReturnType<typeof localLedgerDatabase.undoImportJob>;
+      try {
+        result = localLedgerDatabase.runAtomicLedgerWrite(() => {
+          const undo = localLedgerDatabase.undoImportJob(validatedImportJobId);
+          preserveMortgagePaymentReviewsBeforeChange(
+            { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+          );
+          return undo;
+        });
+      } catch (error) {
+        runtimeState.ledgerGeneration = previousGeneration;
+        throw error;
+      }
       const runtimeMetadata = localLedgerDatabase.loadRuntimeMetadata();
       if (runtimeMetadata !== null) applyRuntimeLedgerSnapshot(runtimeMetadata);
       runtimeState.ledgerGeneration += 1;
       importPreviewRegistry.invalidateAll();
-      updateMortgagePaymentReviewsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-        sampleHousehold.id, "The import undo",
-      );
       return result;
     });
   });

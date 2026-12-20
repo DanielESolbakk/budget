@@ -18,7 +18,6 @@ import type { TransactionCategoryEditResult } from "../../src/shared/transaction
 import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js";
 import {
   preserveMortgagePaymentReviewsBeforeChange,
-  updateMortgagePaymentReviewsAfterSave,
   type LedgerChannelContext,
 } from "./context.js";
 import {
@@ -150,20 +149,27 @@ export function registerReviewLedgerChannels({
         preserveMortgagePaymentReviewsBeforeChange(
           { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
         );
-        const response = submitManualEntry(
-          inputRecord as unknown as ManualEntryInput,
-          typeof inputRecord.accountId === "string"
-            ? localLedgerDatabase.getTransactionsForAccount(inputRecord.accountId)
-            : [],
-          localLedgerDatabase
-        );
-        if (response.ok) {
-          updateMortgagePaymentReviewsAfterSave(
-            { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-            sampleHousehold.id, "The manual transaction",
-          );
+        const previousGeneration = runtimeState.ledgerGeneration;
+        try {
+          return localLedgerDatabase.runAtomicLedgerWrite(() => {
+            const response = submitManualEntry(
+              inputRecord as unknown as ManualEntryInput,
+              typeof inputRecord.accountId === "string"
+                ? localLedgerDatabase.getTransactionsForAccount(inputRecord.accountId)
+                : [],
+              localLedgerDatabase
+            );
+            if (response.ok) {
+              preserveMortgagePaymentReviewsBeforeChange(
+                { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+              );
+            }
+            return response;
+          });
+        } catch (error) {
+          runtimeState.ledgerGeneration = previousGeneration;
+          throw error;
         }
-        return response;
       });
     }
   );
@@ -182,22 +188,29 @@ export function registerReviewLedgerChannels({
       preserveMortgagePaymentReviewsBeforeChange(
         { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
       );
-      const result = applyImportReviewCorrection(
-        localLedgerDatabase,
-        sampleHousehold.id,
-        request.reviewItemId,
-        request.correction,
-        new Date().toISOString(),
-        learnedCategoryRules
-      );
-      if (result.ok) {
-        runtimeState.ledgerGeneration += 1;
-        updateMortgagePaymentReviewsAfterSave(
-          { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-          sampleHousehold.id, "The import correction",
-        );
+      const previousGeneration = runtimeState.ledgerGeneration;
+      try {
+        return localLedgerDatabase.runAtomicLedgerWrite(() => {
+          const result = applyImportReviewCorrection(
+            localLedgerDatabase,
+            sampleHousehold.id,
+            request.reviewItemId,
+            request.correction,
+            new Date().toISOString(),
+            learnedCategoryRules
+          );
+          if (result.ok) {
+            runtimeState.ledgerGeneration += 1;
+            preserveMortgagePaymentReviewsBeforeChange(
+              { localLedgerDatabase, mortgageReconciliationService, runtimeState }, sampleHousehold.id,
+            );
+          }
+          return result;
+        });
+      } catch (error) {
+        runtimeState.ledgerGeneration = previousGeneration;
+        throw error;
       }
-      return result;
     });
   });
 

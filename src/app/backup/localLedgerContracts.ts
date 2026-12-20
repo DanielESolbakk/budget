@@ -264,5 +264,6 @@ export interface LocalLedgerDatabase {
   listMerchantCategoryRules: () => MerchantCategoryRule[];
   upsertMerchantCategoryRule: (rule: MerchantCategoryRule) => void;
   appendManualEntry: (importJob: ImportJob, transaction: Transaction) => void;
+  runAtomicLedgerWrite: <T>(write: () => T) => T;
   close: () => void;
 }

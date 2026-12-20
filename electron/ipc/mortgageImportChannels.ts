@@ -11,7 +11,7 @@ import { assertCurrencyAvailable } from "../../src/shared/currencyReleaseGate.js
 import { validateMortgageScheduleHeaderMapping } from "../../src/domain/import/rogalandMortgageHtml.js";
 import { isMortgageManualTermField, validateMortgageManualTermValue } from "../../src/domain/mortgageManualTerms.js";
 import {
-  associateMortgagePaymentsAfterSave,
+  associateMortgagePayments,
   preserveMortgagePaymentReviewsBeforeChange,
   updateMortgagePaymentReviewsAfterSave,
   type LedgerChannelContext,
@@ -421,22 +421,33 @@ export function registerMortgageImportChannels({
         { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
       );
       await mortgageBankImportService.revalidatePreview(request.previewId);
-      const evidence = mortgageBankImportService.acceptPreview(
-        request.previewId,
-        request.acceptPartial,
-        request.acknowledgeTermDifferences,
-        request.continuityDecision
-      );
+      const previousGeneration = runtimeState.ledgerGeneration;
+      let evidence: ReturnType<typeof mortgageBankImportService.acceptPreview>;
+      try {
+        evidence = mortgageBankImportService.acceptPreview(
+          request.previewId,
+          request.acceptPartial,
+          request.acknowledgeTermDifferences,
+          request.continuityDecision,
+          (write) => localLedgerDatabase.runAtomicLedgerWrite(() => {
+            const result = write();
+            associateMortgagePayments(
+              { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+              { householdId: result.householdId, loanId: result.loanId },
+            );
+            return result;
+          })
+        );
+      } catch (error) {
+        runtimeState.ledgerGeneration = previousGeneration;
+        throw error;
+      }
       runtimeState.ledgerGeneration += 1;
       const summary = mortgageBankImportService.listEvidenceSummaries()
         .find((candidate) => candidate.id === evidence.id);
       if (summary === undefined) {
         throw new Error("Mortgage evidence was saved but its summary could not be loaded.");
       }
-      associateMortgagePaymentsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-        { householdId: evidence.householdId, loanId: evidence.loanId, savedDescription: "Mortgage evidence" },
-      );
       return summary;
     });
   });
@@ -499,15 +510,23 @@ export function registerMortgageImportChannels({
       preserveMortgagePaymentReviewsBeforeChange(
         { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
       );
-      const result = mortgageReconciliationService.savePaymentScope({
-        householdId: metadata.household.id, loanId, accountId, scope,
-      });
-      runtimeState.ledgerGeneration += 1;
-      associateMortgagePaymentsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-        { householdId: metadata.household.id, loanId, accountId, savedDescription: "The payment scope" },
-      );
-      return result;
+      const previousGeneration = runtimeState.ledgerGeneration;
+      try {
+        return localLedgerDatabase.runAtomicLedgerWrite(() => {
+          const result = mortgageReconciliationService.savePaymentScope({
+            householdId: metadata.household.id, loanId, accountId, scope,
+          });
+          runtimeState.ledgerGeneration += 1;
+          associateMortgagePayments(
+            { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+            { householdId: metadata.household.id, loanId, accountId },
+          );
+          return result;
+        });
+      } catch (error) {
+        runtimeState.ledgerGeneration = previousGeneration;
+        throw error;
+      }
     });
   });
 
@@ -547,15 +566,23 @@ export function registerMortgageImportChannels({
       preserveMortgagePaymentReviewsBeforeChange(
         { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
       );
-      const transaction = mortgageReconciliationService.confirmPaymentCurrency({
-        householdId: metadata.household.id, loanId, accountId, candidate, currencyCode, searchWindowDays,
-      });
-      runtimeState.ledgerGeneration += 1;
-      associateMortgagePaymentsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-        { householdId: metadata.household.id, accountId, savedDescription: "The transaction currency" },
-      );
-      return transaction;
+      const previousGeneration = runtimeState.ledgerGeneration;
+      try {
+        return localLedgerDatabase.runAtomicLedgerWrite(() => {
+          const transaction = mortgageReconciliationService.confirmPaymentCurrency({
+            householdId: metadata.household.id, loanId, accountId, candidate, currencyCode, searchWindowDays,
+          });
+          runtimeState.ledgerGeneration += 1;
+          associateMortgagePayments(
+            { localLedgerDatabase, mortgageReconciliationService, runtimeState },
+            { householdId: metadata.household.id, accountId },
+          );
+          return transaction;
+        });
+      } catch (error) {
+        runtimeState.ledgerGeneration = previousGeneration;
+        throw error;
+      }
     });
   });
 
@@ -725,12 +752,23 @@ export function registerMortgageImportChannels({
       preserveMortgagePaymentReviewsBeforeChange(
         { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
       );
-      const undo = mortgageBankImportService.confirmUndo(request.previewId);
+      const previousGeneration = runtimeState.ledgerGeneration;
+      let undo: ReturnType<typeof mortgageBankImportService.confirmUndo>;
+      try {
+        undo = mortgageBankImportService.confirmUndo(request.previewId, (write) =>
+          localLedgerDatabase.runAtomicLedgerWrite(() => {
+            const result = write();
+            preserveMortgagePaymentReviewsBeforeChange(
+              { localLedgerDatabase, mortgageReconciliationService, runtimeState }, metadata.household.id,
+            );
+            return result;
+          })
+        );
+      } catch (error) {
+        runtimeState.ledgerGeneration = previousGeneration;
+        throw error;
+      }
       runtimeState.ledgerGeneration += 1;
-      updateMortgagePaymentReviewsAfterSave(
-        { localLedgerDatabase, mortgageReconciliationService, runtimeState },
-        metadata.household.id, "The mortgage evidence undo",
-      );
       return undo;
     });
   });

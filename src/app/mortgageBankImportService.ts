@@ -148,14 +148,18 @@ export interface MortgageBankImportService {
     previewId: string,
     acceptPartial?: boolean,
     acknowledgeTermDifferences?: boolean,
-    continuityDecision?: MortgageEvidenceContinuityDecision
+    continuityDecision?: MortgageEvidenceContinuityDecision,
+    commitAcceptance?: (write: () => MortgageEvidenceVersion) => MortgageEvidenceVersion
   ) => MortgageEvidenceVersion;
   cancelPreview: (previewId: string) => boolean;
   reconcileInvalidatedPeriod: (
     input: MortgageEvidencePeriodReconciliationRequest
   ) => MortgageEvidencePeriodReconciliationEvent;
   previewUndo: (loanId: string) => MortgageEvidenceUndoPreview;
-  confirmUndo: (previewId: string) => MortgageEvidenceUndoEvent;
+  confirmUndo: (
+    previewId: string,
+    commitUndo?: (write: () => MortgageEvidenceUndoEvent) => MortgageEvidenceUndoEvent
+  ) => MortgageEvidenceUndoEvent;
   cancelUndoPreview: (previewId: string) => boolean;
   listEvidenceSummaries: () => MortgageEvidenceAcceptanceSummary[];
   getManualTerms: (loanId: string) => MortgageManualTerms;
@@ -2016,7 +2020,8 @@ export function createMortgageBankImportService(
     previewId: string,
     acceptPartial = false,
     acknowledgeTermDifferences = false,
-    requestedContinuityDecision?: MortgageEvidenceContinuityDecision
+    requestedContinuityDecision?: MortgageEvidenceContinuityDecision,
+    commitAcceptance: (write: () => MortgageEvidenceVersion) => MortgageEvidenceVersion = (write) => write()
   ): MortgageEvidenceVersion {
     const currentTime = now().getTime();
     removeExpiredPreviews(currentTime);
@@ -2148,13 +2153,13 @@ export function createMortgageBankImportService(
           schedulePeriodKeys: [...acceptedScope.acceptedSchedulePeriodKeys],
         },
       };
-      const result = database.appendMortgageEvidenceVersion(
+      const result = commitAcceptance(() => database.appendMortgageEvidenceVersion(
         versionInput,
         stored.expectedLoanRevision,
         stored.expectedVersionNumber,
         sourceOnlyLoan,
         acceptanceEvent
-      );
+      ));
       while (acceptedPreviews.size >= MAX_MORTGAGE_PREVIEWS) {
         const oldest = acceptedPreviews.keys().next().value as string | undefined;
         if (oldest === undefined) break;
@@ -2299,7 +2304,10 @@ export function createMortgageBankImportService(
     return preview;
   }
 
-  function confirmUndo(previewId: string): MortgageEvidenceUndoEvent {
+  function confirmUndo(
+    previewId: string,
+    commitUndo: (write: () => MortgageEvidenceUndoEvent) => MortgageEvidenceUndoEvent = (write) => write()
+  ): MortgageEvidenceUndoEvent {
     const currentTime = now().getTime();
     removeExpiredPreviews(currentTime);
     const completed = completedUndoPreviews.get(previewId);
@@ -2333,7 +2341,7 @@ export function createMortgageBankImportService(
     };
 
     try {
-      const result = database.undoMortgageEvidenceVersion(event, stored.expectedLoanRevision);
+      const result = commitUndo(() => database.undoMortgageEvidenceVersion(event, stored.expectedLoanRevision));
       while (completedUndoPreviews.size >= MAX_MORTGAGE_PREVIEWS) {
         const oldest = completedUndoPreviews.keys().next().value as string | undefined;
         if (oldest === undefined) break;

@@ -1,5 +1,6 @@
 import { type TransactionRow, mapTransactionRow, parseSourceType } from "./ledgerTransactionRows.js";
 import { DatabaseSync } from "node:sqlite";
+import { beginLedgerWrite, finishLedgerWrite, rollbackLedgerWrite } from "./ledgerWriteTransaction.js";
 import type { ImportJobHistoryEntry, UndoImportJobResult } from "../../domain/import/importJobHistory.js";
 import type { ImportJob, ImportJobProvenance } from "../../domain/types.js";
 import { serializeTransactionForUndo, persistImportJobOperation } from "./importJobPersistence.js";
@@ -212,7 +213,7 @@ export function createImportHistoryRepository(db: DatabaseSync): ImportHistoryRe
     let retainedCount = 0;
     const retainedTransactions: UndoImportJobResult["retainedTransactions"] = [];
     const undoneAtIso = new Date().toISOString();
-    db.exec("BEGIN");
+    const nested = beginLedgerWrite(db, "deferred");
     try {
       if (operation.undo_available === 1) {
         const deleteTransaction = db.prepare(
@@ -279,9 +280,9 @@ export function createImportHistoryRepository(db: DatabaseSync): ImportHistoryRe
         SET undone_at_iso = ?, undo_removed_count = ?, undo_retained_count = ?, undo_available = 0
         WHERE import_job_id = ?
       `).run(undoneAtIso, removedCount, retainedCount, importJobId);
-      db.exec("COMMIT");
+      finishLedgerWrite(db, nested);
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollbackLedgerWrite(db, nested);
       throw error;
     }
 
