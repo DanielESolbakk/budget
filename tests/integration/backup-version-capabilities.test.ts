@@ -129,7 +129,7 @@ describe("backup version capabilities", () => {
     });
   });
 
-  it.each(["0", "31", "01", 10, null])("rejects unsupported version %j", version => {
+  it.each(["0", "32", "01", 10, null])("rejects unsupported version %j", version => {
     const value = snapshot();
     value.metadata = { ...(value.metadata as object), version };
     withSnapshot(value, snapshotPath => {

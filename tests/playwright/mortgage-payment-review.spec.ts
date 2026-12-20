@@ -359,10 +359,10 @@ test("keeps a confirmed payment under review after import undo and corrected rei
   await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
   await review.getByLabel("Payment account").selectOption(accountId);
   await review.getByLabel("Does this account pay the whole scheduled amount?").selectOption("full");
-  await review.getByRole("button", { name: "Save payment account and cash scope", exact: true }).click();
   await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
   await review.getByRole("button", { name: "Confirm payment link", exact: true }).click();
   await expect(review).toContainText("Confirmed link");
+  await review.getByRole("button", { name: "Save payment account and cash scope", exact: true }).click();
 
   await appShell.openWorkspace("Import");
   const importHistory = new ImportHistoryPage(window);
@@ -666,7 +666,8 @@ test("reviews a different mortgage payment without changing the booked transacti
   expect(transactions.find((transaction) => transaction.id === accountId.transactionId)?.amountMinor).toBe(-105000);
 });
 
-test("confirms only an exact-date referenced payment within three days and shows a four-day payment as review-only", async ({
+for (const lastEvidence of ["scope", "coverage", "statement"] as const) {
+test(`automatically links an exact-date referenced payment when ${lastEvidence} is saved and keeps a four-day payment review-only`, async ({
   appShell,
   databasePath,
   electronApp,
@@ -686,17 +687,21 @@ test("confirms only an exact-date referenced payment within three days and shows
     "Utført dato;Beskrivelse;Beløp ut;Valuta;Melding/KID/Fakt.nr",
     "01.02.2026;Synthetic within-window payment;-1100.00;NOK;9988776655",
     "04.03.2026;Synthetic outside-window payment;-1100.00;NOK;9988776655",
+    "05.03.2026;Synthetic unreferenced CSV payment;-1000.00;NOK;",
   ].join("\n"), "utf8");
   await electronApp.evaluate((_, selectedPath: string) => {
     process.env["BUDGET_TEST_IMPORT_FILE_DIALOG"] = "csv-selected";
     process.env["BUDGET_TEST_CSV_IMPORT_PATH"] = selectedPath;
   }, csvPath);
-  await appShell.openWorkspace("Import");
-  const csv = new CsvImportPage(window);
-  await csv.chooseFileButton.click();
-  await csv.preview(csvPath);
-  await csv.confirmImportButton.click();
-  await expect(csv.successStatus).toContainText("Added 2 transaction");
+  const importStatement = async () => {
+    await appShell.openWorkspace("Import");
+    const csv = new CsvImportPage(window);
+    await csv.chooseFileButton.click();
+    await csv.preview(csvPath);
+    await csv.confirmImportButton.click();
+    await expect(csv.successStatus).toContainText("Added 3 transaction");
+  };
+  if (lastEvidence !== "statement") await importStatement();
 
   const schedulePath = join(dirname(databasePath), "synthetic-date-window-schedule.html");
   writeFileSync(schedulePath, `<h1>Nedbetalingsplan</h1>
@@ -738,7 +743,7 @@ test("confirms only an exact-date referenced payment within three days and shows
   await preview.getByRole("button", { name: "Accept mortgage evidence", exact: true }).click();
   await expect(preview).toBeHidden();
 
-  await window.evaluate(async (selectedAccountId: string) => {
+  const saveCoverage = async () => window.evaluate(async (selectedAccountId: string) => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
     await api.accountCoverage.savePeriod({
       id: "synthetic-date-window-coverage",
@@ -752,6 +757,25 @@ test("confirms only an exact-date referenced payment within three days and shows
       confirmedAtIso: "2026-03-06T00:00:00.000Z",
     });
   }, accountId);
+  if (lastEvidence !== "coverage") await saveCoverage();
+
+  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
+  await review.getByLabel("Payment account").selectOption(accountId);
+  await review.getByLabel("Does this account pay the whole scheduled amount?").selectOption("full");
+  await review.getByRole("button", { name: "Save payment account and cash scope", exact: true }).click();
+  if (lastEvidence === "coverage") {
+    await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
+    await expect(review).not.toContainText("Confirmed link for period");
+    await saveCoverage();
+  }
+  if (lastEvidence === "statement") {
+    await importStatement();
+    await appShell.openWorkspace("Loans");
+    if (!await review.isVisible()) {
+      await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+    }
+  }
   const bookedRowsBefore = await window.evaluate(async () => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
     return (await api.review.list())
@@ -766,18 +790,13 @@ test("confirms only an exact-date referenced payment within three days and shows
       }))
       .sort((left, right) => left.id.localeCompare(right.id));
   });
-
-  await loan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
-  const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
-  await review.getByLabel("Payment account").selectOption(accountId);
   await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
-  const withinWindow = review.getByRole("listitem").filter({
-    hasText: "Synthetic within-window payment",
-  });
-  await expect(withinWindow).toContainText("Bank due 2026-01-29");
-  await expect(withinWindow).toContainText("Booked 2026-02-01");
-  await withinWindow.getByRole("button", { name: "Confirm payment link", exact: true }).click();
   await expect(review).toContainText("Confirmed link");
+  await expect(review).toContainText("Automatically linked");
+  await expect(review).toContainText("Synthetic within-window payment");
+  await expect(review).toContainText("period starting 2026-01-01");
+  await expect(review).toContainText("Collection date 2026-01-29");
+  await expect(review).toContainText("2026-02-01");
 
   await review.getByRole("button", { name: "Find payment proposals", exact: true }).click();
   await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
@@ -789,6 +808,8 @@ test("confirms only an exact-date referenced payment within three days and shows
   await expect(outsideWindow).toContainText("Booked 2026-03-04");
   await expect(outsideWindow.getByRole("button", { name: "Link this payment", exact: true })).toBeVisible();
   await expect(outsideWindow.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
+  const unreferenced = review.getByRole("listitem").filter({ hasText: "Synthetic unreferenced CSV payment" });
+  await expect(unreferenced.getByRole("button", { name: "Link this payment", exact: true })).toBeVisible();
 
   const bookedRowsAfter = await window.evaluate(async () => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
@@ -806,6 +827,7 @@ test("confirms only an exact-date referenced payment within three days and shows
   });
   expect(bookedRowsAfter).toEqual(bookedRowsBefore);
 });
+}
 
 test("reviews mortgage payments through undo, restart and unlink without changing booked transactions", async ({
   appShell,
@@ -985,6 +1007,10 @@ test("reviews mortgage payments through undo, restart and unlink without changin
     .toBeLessThanOrEqual(680);
   const zoomedAmounts = loanObligation.locator(".mortgage-cash-event-values");
   await expect(zoomedAmounts).toBeVisible();
+  await expect(zoomedAmounts).toContainText("Scheduled 1 100,00 kr");
+  await expect(zoomedAmounts).toContainText("Planned principal 1 000,00 kr.");
+  await expect(zoomedAmounts).toContainText("Planned interest 90,00 kr.");
+  await expect(zoomedAmounts).toContainText("Planned fee 10,00 kr.");
   await expect.poll(() => zoomedAmounts.evaluate((node) =>
     Number.parseFloat(getComputedStyle(node).fontSize)
   )).toBeGreaterThanOrEqual(14);
@@ -999,11 +1025,29 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await expect(review.getByRole("button", { name: "Confirm payment link", exact: true })).toHaveCount(0);
   await review.getByRole("button", { name: "Show rejected payments", exact: true }).click();
   await expect(review).toContainText("You previously rejected or unlinked this payment.");
-  const manualPayment = await importCsvPayment(
-    "synthetic-unreferenced-mortgage-payment.csv", "29.01.2026",
-    "Unreferenced lender payment", "-1100.00", -110000
-  );
-  const manualId = manualPayment.transactionId;
+  await appShell.openWorkspace("Import");
+  await appShell.selectImportFormat("Manual transaction");
+  const manualEntry = new ManualEntryPage(window);
+  await manualEntry.submitEntry({
+    accountId: payment.accountId,
+    bookedAtIso: "2026-01-29",
+    amountNok: "-1100.00",
+    merchantRaw: "Unreferenced lender payment",
+    categoryId: "",
+  });
+  await expect(manualEntry.successStatus).toBeVisible();
+  const manualId = await window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
+    const matches = (await api.review.list()).filter((transaction) =>
+      transaction.merchantRaw === "Unreferenced lender payment"
+    );
+    if (matches.length !== 1 || matches[0]?.amountMinor !== -110000 ||
+        matches[0].currencyCode !== "NOK") {
+      throw new Error("Expected one manually entered NOK mortgage payment.");
+    }
+    return matches[0].id;
+  });
+  await window.getByRole("button", { name: "Back to statement imports", exact: true }).click();
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Payment review mortgage");
   review = await openPaymentReview();

@@ -73,3 +73,25 @@ export function assertDatabaseGeneration(
     throw new Error(`The ledger changed. ${retryInstruction}`);
   }
 }
+
+export function associateMortgagePaymentsAfterSave(
+  context: Pick<LedgerChannelContext, "localLedgerDatabase" | "mortgageReconciliationService" | "runtimeState">,
+  input: { householdId: string; accountId?: string; loanId?: string; savedDescription: string },
+): void {
+  try {
+    const scopes = context.localLedgerDatabase.listMortgagePaymentScopes(input.householdId);
+    for (const scope of scopes) {
+      if ((input.accountId !== undefined && scope.accountId !== input.accountId) ||
+          (input.loanId !== undefined && scope.loanId !== input.loanId)) continue;
+      const decisions = context.mortgageReconciliationService.associateAutomaticPayments({
+        householdId: input.householdId, loanId: scope.loanId, accountId: scope.accountId,
+      });
+      if (decisions.length > 0) context.runtimeState.ledgerGeneration += 1;
+    }
+  } catch (error) {
+    throw new Error(
+      `${input.savedDescription} was saved, but automatic payment association failed. Review the mortgage payments.`,
+      { cause: error },
+    );
+  }
+}

@@ -969,6 +969,66 @@ describe("Electron channel registration and live ledger wiring", () => {
         ...historyContext, candidate: historyCandidate,
       })).toMatchObject({ action: "confirm", transactionId: manualTransaction["id"] });
       expect(invoke("mortgageImport:previewPayments", context)).toMatchObject({ matches: [] });
+      const lastManual = getRecord(await invoke("transaction:addManual", {
+        householdId: metadata.household.id, accountId: account.id, bookedAtIso: "2026-01-29",
+        amountMinor: -110000, merchantRaw: "Referenced payment awaiting currency",
+      }), "currency review transaction");
+      const lastTransaction = getRecord(lastManual["transaction"], "currency review transaction data");
+      if (typeof lastTransaction["id"] !== "string") throw new Error("Expected a transaction id.");
+      const rawLast = new DatabaseSync(dbPath);
+      try {
+        rawLast.prepare("UPDATE transactions SET source_reference = ? WHERE id = ?")
+          .run("loan-123", lastTransaction["id"]);
+      } finally {
+        rawLast.close();
+      }
+      await invoke("mortgageImport:savePaymentScope", { ...context, scope: "full" });
+      const lastPreview = getRecord(invoke("mortgageImport:previewPayments", context), "currency review preview");
+      if (!Array.isArray(lastPreview["currencyUnknownCandidates"])) throw new Error("Expected currency review.");
+      const lastCandidate = lastPreview["currencyUnknownCandidates"].find(
+        (candidate: { transactionId: string }) => candidate.transactionId === lastTransaction["id"]
+      );
+      if (lastCandidate === undefined) throw new Error("Expected the unknown currency candidate.");
+      await invoke("mortgageImport:confirmPaymentCurrency", {
+        ...context, candidate: lastCandidate, currencyCode: "NOK",
+      });
+      expect(invoke("mortgageImport:previewPayments", context)).toMatchObject({
+        associations: [{ transactionId: lastTransaction["id"], status: "linked", decisionOrigin: "automatic" }],
+      });
+      await invoke("accountCoverage:period:save", {
+        id: "synthetic-february-coverage", accountId: account.id, startDateIso: "2026-02-25",
+        endDateIso: "2026-03-03", currencyCode: "NOK", sourceName: "Synthetic statement",
+        sourceType: "manual", confirmed: true, confirmedAtIso: "2026-03-04T00:00:00.000Z",
+      });
+      const februaryManual = getRecord(await invoke("transaction:addManual", {
+        householdId: metadata.household.id, accountId: account.id, bookedAtIso: "2026-02-28",
+        amountMinor: -110000, merchantRaw: "February synthetic lender",
+      }), "February transaction");
+      const february = getRecord(februaryManual["transaction"], "February transaction data");
+      if (typeof february["id"] !== "string") throw new Error("Expected a February transaction id.");
+      const februaryLedger = new DatabaseSync(dbPath);
+      try {
+        februaryLedger.prepare("UPDATE transactions SET source_reference = ?, currency_code = ? WHERE id = ?")
+          .run("loan-123", "NOK", february["id"]);
+      } finally {
+        februaryLedger.close();
+      }
+      const nextPath = join(directory, "synthetic-february-schedule.html");
+      writeFileSync(nextPath, readFileSync(path, "utf8")
+        .replace("Januar 2026", "Februar 2026").replace("29.01.2026", "28.02.2026"), "utf8");
+      process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_PATHS"] = JSON.stringify([nextPath]);
+      const nextPreview = getRecord(await invoke("mortgageImport:previewFiles", {
+        target: { kind: "existing", loanId: context.loanId },
+        requestId: "february-payment-review-request",
+      }), "February mortgage preview");
+      await invoke("mortgageImport:acceptPreview", {
+        previewId: nextPreview["previewId"], acceptPartial: true, continuityDecision: { kind: "new-baseline" },
+      });
+      expect(invoke("mortgageImport:previewPayments", context)).toMatchObject({
+        associations: expect.arrayContaining([
+          expect.objectContaining({ transactionId: february["id"], status: "linked", decisionOrigin: "automatic" }),
+        ]),
+      });
     } finally {
       if (priorDialog === undefined) delete process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"];
       else process.env["BUDGET_TEST_MORTGAGE_HTML_IMPORT_DIALOG"] = priorDialog;

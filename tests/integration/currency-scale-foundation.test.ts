@@ -14,7 +14,7 @@ import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlit
 import { restoreBackupSnapshot } from "../../src/app/backup/restoreBackupSnapshot.js";
 
 describe("currency-scale database boundary", () => {
-  it.each([1, 2])("migrates ledger generation %i without losing transactions and reopens it safely", (generation) => {
+  it.each([1, 2, 3])("migrates ledger generation %i without losing transactions and reopens it safely", (generation) => {
     const directory = mkdtempSync(join(tmpdir(), "budget-currency-migration-"));
     const dbPath = join(directory, "ledger.sqlite");
     const transaction = {
@@ -35,7 +35,7 @@ describe("currency-scale database boundary", () => {
       ledger = undefined;
       const old = new DatabaseSync(dbPath);
       try {
-        old.exec("DROP TABLE mortgage_payment_scopes");
+        if (generation < 3) old.exec("DROP TABLE mortgage_payment_scopes");
         if (generation === 1) old.exec("ALTER TABLE transactions DROP COLUMN currency_confirmation_json");
         const schema = old.prepare(`
           SELECT type, name, tbl_name, sql FROM sqlite_schema
@@ -57,6 +57,12 @@ describe("currency-scale database boundary", () => {
       ledger.close();
       ledger = createLocalLedgerDatabase({ dbPath });
       expect(ledger.getTransactionById(transaction.id)).toEqual(transaction);
+      const current = new DatabaseSync(dbPath);
+      try {
+        expect(current.prepare("PRAGMA user_version").get()?.user_version).toBe(4);
+      } finally {
+        current.close();
+      }
     } finally {
       ledger?.close();
       rmSync(directory, { recursive: true, force: true });
@@ -196,7 +202,7 @@ describe("currency-scale database boundary", () => {
       expect(before.transactions).toEqual(expect.arrayContaining(transactions));
       createBackupSnapshot({ ...before, outputPath: snapshotPath });
       const snapshot = JSON.parse(readFileSync(snapshotPath, "utf8")) as { metadata: { version: string } };
-      expect(snapshot.metadata.version).toBe("30");
+      expect(snapshot.metadata.version).toBe("31");
       const previousPath = join(directory, "previous-version.json");
       writeFileSync(previousPath, JSON.stringify({
         ...snapshot, metadata: { ...snapshot.metadata, version: "27" },

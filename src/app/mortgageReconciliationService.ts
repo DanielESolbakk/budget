@@ -182,6 +182,11 @@ export interface MortgageReconciliationService {
     readonly loanId: string;
     readonly accountId: string;
   }) => readonly MortgageCashEvent[];
+  associateAutomaticPayments: (input: {
+    readonly householdId: string;
+    readonly loanId: string;
+    readonly accountId: string;
+  }) => readonly MortgagePaymentDecision[];
   previewAutomaticMatches: (input: {
     readonly householdId: string;
     readonly loanId: string;
@@ -236,7 +241,8 @@ export function createMortgageReconciliationService(
 ): MortgageReconciliationService {
   function recordProposal(
     { householdId, loanId, accountId, proposal }: AutomaticMortgageMatchDecisionInput,
-    action: "confirm" | "reject"
+    action: "confirm" | "reject",
+    decisionOrigin: "user" | "automatic" = "user"
   ): MortgagePaymentDecision {
     return database.appendMortgagePaymentDecision({
       id: randomUUID(),
@@ -252,8 +258,15 @@ export function createMortgageReconciliationService(
       periodStartIso: proposal.periodStartIso,
       periodEndExclusiveIso: proposal.periodEndExclusiveIso,
       action,
+      decisionOrigin,
       recordedAtIso: new Date().toISOString(),
     }, () => {
+      if (decisionOrigin === "automatic") {
+        const scope = service.getPaymentScope({ householdId, loanId });
+        if (scope === null || scope.accountId !== accountId || scope.requiresReconfirmation) {
+          throw new Error("Mortgage payment scope changed; review it again.");
+        }
+      }
       const fresh = service.previewAutomaticMatches({ householdId, loanId, accountId }).matches
         .find((match) => match.obligationId === proposal.obligationId &&
           match.transactionId === proposal.transactionId);
@@ -479,6 +492,15 @@ export function createMortgageReconciliationService(
         }
       }),
     listCashEvents: (input) => service.previewAutomaticMatches(input).cashEvents,
+    associateAutomaticPayments: (input) => {
+      const scope = service.getPaymentScope(input);
+      if (scope === null || scope.accountId !== input.accountId || scope.requiresReconfirmation) return [];
+      const decisions: MortgagePaymentDecision[] = [];
+      for (const proposal of service.previewAutomaticMatches(input).matches) {
+        decisions.push(recordProposal({ ...input, proposal }, "confirm", "automatic"));
+      }
+      return decisions;
+    },
     rejectAutomaticMatch: (input) => recordProposal(input, "reject"),
     confirmAutomaticMatch: (input) => recordProposal(input, "confirm"),
     confirmManualMatch: (input) => recordManualProposal(input, "confirm"),
@@ -498,6 +520,7 @@ export function createMortgageReconciliationService(
         obligationRevision: proposal.obligationRevision,
         transactionRevision: proposal.transactionRevision,
         action: "reconfirm",
+        decisionOrigin: "user",
         recordedAtIso: new Date().toISOString(),
       }, () => {
         const association = service.previewAutomaticMatches({ householdId, loanId, accountId }).associations
@@ -524,6 +547,7 @@ export function createMortgageReconciliationService(
         transactionRevision: proposal.transactionRevision,
         action: "reconfirm",
         matchMethod: "manual",
+        decisionOrigin: "user",
         recordedAtIso: new Date().toISOString(),
       }, () => {
         const association = service.previewAutomaticMatches({ householdId, loanId, accountId }).associations
@@ -579,6 +603,7 @@ export function createMortgageReconciliationService(
         ...original,
         id: randomUUID(),
         action: "reverse",
+        decisionOrigin: "user",
         reversalOfDecisionId: original.id,
         reversalTransactionId: candidate.transactionId,
         reversalTransactionRevision: candidate.transactionRevision,
@@ -1334,13 +1359,16 @@ export function createMortgageReconciliationService(
           const transaction = transactionById.get(decision.transactionId);
           const booked = bookedById.get(decision.transactionId);
           const source = sourceByObligation.get(decision.obligationId);
+          const pair = JSON.stringify([decision.obligationId, decision.transactionId]);
           const unchanged = decision.action !== "reverse" && source?.sourceValidity === "active" &&
             transaction?.revision === decision.transactionRevision &&
             source.sourceVersionId === decision.sourceVersionId &&
             (obligation?.revision === decision.obligationRevision ||
-              source.matchesPriorRevision(decision.obligationRevision));
+              source.matchesPriorRevision(decision.obligationRevision)) &&
+            (decision.decisionOrigin !== "automatic" ||
+              (paymentScope !== null && paymentScope.accountId === accountId &&
+                !paymentScope.requiresReconfirmation && reviewByPair.has(pair)));
           if (unchanged) matchedIds.add(decision.obligationId);
-          const pair = JSON.stringify([decision.obligationId, decision.transactionId]);
           const reviewProposal = unchanged || decision.action === "reverse" ? null : reviewByPair.get(pair) ?? null;
           const reversalTransaction = decision.action === "reverse" && decision.reversalTransactionId !== undefined
             ? bookedById.get(decision.reversalTransactionId)
@@ -1381,6 +1409,7 @@ export function createMortgageReconciliationService(
             : [];
           return {
             decisionId: decision.id,
+            decisionOrigin: decision.decisionOrigin ?? "user",
             transactionId: decision.transactionId,
             periodStartIso: decision.periodStartIso,
             periodEndExclusiveIso: decision.periodEndExclusiveIso,

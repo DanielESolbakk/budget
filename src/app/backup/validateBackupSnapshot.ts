@@ -136,6 +136,11 @@ const snapshotCapabilities = {
     "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgageManualTermCorrections",
     "mortgagePaymentScopes", "categories"],
     requiresHouseholdShares: true },
+  "30": { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
+    ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
+    ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
+    "mortgagePaymentDecisions", "mortgageHistoricalPaymentDecisions", "mortgageManualTermCorrections",
+    "mortgagePaymentScopes", "mortgagePaymentGroupReviews", "categories"], requiresHouseholdShares: true },
   [SNAPSHOT_VERSION]: { requiredCollections: [...coverageCollections, ...propertyCollections, ...loanCollections,
     ...holdingCollections, ...recurringCollections, ...sourceOnlyLoanCollection,
     ...mortgageEvidenceCollection, ...loanChangeEventCollection, ...mortgageBankLayoutCollection,
@@ -172,6 +177,8 @@ function validateMortgagePaymentDecisions(
             reversalTransactionRevision !== undefined) ||
         (value.matchMethod !== undefined && value.matchMethod !== "manual" &&
           value.matchMethod !== "automatic") ||
+        (value.decisionOrigin !== undefined && value.decisionOrigin !== "user" &&
+          value.decisionOrigin !== "automatic") ||
         typeof value.recordedAtIso !== "string" || value.householdId !== householdId ||
         !accountIds.has(value.accountId) || versions.get(value.sourceVersionId) !== value.loanId) {
       throw new Error(`Invalid snapshot mortgage payment decisions: ${snapshotPath}`);
@@ -201,6 +208,7 @@ function validateMortgagePaymentDecisions(
         ? {}
         : { reversalTransactionRevision }),
       ...(value.matchMethod === undefined ? {} : { matchMethod: value.matchMethod }),
+      ...(value.decisionOrigin === undefined ? {} : { decisionOrigin: value.decisionOrigin }),
       recordedAtIso: value.recordedAtIso,
     };
   });
@@ -249,7 +257,7 @@ function validateHistoricalMortgagePaymentDecisions(
 }
 
 function isSupportedSnapshotVersion(value: unknown): value is keyof typeof snapshotCapabilities {
-  return value === "27" || value === "28" || value === "29" || value === SNAPSHOT_VERSION;
+  return value === "27" || value === "28" || value === "29" || value === "30" || value === SNAPSHOT_VERSION;
 }
 
 export function validateBackupSnapshot(value: unknown, snapshotPath: string): BackupSnapshot {
@@ -273,7 +281,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
       metadata.version === "19" || metadata.version === "20" || metadata.version === "21" ||
       metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
       metadata.version === "25" || metadata.version === "27" || metadata.version === "28" ||
-      metadata.version === "29" ||
+      metadata.version === "29" || metadata.version === "30" ||
       metadata.version === SNAPSHOT_VERSION) &&
     (!isRecord(value.recoveryHistory) || !Array.isArray(value.recoveryHistory.transactionCategoryEdits))
   ) {
@@ -288,7 +296,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
       metadata.version === "21" ||
       metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
       metadata.version === "25" || metadata.version === "27" || metadata.version === "28" ||
-      metadata.version === "29" ||
+      metadata.version === "29" || metadata.version === "30" ||
       metadata.version === SNAPSHOT_VERSION) &&
     value.reportingPeriodRule === undefined) {
     throw new Error(`Invalid snapshot reportingPeriodRule: ${snapshotPath}`);
@@ -484,12 +492,12 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     new Set([...loanRecords, ...sourceOnlyLoanRecords].map((loan) => loan.id)),
     snapshotPath
   );
-  if (metadata.version !== SNAPSHOT_VERSION && mortgageEvidenceVersions.some((version) =>
+  if (metadata.version !== "30" && metadata.version !== SNAPSHOT_VERSION && mortgageEvidenceVersions.some((version) =>
     version.termComparisons.some((comparison) => comparison.field === "effectiveAnnualRateBasisPoints")
   )) {
     throw new Error(`Invalid snapshot mortgage evidence versions: ${snapshotPath}`);
   }
-  if (metadata.version !== SNAPSHOT_VERSION && mortgageManualTermCorrections.length > 0) {
+  if (metadata.version !== "30" && metadata.version !== SNAPSHOT_VERSION && mortgageManualTermCorrections.length > 0) {
     throw new Error(`Invalid snapshot mortgage manual term corrections: ${snapshotPath}`);
   }
   const mortgagePaymentDecisions = validateMortgagePaymentDecisions(
@@ -527,7 +535,7 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
     snapshotPath,
     metadata.version === "22" || metadata.version === "23" || metadata.version === "24" ||
     metadata.version === "25" || metadata.version === "27" || metadata.version === "28" ||
-    metadata.version === "29" ||
+    metadata.version === "29" || metadata.version === "30" ||
       metadata.version === SNAPSHOT_VERSION
   );
   validateMortgageManualTermCorrections(
@@ -545,14 +553,15 @@ export function validateBackupSnapshot(value: unknown, snapshotPath: string): Ba
   );
   validateLoanBalanceSnapshots(
     loanBalanceSnapshots,
-    metadata.version === SNAPSHOT_VERSION ? [...loanRecords, ...sourceOnlyLoanRecords] : loanRecords,
+    metadata.version === "30" || metadata.version === SNAPSHOT_VERSION
+      ? [...loanRecords, ...sourceOnlyLoanRecords] : loanRecords,
     snapshotPath
   );
   validateLoanChangeEvents(
     loanChangeEvents,
     value.household.id,
     new Set((metadata.version === "23" || metadata.version === "24" || metadata.version === "25" ||
-      metadata.version === "27" || metadata.version === "28" || metadata.version === "29" ||
+      metadata.version === "27" || metadata.version === "28" || metadata.version === "29" || metadata.version === "30" ||
       metadata.version === SNAPSHOT_VERSION
       ? [...loanRecords, ...sourceOnlyLoanRecords]
       : loanRecords).map((loan) => loan.id)),

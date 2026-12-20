@@ -207,6 +207,7 @@ export interface MortgageReconciliationPreview {
   readonly manualCandidateHasNext: boolean;
   readonly associations: readonly {
     readonly decisionId: string;
+    readonly decisionOrigin: "automatic" | "user";
     readonly transactionId: string;
     readonly periodStartIso: string;
     readonly periodEndExclusiveIso: string;

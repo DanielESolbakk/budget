@@ -164,6 +164,7 @@ test.describe("PDF file picker result", () => {
   test("importing another statement from the receipt opens the file picker", async ({ pdfImport, window }) => {
     await pdfImport.submitImport(FIXTURE_PATH);
 
+    await expect(window.getByRole("button", { name: "Enter transaction manually", exact: true })).toBeVisible();
     await pdfImport.importSection.getByRole("button", { name: "Import another statement", exact: true }).click();
 
     await expect(window.getByText(basename(BINARY_FIXTURE_PATH), { exact: true })).toBeVisible();

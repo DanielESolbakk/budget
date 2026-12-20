@@ -219,7 +219,7 @@ export function ImportWorkspace({
           {selectionNotice !== null && selectedFormat === null && (
             <p role="status">{selectionNotice}</p>
           )}
-          {selectedFormat === null && (
+          {(selectedFormat === null || (selectedFormat !== "manual" && hasStatementImportCompleted)) && (
             <>
               <button
                 id="manual-entry-choice"
@@ -229,7 +229,9 @@ export function ImportWorkspace({
               >
                 Enter transaction manually
               </button>
-              <p className="empty-state">A statement import is saved only when you confirm it.</p>
+              {selectedFormat === null && (
+                <p className="empty-state">A statement import is saved only when you confirm it.</p>
+              )}
             </>
           )}
           {(selectedFormat === "pdf" || selectedFormat === "csv") && !hasStatementImportCompleted && (
