@@ -80,7 +80,8 @@ describe("MonthlyTotalsSection mortgage events", () => {
       refreshKey: 0,
     })).replace(/\s/g, " ");
 
-    expect(markup).toContain("Scheduled mortgage obligations");
+    expect(markup).toContain("Mortgage payments");
+    expect(markup).toContain('</details></div><p role="status">Loading mortgage accounts...</p>');
     expect(markup).toContain("Home mortgage");
     expect(markup).toContain("1 250,00 kr");
     expect(markup).toContain("Booked −1 250,00 kr on 2026-02-02");

@@ -103,12 +103,20 @@ export class DashboardPage {
       .waitFor({ state: "visible" });
   }
 
+  async openMortgageFilters(): Promise<void> {
+    if (!await this.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage account", exact: true }).isVisible()) {
+      await this.monthlyTotalsSection.getByText(/^Filter mortgages/).click();
+    }
+  }
+
   async filterMortgageAccount(account: string): Promise<void> {
+    await this.openMortgageFilters();
     await this.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage account", exact: true })
       .selectOption({ label: account });
   }
 
   async filterMortgageCurrency(currency: string): Promise<void> {
+    await this.openMortgageFilters();
     await this.monthlyTotalsSection.getByRole("combobox", { name: "Mortgage currency", exact: true })
       .selectOption({ label: currency });
   }
