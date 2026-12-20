@@ -234,6 +234,15 @@ export interface MortgageReconciliationPreview {
   }[];
 }
 
+export interface MortgageUndoPaymentReview {
+  readonly accountId: string;
+  readonly accountName: string;
+  readonly decisionId: string;
+  readonly transactionId: string;
+  readonly periodStartIso: string;
+  readonly bookedTransaction: MortgageReconciliationPreview["associations"][number]["bookedTransaction"];
+}
+
 export interface MortgagePaymentDecisionRequest {
   readonly loanId: string;
   readonly accountId: string;

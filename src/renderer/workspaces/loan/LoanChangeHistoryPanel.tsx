@@ -94,6 +94,22 @@ function parseCorrectionAction(value: string): CorrectionAction | null {
   return value === "supersede" || value === "void" ? value : null;
 }
 
+export async function saveAndRefreshLoanChange<T>(
+  save: () => Promise<T>,
+  refresh: () => Promise<void>
+): Promise<
+  | { saved: T; refreshFailed: false }
+  | { saved: T; refreshFailed: true; refreshError: unknown }
+> {
+  const saved = await save();
+  try {
+    await refresh();
+    return { saved, refreshFailed: false };
+  } catch (refreshError: unknown) {
+    return { saved, refreshFailed: true, refreshError };
+  }
+}
+
 export function LoanChangeHistoryPanel({
   loanId,
   loanLabel,
@@ -180,14 +196,14 @@ export function LoanChangeHistoryPanel({
     setHistory(await window.budgetApi.loanRegistry.listChanges(loanId));
   }
 
-  async function refreshEvidenceValidity(): Promise<void> {
+  async function refreshEvidenceValidity(): Promise<string | null> {
     try {
       await onChangeSaved();
+      return null;
     } catch (failure: unknown) {
-      setError(errorMessage(
-        failure,
-        "The loan change was saved, but mortgage evidence review status could not be refreshed."
-      ));
+      return `The loan change was saved, but mortgage evidence review status could not be refreshed. ${
+        errorMessage(failure, "Try reopening the loan.")
+      }`;
     }
   }
 
@@ -198,16 +214,22 @@ export function LoanChangeHistoryPanel({
     setStatus(null);
     try {
       const change = buildChangeDetails();
-      await window.budgetApi.loanRegistry.recordChange({
-        loanId,
-        effectiveDateIso,
-        change,
-      });
-      await reloadHistory();
+      const result = await saveAndRefreshLoanChange(
+        () => window.budgetApi.loanRegistry.recordChange({ loanId, effectiveDateIso, change }),
+        reloadHistory
+      );
+      if (result.refreshFailed) setHistory((current) => [...current, result.saved]);
       setIsNewFormOpen(false);
       resetDraft();
       setStatus("Real-world loan change recorded. The original terms and balance history remain unchanged.");
-      await refreshEvidenceValidity();
+      const evidenceError = await refreshEvidenceValidity();
+      const errors = [
+        result.refreshFailed
+          ? `The loan change was saved, but its history could not be refreshed. ${errorMessage(result.refreshError, "Try reopening the loan.")}`
+          : null,
+        evidenceError,
+      ].filter((message): message is string => message !== null);
+      if (errors.length > 0) setError(errors.join(" "));
     } catch (failure: unknown) {
       setError(errorMessage(failure, "Unable to record the real-world loan change."));
     } finally {
@@ -235,12 +257,22 @@ export function LoanChangeHistoryPanel({
             effectiveDateIso,
             change: buildChangeDetails(),
           };
-      await window.budgetApi.loanRegistry.correctChange(input);
-      await reloadHistory();
+      const result = await saveAndRefreshLoanChange(
+        () => window.budgetApi.loanRegistry.correctChange(input),
+        reloadHistory
+      );
+      if (result.refreshFailed) setHistory((current) => [...current, result.saved]);
       setCorrectionTarget(null);
       resetDraft();
       setStatus("Correction appended. Earlier loan-change records remain in history.");
-      await refreshEvidenceValidity();
+      const evidenceError = await refreshEvidenceValidity();
+      const errors = [
+        result.refreshFailed
+          ? `The correction was saved, but its history could not be refreshed. ${errorMessage(result.refreshError, "Try reopening the loan.")}`
+          : null,
+        evidenceError,
+      ].filter((message): message is string => message !== null);
+      if (errors.length > 0) setError(errors.join(" "));
     } catch (failure: unknown) {
       setError(errorMessage(failure, "Unable to append the loan-change correction."));
     } finally {

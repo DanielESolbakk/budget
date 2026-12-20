@@ -1149,9 +1149,11 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await appShell.openWorkspace("Loans");
   await loans.selectLoan("Payment review mortgage");
   const reloadedLoan = loans.loan("Payment review mortgage");
-  await reloadedLoan.getByRole("button", { name: "Review mortgage payments", exact: true }).click();
+  const reloadedReminder = reloadedLoan.getByRole("region", { name: "Payments to review after undo" });
+  await expect(reloadedReminder).toContainText("Second synthetic lender payment");
+  await reloadedReminder.getByRole("button", { name: "Review payments in Current" }).click();
   const reloadedReview = reloadedLoan.getByRole("region", { name: "Mortgage payment review", exact: true });
-  await reloadedReview.getByLabel("Payment account").selectOption(payment.accountId);
+  await expect(reloadedReview.getByLabel("Payment account")).toHaveValue(payment.accountId);
   await reloadedReview.getByRole("button", { name: "Find payment proposals", exact: true }).click();
   await expect(reloadedReview).toContainText("Confirmed link");
   await expect(reloadedReview).toContainText("needs review");
@@ -1159,6 +1161,7 @@ test("reviews mortgage payments through undo, restart and unlink without changin
   await reloadedReview.getByRole("button", { name: "Unlink payment", exact: true }).click();
   await expect(reloadedReview).not.toContainText("Confirmed link");
   await expect(reloadedReview).not.toContainText("Second synthetic lender payment");
+  await expect(reloadedReminder).toHaveCount(0);
   await reloadedReview.getByLabel("Historical payment month").fill("2025-01");
   await reloadedReview.getByRole("button", { name: "Find booked payments", exact: true }).click();
   await expect(reloadedReview).toContainText("Historical loan link");

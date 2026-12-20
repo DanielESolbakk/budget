@@ -41,6 +41,7 @@ import {
   type MortgagePaymentScope,
   type MortgagePaymentScopeSetting,
   type MortgageImportReviewHint,
+  type MortgageUndoPaymentReview,
 } from "../shared/mortgageCashEvents.js";
 import type {
   MortgageEvidenceAcceptanceEvent,
@@ -169,6 +170,9 @@ export interface MortgageReconciliationService {
     readonly householdId: string; readonly importJobId: string;
   }) => readonly MortgageImportReviewHint[];
   getPaymentScope: (input: { readonly householdId: string; readonly loanId: string }) => MortgagePaymentScope | null;
+  listPaymentsNeedingReview: (input: {
+    readonly householdId: string; readonly loanId: string;
+  }) => readonly MortgageUndoPaymentReview[];
   savePaymentScope: (input: {
     readonly householdId: string; readonly loanId: string; readonly accountId: string;
     readonly scope: MortgagePaymentScopeSetting["scope"];
@@ -413,6 +417,29 @@ export function createMortgageReconciliationService(
         }] : [];
       });
       return [...scopedHints, ...setupHints];
+    },
+    listPaymentsNeedingReview: ({ householdId, loanId }) => {
+      const history = database.listMortgageEvidenceLifecycleEvents(householdId, loanId);
+      const undoneIds = new Set(getMortgageEvidenceLifecycleState(history, loanId).undoneAcceptanceEventIds);
+      const undoneVersionIds = new Set(history.flatMap((event) =>
+        event.kind === "accept" && undoneIds.has(event.id) ? [event.versionId] : []
+      ));
+      const decisions = getActiveMortgagePaymentDecisions(database.listMortgagePaymentDecisions(householdId))
+        .filter((decision) => decision.loanId === loanId && undoneVersionIds.has(decision.sourceVersionId));
+      const accounts = database.getAccountsForHousehold(householdId);
+      return [...new Set(decisions.map((decision) => decision.accountId))].flatMap((accountId) => {
+        const account = accounts.find((entry) => entry.id === accountId);
+        if (account === undefined) throw new Error("Linked mortgage payment account was not found.");
+        const decisionIds = new Set(decisions.filter((decision) => decision.accountId === accountId)
+          .map((decision) => decision.id));
+        return service.previewAutomaticMatches({ householdId, loanId, accountId }).associations
+          .filter((association) => association.status === "needs-review" && decisionIds.has(association.decisionId))
+          .map((association) => ({
+            accountId, accountName: account.name, decisionId: association.decisionId,
+            transactionId: association.transactionId, periodStartIso: association.periodStartIso,
+            bookedTransaction: association.bookedTransaction,
+          }));
+      });
     },
     getPaymentScope: ({ householdId, loanId }) => {
       const setting = database.listMortgagePaymentScopes(householdId).find((entry) => entry.loanId === loanId);
