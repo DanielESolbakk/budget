@@ -94,6 +94,44 @@ async function createContinuityFixture(directory: string, linked: boolean | "unc
 }
 
 describe("mortgage reconciliation", () => {
+  it("reports affected linked payments after undo until the user unlinks them, including after restart", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-undo-review-"));
+    const fixture = await createContinuityFixture(directory, true);
+    const { context, importer, decision } = fixture;
+    let { database, service } = fixture;
+    try {
+      expect(service.listPaymentsNeedingReview(context)).toEqual([]);
+      importer.confirmUndo(importer.previewUndo(context.loanId).previewId);
+      expect(service.listPaymentsNeedingReview(context)).toMatchObject([{
+        accountId: "account-a",
+        accountName: "Current",
+        transactionId: "payment-january",
+        bookedTransaction: { merchantRaw: "Synthetic lender", amountMinor: -110000 },
+      }]);
+
+      const backupPath = join(directory, "backup.json");
+      createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: backupPath });
+      database.close();
+      database = createLocalLedgerDatabase({ dbPath: join(directory, "ledger.sqlite") });
+      service = createMortgageReconciliationService(database);
+      expect(service.listPaymentsNeedingReview(context)).toHaveLength(1);
+      const restored = createLocalLedgerDatabase({ dbPath: join(directory, "restored.sqlite") });
+      try {
+        restored.replaceLedgerSnapshotData(restoreBackupSnapshot({ snapshotPath: backupPath }));
+        expect(createMortgageReconciliationService(restored).listPaymentsNeedingReview(context))
+          .toMatchObject([{ transactionId: "payment-january", accountName: "Current" }]);
+      } finally {
+        restored.close();
+      }
+      if (decision === null) throw new Error("Expected a confirmed payment.");
+      service.unlinkPayment({ ...context, decisionId: decision.id });
+      expect(service.listPaymentsNeedingReview(context)).toEqual([]);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("rejects an automatic proposal after the selected payment account changes", async () => {
     const directory = mkdtempSync(join(tmpdir(), "budget-mortgage-account-switch-"));
     const { database, service, context } = await createContinuityFixture(directory, "unconfirmed");

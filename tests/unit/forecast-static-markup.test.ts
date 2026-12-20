@@ -60,4 +60,14 @@ describe("forecast static markup (not interactive renderer)", () => {
     expect(markup).toContain("0,00");
     expect(markup.match(/<li\b/g)).toHaveLength(3);
   });
+
+  it("explains that the historical outlook does not include bank repayment plans", () => {
+    const dashboardData = buildDashboardData({ monthlyTotals });
+    const markup = renderToStaticMarkup(
+      React.createElement(ForecastSection, { dashboardData })
+    );
+
+    expect(markup).toContain("Bank repayment plans are not included");
+    expect(markup).toContain("2026-06");
+  });
 });

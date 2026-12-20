@@ -17,6 +17,7 @@ import type {
   MortgageImportMappingCandidate,
   MortgageTermComparison,
 } from "../../../shared/mortgageBankEvidence.js";
+import type { MortgageUndoPaymentReview } from "../../../shared/mortgageCashEvents.js";
 import {
   summarizeFirstCoveredMortgageScheduleYear,
   type MortgageScheduleYearSummary,
@@ -884,7 +885,9 @@ export function LoanMortgageImportPanel({
   const undoReviewButtonRef = React.useRef<HTMLButtonElement>(null);
   const [undoStatus, setUndoStatus] = React.useState<string | null>(null);
   const [undoReviewPayments, setUndoReviewPayments] =
-    React.useState<MortgageEvidenceUndoPreview["linkedPayments"]>([]);
+    React.useState<readonly MortgageUndoPaymentReview[]>([]);
+  const [undoPaymentReviewError, setUndoPaymentReviewError] = React.useState<string | null>(null);
+  const [undoPaymentReviewRevision, setUndoPaymentReviewRevision] = React.useState(0);
   const [undoPaymentReviewRequest, setUndoPaymentReviewRequest] = React.useState<{
     accountId: string;
     requestId: number;
@@ -924,6 +927,24 @@ export function LoanMortgageImportPanel({
     ? undefined
     : evidenceSummaries.find((summary) => summary.id === undoPreview.restoredVersionId);
   const hasEvidenceHistory = evidenceSummaries.length > 0;
+
+  React.useEffect(() => {
+    let active = true;
+    setUndoReviewPayments([]);
+    setUndoPaymentReviewError(null);
+    if (loanId !== undefined && hasEvidenceHistory) {
+      window.budgetApi.mortgageImport.listPaymentsNeedingReview(loanId)
+        .then((payments) => {
+          if (active) setUndoReviewPayments(payments);
+        })
+        .catch((failure: unknown) => {
+          if (active) setUndoPaymentReviewError(errorMessage(
+            failure, "Unable to load mortgage payments needing review."
+          ));
+        });
+    }
+    return () => { active = false; };
+  }, [loanId, hasEvidenceHistory, evidenceSummaries, undoPaymentReviewRevision]);
 
   async function reconcileSchedulePeriod(
     candidate: MortgageEvidenceAcceptanceSummary["reconciliationCandidates"][number],
@@ -994,7 +1015,7 @@ export function LoanMortgageImportPanel({
       setStatus(null);
       setUndoPreview(null);
       setLocallyUndoneVersionId(undoPreview.selectedVersionId);
-      setUndoReviewPayments(undoPreview.linkedPayments);
+      setUndoPaymentReviewRevision((current) => current + 1);
       setUndoStatus(
         result.restoredVersionId === null
           ? "No active bank plan is selected."
@@ -2002,6 +2023,14 @@ export function LoanMortgageImportPanel({
               )}
             </>
           )}
+          {undoPaymentReviewError !== null && (
+            <div role="alert">
+              <p>Unable to check payments needing review after undo. {undoPaymentReviewError}</p>
+              <button type="button" onClick={() => setUndoPaymentReviewRevision((current) => current + 1)}>
+                Retry payment review check
+              </button>
+            </div>
+          )}
           {undoReviewPayments.length > 0 && (
             <div role="region" aria-label="Payments to review after undo">
               <h5>Payments to review after undo</h5>
@@ -2042,7 +2071,10 @@ export function LoanMortgageImportPanel({
       )}
       {loanId !== undefined && (
         <MortgagePaymentReview key={`${loanId}:${activeEvidence?.id ?? "none"}`} loanId={loanId}
-          onPaymentChanged={onMortgageDataChanged}
+          onPaymentChanged={() => {
+            onMortgageDataChanged();
+            setUndoPaymentReviewRevision((current) => current + 1);
+          }}
           openRequestId={openPaymentReviewRequestId ?? null}
           accountReviewRequest={undoPaymentReviewRequest}
           onAccountReviewRequestHandled={(requestId) => setUndoPaymentReviewRequest((request) =>

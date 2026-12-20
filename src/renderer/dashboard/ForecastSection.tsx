@@ -28,6 +28,9 @@ export function ForecastSection({ dashboardData }: ForecastSectionProps): React.
         {latestMonth === undefined ? " No recorded history yet." : ` Based on recorded history through ${latestMonth}.`}
         {" "}This outlook does not follow the review month selector.
       </p>
+      <p className="field-help">
+        Bank repayment plans are not included. Upcoming mortgage payments may differ from this historical outlook.
+      </p>
       {forecast.state === "incomplete" ? (
         <p className="currency-warning" role="status">
           Forecast unavailable: incomplete NOK history. Some transaction currencies or dated exchange rates are missing.
