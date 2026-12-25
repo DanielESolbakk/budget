@@ -44,6 +44,8 @@
 - [ ] Feature: CSV import and field mapping
 - [ ] Feature: Manual entry and duplicate detection
 - [ ] Feature: Cross-format import review and correction
+- [ ] F2.5 #715: batch statement import; S2.5.1 #716 with Unit #717,
+  Integration #718, and Playwright #719. Resolve #423 and #644 before assignment.
 - [ ] Enabler: Import job schema and parser adapter framework
 - [ ] Enabler: Local document extraction and import review persistence
 - [ ] Test: Sanitized fixture, extraction, and import review coverage

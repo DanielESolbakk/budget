@@ -73,6 +73,36 @@
       "parentKeys": ["E2"]
     },
     {
+      "key": "F2.5",
+      "type": "feature",
+      "title": "Import multiple local statements in one batch",
+      "parentKeys": ["E2"]
+    },
+    {
+      "key": "S2.5.1",
+      "type": "story",
+      "title": "Import a batch of local statements safely",
+      "parentKeys": ["F2.5"]
+    },
+    {
+      "key": "T2.5.1.1",
+      "type": "test",
+      "title": "Unit coverage for batch import decisions",
+      "parentKeys": ["S2.5.1"]
+    },
+    {
+      "key": "T2.5.1.2",
+      "type": "test",
+      "title": "Integration coverage for batch import and recovery",
+      "parentKeys": ["S2.5.1"]
+    },
+    {
+      "key": "T2.5.1.3",
+      "type": "test",
+      "title": "Playwright coverage for batch statement import",
+      "parentKeys": ["S2.5.1"]
+    },
+    {
       "key": "EN2.1",
       "type": "enabler",
       "title": "Import job schema and parser adapter framework",

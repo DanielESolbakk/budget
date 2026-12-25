@@ -86,6 +86,11 @@ graph TD
     B[Epic: Transaction Ingestion and Normalization] --> B1[Feature: Text, CSV, and PDF Import]
     B --> B2[Feature: Import Review and Correction]
     B --> B3[Feature: Duplicate Detection and Provenance]
+    B --> B4[Feature F2.5: Batch statement import #715]
+    B4 --> B41[Story S2.5.1: Safe batch import #716]
+    B41 --> B411[Unit Test #717]
+    B41 --> B412[Integration Test #718]
+    B41 --> B413[Playwright Test #719]
 
     C[Epic: Categorization and Correction Workflow] --> C1[Feature: Merchant Normalization]
     C --> C2[Feature: Review Queue and Corrections]
@@ -121,6 +126,11 @@ graph TD
 - Feature: CSV import and field mapping
 - Feature: Manual entry and duplicate detection
 - Feature: Cross-format import review and correction
+- Feature F2.5 (#715): Import multiple local statements in one batch.
+- Story S2.5.1 (#716): Process eligible files independently, continue past
+  exceptions, and recover safely after interruption. Unit #717, Integration
+  #718, and Playwright #719 own verification. Automatic account association
+  and native-precision import depend on #423 and #644, respectively.
 - Enabler: Import job schema and parser adapters
 - Enabler: Local document extraction and import review persistence
 - Test: Parser fixtures, extraction, and import review coverage
