@@ -317,6 +317,84 @@
       "parentKeys": ["E4"]
     },
     {
+      "key": "F4.5",
+      "type": "feature",
+      "title": "Account balance trends and verified statement checkpoints",
+      "parentKeys": ["E4"]
+    },
+    {
+      "key": "S4.5.1",
+      "type": "story",
+      "title": "Reconcile account statement coverage and balance checkpoints",
+      "parentKeys": ["F4.5"]
+    },
+    {
+      "key": "T4.5.1.1",
+      "type": "test",
+      "title": "Unit coverage for account coverage and checkpoint math",
+      "parentKeys": ["S4.5.1"]
+    },
+    {
+      "key": "T4.5.1.2",
+      "type": "test",
+      "title": "Integration coverage for account checkpoints and pending reconciliation",
+      "parentKeys": ["S4.5.1"]
+    },
+    {
+      "key": "T4.5.1.3",
+      "type": "test",
+      "title": "Playwright coverage for statement coverage and checkpoints",
+      "parentKeys": ["S4.5.1"]
+    },
+    {
+      "key": "S4.5.2",
+      "type": "story",
+      "title": "Review verified account balances and trends",
+      "parentKeys": ["F4.5"]
+    },
+    {
+      "key": "T4.5.2.1",
+      "type": "test",
+      "title": "Unit coverage for verified account balance summaries",
+      "parentKeys": ["S4.5.2"]
+    },
+    {
+      "key": "T4.5.2.2",
+      "type": "test",
+      "title": "Integration coverage for account overview data",
+      "parentKeys": ["S4.5.2"]
+    },
+    {
+      "key": "T4.5.2.3",
+      "type": "test",
+      "title": "Playwright coverage for account overview and trends",
+      "parentKeys": ["S4.5.2"]
+    },
+    {
+      "key": "S4.5.3",
+      "type": "story",
+      "title": "Automatically verify imported statement balances",
+      "parentKeys": ["F4.5"]
+    },
+    {
+      "key": "T4.5.3.1",
+      "type": "test",
+      "title": "Unit coverage for statement evidence and balance checks",
+      "parentKeys": ["S4.5.3"]
+    },
+    {
+      "key": "T4.5.3.2",
+      "type": "test",
+      "title": "Integration coverage for automatic statement checks",
+      "parentKeys": ["S4.5.3"]
+    },
+    {
+      "key": "T4.5.3.3",
+      "type": "test",
+      "title": "Playwright coverage for automatic statement checks",
+      "parentKeys": ["S4.5.3"]
+    },
+    {
       "key": "EN4.1",
       "type": "enabler",
       "title": "Aggregation and forecast query layer",
