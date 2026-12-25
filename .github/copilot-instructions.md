@@ -177,6 +177,8 @@ Avoid inventing near-duplicates for the same concept.
 - Avoid looped remediation comments. Repeat only when validation output changed, permissions changed, or new evidence was collected.
 - Follow the GitHub MCP Interactive Writes contract below for complete form payloads, pending-state reporting, replacement requests, and saved-state verification.
 - Determine available GitHub capabilities from the authenticated MCP tools, not browser sign-in or assumptions about tool names. Inspect actual validation results: a successful Actions run may still report issue-level planning failures.
+- For planning changes requiring fresh structural validation, initiate validation through authorized GitHub MCP tools instead of routinely asking the user to run it. Add `validate-planning` in the same complete issue update when appropriate; if it is already present, first remove it and verify the saved issue, then re-add it in a separate verified update to create a fresh label event. Preserve all other labels and content and honor any interactive approvals. Alternatively, use an available authorized workflow dispatch.
+- Verify a fresh issue-specific validation result in Actions logs or a fresh validation failure marker; neither a saved label nor a successful workflow job alone proves the issue passed. Label events from bots or tokens may not trigger a usable run. If no authorized route or fresh result is available, report the affected issues as unvalidated and request the minimum necessary human action; do not bypass authentication or approvals. A structural pass does not replace semantic planning checks or resolve blockers.
 
 ## GitHub MCP Interactive Writes
 
