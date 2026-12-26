@@ -29,6 +29,7 @@ import type { LedgerFilterRequest } from "./dashboard/LedgerSection.js";
 import { formatReportingPeriodRange } from "./reportingPeriodDisplay.js";
 import type { ReviewState } from "./workspaces/types.js";
 import { CategoryCatalogProvider } from "./categories/CategoryCatalogContext.js";
+import type { DashboardOverviewScope } from "../shared/dashboard.js";
 
 const DEFAULT_YEAR_MONTH = toLocalYearMonth(new Date());
 const SELECTED_YEAR_MONTH_SESSION_KEY = "budget-planner.selected-review-month";
@@ -112,6 +113,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [monthChangeError, setMonthChangeError] = React.useState<string | null>(null);
   const [refreshError, setRefreshError] = React.useState<string | null>(null);
+  const [overviewScope, setOverviewScope] = React.useState<DashboardOverviewScope>({});
   const [savedReportingPeriodRule, setSavedReportingPeriodRule] =
     React.useState<ReportingPeriodRule | null>(null);
   const [reportingPeriodRuleOverride, setReportingPeriodRuleOverride] =
@@ -120,6 +122,8 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
   const selectedYearMonthRef = React.useRef(initialYearMonth);
   const selectedPeriodStartDateIsoRef = React.useRef<string | undefined>(undefined);
   const latestViewRequestRef = React.useRef(0);
+  const overviewScopeRef = React.useRef<DashboardOverviewScope>({});
+  const ledgerReplacementPendingRef = React.useRef(false);
   const mortgageReviewRequestIdRef = React.useRef(0);
   const workspaceRef = React.useRef<HTMLElement>(null);
   const previousWorkspaceRef = React.useRef(activeWorkspace);
@@ -163,7 +167,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
 
     setMonthChangeError(null);
     setIsChangingMonth(false);
-    if (!hasLoadedInitialState.current) {
+    if (!hasLoadedInitialState.current || ledgerReplacementPendingRef.current) {
       setAppState({ status: "loading" });
     } else {
       setIsRefreshing(true);
@@ -193,7 +197,8 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
           const viewContract = await window.budgetApi.dashboard.getViewData(
             selectedYearMonth,
             activeRule,
-            selectedPeriodStartDateIso
+            selectedPeriodStartDateIso,
+            overviewScopeRef.current
           );
           return {
             dashboardData,
@@ -214,6 +219,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
           storedReportingPeriodRule,
         } = loadedData;
         hasLoadedInitialState.current = true;
+        ledgerReplacementPendingRef.current = false;
         setSavedReportingPeriodRule(storedReportingPeriodRule);
         setIsRefreshing(false);
         setRefreshError(null);
@@ -235,7 +241,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
         const message =
           error instanceof Error ? error.message : "Unknown dashboard loading error.";
         setIsRefreshing(false);
-        if (hasLoadedInitialState.current) {
+        if (hasLoadedInitialState.current && !ledgerReplacementPendingRef.current) {
           setRefreshError(message);
         } else {
           setAppState({ status: "error", message });
@@ -262,7 +268,7 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
       ? selection
       : selection.slice(0, 7);
     window.budgetApi.dashboard
-      .getViewData(yearMonth, activeRule, selectedPeriodStartDateIso)
+      .getViewData(yearMonth, activeRule, selectedPeriodStartDateIso, overviewScopeRef.current)
       .then((viewContract) => {
         if (requestId !== latestViewRequestRef.current) return;
         window.sessionStorage.setItem(SELECTED_YEAR_MONTH_SESSION_KEY, yearMonth);
@@ -286,6 +292,27 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
             "Unable to change month. Your current review remains visible. Select a month again to retry."
           );
       });
+  }
+
+  function handleOverviewScopeChange(scope: DashboardOverviewScope): void {
+    if (appState.status !== "ready") return;
+    const requestId = ++latestViewRequestRef.current;
+    setIsRefreshing(true);
+    setRefreshError(null);
+    const rule = reportingPeriodRuleOverride ?? savedReportingPeriodRule ?? CALENDAR_MONTH_RULE;
+    window.budgetApi.dashboard.getViewData(
+      selectedYearMonthRef.current, rule, selectedPeriodStartDateIsoRef.current, scope
+    ).then((viewContract) => {
+      if (requestId !== latestViewRequestRef.current) return;
+      overviewScopeRef.current = scope;
+      setOverviewScope(scope);
+      setAppState((previous) => previous.status !== "ready" ? previous : { ...previous, viewContract });
+      setIsRefreshing(false);
+    }).catch((error: unknown) => {
+      if (requestId !== latestViewRequestRef.current) return;
+      setIsRefreshing(false);
+      setRefreshError(error instanceof Error ? error.message : "Unable to update overview filters.");
+    });
   }
 
   function handleReportingModeChange(mode: "calendar-month" | "payday-period"): void {
@@ -566,6 +593,8 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
             ledgerReplacementRevision={ledgerReplacementRevision}
             monthChangeError={monthChangeError}
             refreshError={refreshError}
+            overviewScope={overviewScope}
+            onOverviewScopeChange={handleOverviewScopeChange}
             onMonthChange={handleMonthChange}
             onOpenTransactions={openReviewQueue}
             onOpenMortgageReview={openMortgageReview}
@@ -632,6 +661,12 @@ export function App({ isBrowserPreview = false }: AppProps = {}): React.JSX.Elem
             <DataSafetyWorkspace
               isActive={activeWorkspace === "data-safety"}
               onRestoreSuccess={() => {
+                latestViewRequestRef.current += 1;
+                overviewScopeRef.current = {};
+                setOverviewScope({});
+                ledgerReplacementPendingRef.current = true;
+                setAppState({ status: "loading" });
+                setRefreshError(null);
                 setLedgerReplacementRevision((revision) => revision + 1);
                 setRefreshCounter((counter) => counter + 1);
               }}

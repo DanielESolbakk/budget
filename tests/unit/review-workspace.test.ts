@@ -7,6 +7,7 @@ import {
 } from "../../src/shared/dashboard.js";
 import { ReviewWorkspace } from "../../src/renderer/workspaces/ReviewWorkspace.js";
 import { TargetVsActualSection } from "../../src/renderer/dashboard/TargetVsActualSection.js";
+import { ReviewAttentionSection } from "../../src/renderer/dashboard/ReviewAttentionSection.js";
 import type { ReviewState } from "../../src/renderer/workspaces/types.js";
 import type { ReportingPeriodRule } from "../../src/shared/applicationPreferences.js";
 
@@ -17,6 +18,24 @@ vi.mock("../../src/renderer/categories/CategoryCatalogContext.js", async () => {
 
 describe("review period navigation", () => {
   afterEach(() => vi.useRealTimers());
+
+  it("does not describe incomplete filtered totals as household budget checks", () => {
+    const markup = renderToStaticMarkup(React.createElement(ReviewAttentionSection, {
+      isActive: true,
+      refreshKey: 0,
+      monthlyAttention: null,
+      isPaydayPeriod: false,
+      isIncomplete: true,
+      hasTargets: false,
+      isOverviewFiltered: true,
+      onOpenCoverage: () => undefined,
+      onOpenCategoryReview: () => undefined,
+      onOpenExchangeRates: () => undefined,
+    }));
+    expect(markup).toContain("Overview totals are incomplete");
+    expect(markup).not.toContain("Budget checks are incomplete");
+    expect(markup).not.toContain("Record exchange rates");
+  });
 
   it("keeps the review focused on recorded results with planning outside the totals", () => {
     const markup = renderReview("2026-10", []);
@@ -115,6 +134,8 @@ describe("review period navigation", () => {
       ledgerReplacementRevision: 0,
       monthChangeError: null,
       refreshError: null,
+      overviewScope: {},
+      onOverviewScopeChange: () => undefined,
       savedReportingPeriodRule: reportingPeriodRule,
       onMonthChange: () => undefined,
       onReportingModeChange: () => undefined,
@@ -152,6 +173,8 @@ function renderReview(
     ledgerReplacementRevision: 0,
     monthChangeError: null,
     refreshError,
+    overviewScope: {},
+    onOverviewScopeChange: () => undefined,
     savedReportingPeriodRule: { type: "calendar-month" },
     onMonthChange: () => undefined,
     onReportingModeChange: () => undefined,

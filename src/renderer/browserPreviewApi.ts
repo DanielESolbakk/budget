@@ -7,6 +7,8 @@ import {
   readMonthlyCategoryTarget,
   reloadMonthlyCategoryTargets,
   updateMonthlyCategoryTarget,
+  validateDashboardOverviewScope,
+  type DashboardOverviewScope,
 } from "../shared/dashboard.js";
 import {
   DEFAULT_REPORTING_PERIOD_RULE,
@@ -89,12 +91,17 @@ export function resolveRendererBudgetApi(
   const previewMonths = [-3, -2, -1, 0].map((offset) => monthAtOffset(selectedYearMonth, offset));
   const transactions = createPreviewTransactions(previewMonths);
   let reportingPeriodRule: ReportingPeriodRule = { ...DEFAULT_REPORTING_PERIOD_RULE };
-  const dashboardData = buildDashboardData({
-    monthlyTotals: previewMonths.map((yearMonth) => ({
-      yearMonth,
-      totalMinor: queryMonthlyTotals(transactions, yearMonth).netMinor,
-    })),
-  });
+  const dashboardData = {
+    ...buildDashboardData({
+      monthlyTotals: previewMonths.map((yearMonth) => ({
+        yearMonth,
+        totalMinor: queryMonthlyTotals(transactions, yearMonth).netMinor,
+      })),
+    }),
+    availableCurrencyCodes: [...new Set(transactions.flatMap((transaction) =>
+      transaction.currencyCode === undefined ? [] : [transaction.currencyCode]
+    ))].sort(),
+  };
   const targets = createMonthlyCategoryTargetStore();
 
   const previewApi = {
@@ -107,7 +114,8 @@ export function resolveRendererBudgetApi(
       getViewData: async (
         yearMonth: string,
         requestedRule?: ReportingPeriodRule,
-        selectedPeriodStartDateIso?: string
+        selectedPeriodStartDateIso?: string,
+        scope?: DashboardOverviewScope
       ) =>
         buildDashboardViewContract({
           transactions,
@@ -117,6 +125,7 @@ export function resolveRendererBudgetApi(
           monthlyCategoryTargetStore: targets,
           accounts: [previewAccount],
           rates: [],
+          ...(scope === undefined ? {} : { scope: validateDashboardOverviewScope(scope) }),
         }),
     },
     reportingPreferences: {

@@ -1292,6 +1292,31 @@ describe("Electron channel registration and live ledger wiring", () => {
     expect(await invoke("dashboard:getViewData", "2026-05")).toMatchObject({ state: "empty" });
   });
 
+  it("validates and applies dashboard scope through the trusted IPC boundary", async () => {
+    createHousehold();
+    const context = invoke("account:getCurrent") as { householdId: string; accounts: Array<{ id: string }> };
+    const currentId = context.accounts[0]?.id;
+    if (currentId === undefined) throw new Error("Expected the synthetic current account.");
+    const savings = await invoke("account:create", { accountName: "Savings", currencyCode: "NOK" }) as { id: string };
+    for (const [accountId, amountMinor] of [[currentId, -1000], [savings.id, -2000]] as const) {
+      expect(await invoke("transaction:addManual", {
+        householdId: context.householdId, accountId, bookedAtIso: "2026-05-10",
+        amountMinor, currencyCode: "NOK", merchantRaw: `SYNTHETIC ${accountId}`,
+      })).toMatchObject({ ok: true });
+    }
+
+    expect(await invoke("dashboard:getViewData", "2026-05", undefined, undefined,
+      { accountId: currentId, currencyCode: "NOK" })).toMatchObject({
+      snapshot: { monthlyTotals: { expenseMinor: 1000 } },
+    });
+    await expect(Promise.resolve().then(() => invoke("dashboard:getViewData", "2026-05", undefined, undefined,
+      { accountId: "other-household" }))).rejects.toThrow(/account.*household/i);
+    await expect(Promise.resolve().then(() => invoke("dashboard:getViewData", "2026-05", undefined, undefined,
+      { currencyCode: "invalid" }))).rejects.toThrow(/currency/i);
+    await expect(Promise.resolve().then(() => invoke("dashboard:getViewData", "2026-05", undefined, undefined,
+      []))).rejects.toThrow(/scope/i);
+  });
+
   it("creates an account through trusted IPC and refreshes the current household context", async () => {
     createHousehold();
 

@@ -1,5 +1,5 @@
 import React from "react";
-import type { DashboardViewContract } from "../../shared/dashboard.js";
+import type { DashboardOverviewScope, DashboardViewContract } from "../../shared/dashboard.js";
 import { filterMortgageCashEvents, type MortgageCashEvent } from "../../shared/mortgageCashEvents.js";
 import type { Account } from "../../domain/types.js";
 import { MortgageCashEventsList } from "../MortgageCashEventsList.js";
@@ -7,7 +7,7 @@ import {
   getAdjacentReportingPeriod,
   type ReportingPeriodRange,
 } from "../../domain/date/reportingPeriods.js";
-import { formatCurrencyAmount } from "../formatCurrencyAmount.js";
+import { formatCurrencyAmount, formatRecordedCurrencyAmount } from "../formatCurrencyAmount.js";
 import { formatReportingPeriodRange } from "../reportingPeriodDisplay.js";
 import { toLocalIsoDate } from "../../domain/date/localDateDefaults.js";
 
@@ -32,6 +32,7 @@ export interface MonthlyTotalsSectionProps {
   isChangingPeriod?: boolean;
   isReportStale?: boolean;
   ledgerReplacementRevision?: number;
+  overviewScope?: DashboardOverviewScope;
 }
 
 type LoadedDashboardViewContract = Exclude<DashboardViewContract, { state: "loading" }>;
@@ -45,6 +46,7 @@ export function MonthlyTotalsSection({
   isChangingPeriod = false,
   isReportStale = false,
   ledgerReplacementRevision = 0,
+  overviewScope = {},
 }: MonthlyTotalsSectionProps): React.JSX.Element {
   const isPaydayPeriod = viewContract.state !== "loading" &&
     viewContract.snapshot.reportingPeriodRule.type !== "calendar-month";
@@ -65,6 +67,9 @@ export function MonthlyTotalsSection({
   }
 
   const { monthlyTotals, currencyReport, mortgageCashEvents } = viewContract.snapshot;
+  const unknownCurrencyTransactions = overviewScope.currencyCode === undefined
+    ? []
+    : currencyReport?.transactions.filter((transaction) => transaction.nativeCurrencyCode === null) ?? [];
   const isIncomplete = currencyReport?.nokSubtotalMinor === null;
   const netLabel = isPaydayPeriod ? "Period net" : "Monthly net";
 
@@ -89,6 +94,20 @@ export function MonthlyTotalsSection({
           {" "}Income, expenses and net include only amounts convertible to NOK.
         </p>
       )}
+      {unknownCurrencyTransactions.length > 0 && (
+        <details className="reporting-basis-disclosure overview-unclassified">
+          <summary>Unclassified currency transactions ({unknownCurrencyTransactions.length})</summary>
+          <p>These recorded amounts are excluded from the selected currency and NOK totals.</p>
+          <ul>
+            {unknownCurrencyTransactions.map((transaction) => (
+              <li key={transaction.transactionId}>
+                {transaction.bookedAtIso.slice(0, 10)} · {transaction.merchantRaw} ·{" "}
+                {formatRecordedCurrencyAmount(transaction.nativeAmountMinor, undefined)}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
       <dl>
         <div className="monthly-total" role="group" aria-label="Income total">
           <dt>Income</dt>
@@ -106,7 +125,7 @@ export function MonthlyTotalsSection({
       <p className="monthly-net-meaning">
         Income minus expenses; not spendable cash until your next income.
       </p>
-      <MonthlyComparisonSummary viewContract={viewContract} refreshKey={refreshKey} />
+      <MonthlyComparisonSummary viewContract={viewContract} refreshKey={refreshKey} overviewScope={overviewScope} />
       <MortgageOverview
         key={ledgerReplacementRevision}
         events={mortgageCashEvents}
@@ -259,16 +278,18 @@ function MortgageOverview({
 }
 
 type MonthlyComparisonState =
-  | { status: "loading"; previousYearMonth: string }
-  | { status: "ready"; previousYearMonth: string; previousExpenseMinor: number; isIncomplete: boolean; isEmpty: boolean }
-  | { status: "error"; previousYearMonth: string };
+  | { status: "loading"; previousYearMonth: string; scopeKey: string }
+  | { status: "ready"; previousYearMonth: string; scopeKey: string; previousExpenseMinor: number; isIncomplete: boolean; isEmpty: boolean }
+  | { status: "error"; previousYearMonth: string; scopeKey: string };
 
 function MonthlyComparisonSummary({
   viewContract,
   refreshKey,
+  overviewScope,
 }: {
   viewContract: LoadedDashboardViewContract;
   refreshKey: number;
+  overviewScope: DashboardOverviewScope;
 }): React.JSX.Element | null {
   const selectedYearMonth = viewContract.snapshot.selectedYearMonth;
   const reportingPeriodRule = viewContract.snapshot.reportingPeriodRule;
@@ -294,10 +315,13 @@ function MonthlyComparisonSummary({
   const isFuturePeriod = currentRange.startDateIso > today;
   const isInProgress = currentRange.startDateIso <= today && today < currentRange.endDateExclusiveIso;
   const currentIsIncomplete = viewContract.snapshot.currencyReport?.nokSubtotalMinor === null;
+  const { accountId, currencyCode } = overviewScope;
+  const scopeKey = JSON.stringify([accountId ?? null, currencyCode ?? null]);
   const [retryCount, setRetryCount] = React.useState(0);
   const [comparison, setComparison] = React.useState<MonthlyComparisonState>({
     status: "loading",
     previousYearMonth: previousYearMonth ?? selectedYearMonth,
+    scopeKey,
   });
 
   React.useEffect(() => {
@@ -308,34 +332,38 @@ function MonthlyComparisonSummary({
       };
     }
 
-    setComparison({ status: "loading", previousYearMonth });
+    setComparison({ status: "loading", previousYearMonth, scopeKey });
 
     window.budgetApi.dashboard
-      .getViewData(previousYearMonth, reportingPeriodRule, previousPeriodStartDateIso)
+      .getViewData(previousYearMonth, reportingPeriodRule, previousPeriodStartDateIso, {
+        ...(accountId === undefined ? {} : { accountId }),
+        ...(currencyCode === undefined ? {} : { currencyCode }),
+      })
       .then((previousView) => {
         if (!isActive) return;
         if (previousView.state === "loading") {
-          setComparison({ status: "error", previousYearMonth });
+          setComparison({ status: "error", previousYearMonth, scopeKey });
           return;
         }
         setComparison({
           status: "ready",
           previousYearMonth,
+          scopeKey,
           previousExpenseMinor: previousView.snapshot.monthlyTotals.expenseMinor,
           isIncomplete: previousView.snapshot.currencyReport?.nokSubtotalMinor === null,
           isEmpty: previousView.state === "empty",
         });
       })
       .catch(() => {
-        if (isActive) setComparison({ status: "error", previousYearMonth });
+        if (isActive) setComparison({ status: "error", previousYearMonth, scopeKey });
       });
 
     return () => {
       isActive = false;
     };
-  }, [previousPeriodStartDateIso, previousYearMonth, reportingPeriodRule, refreshKey, retryCount, viewContract.state, isFuturePeriod]);
+  }, [previousPeriodStartDateIso, previousYearMonth, reportingPeriodRule, refreshKey, retryCount, viewContract.state, isFuturePeriod, accountId, currencyCode, scopeKey]);
   const comparisonIsCurrent = previousYearMonth !== null &&
-    comparison.previousYearMonth === previousYearMonth;
+    comparison.previousYearMonth === previousYearMonth && comparison.scopeKey === scopeKey;
   const isLoading = previousYearMonth !== null &&
     (!comparisonIsCurrent || comparison.status === "loading");
 
@@ -363,7 +391,7 @@ function MonthlyComparisonSummary({
         </div>
       ) : comparison.status === "ready" ? (
         currentIsIncomplete || comparison.isIncomplete ? (
-          <p role="status">Spending comparison is incomplete until missing dated exchange rates are recorded.</p>
+          <p role="status">Spending comparison is incomplete while currencies or dated exchange rates are missing.</p>
         ) : viewContract.state === "empty" || comparison.isEmpty ? (
           <p role="status">
             No recorded activity {viewContract.state === "empty" ? "in the selected period" : `for ${previousPeriodLabel}`}.

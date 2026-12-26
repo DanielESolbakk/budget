@@ -28,6 +28,8 @@ interface ReviewAttentionSectionProps {
   isPaydayPeriod: boolean;
   isIncomplete: boolean;
   hasTargets: boolean;
+  isOverviewFiltered?: boolean;
+  hasMissingRates?: boolean;
 }
 
 async function loadAccountCoverageSummary(): Promise<AccountCoverageSummaryData> {
@@ -118,6 +120,8 @@ export function ReviewAttentionSection({
   isPaydayPeriod,
   isIncomplete,
   hasTargets,
+  isOverviewFiltered = false,
+  hasMissingRates = false,
 }: ReviewAttentionSectionProps): React.JSX.Element {
   const [summary, setSummary] = React.useState<AccountCoverageSummaryData | null>(null);
   const [error, setError] = React.useState<string | null>(null);
@@ -158,7 +162,7 @@ export function ReviewAttentionSection({
   );
   const hasFindings = isIncomplete || hasCoverageFindings || error !== null ||
     (monthlyAttention?.categoryReviewCount ?? 0) > 0 ||
-    (monthlyAttention?.overTargetCategoryCount ?? 0) > 0;
+    (!isOverviewFiltered && (monthlyAttention?.overTargetCategoryCount ?? 0) > 0);
   const periodLabel = isPaydayPeriod ? "in this period" : "this month";
 
   return (
@@ -170,8 +174,12 @@ export function ReviewAttentionSection({
       <div className="monthly-attention-content">
         {isIncomplete && (
           <div className="monthly-attention-item">
-            <p>Budget checks are incomplete until missing dated rates are recorded.</p>
-            <button type="button" onClick={onOpenExchangeRates}>Record exchange rates</button>
+            <p>{isOverviewFiltered
+              ? "Overview totals are incomplete because currencies or dated rates are missing."
+              : "Budget checks are incomplete until missing dated rates are recorded."}</p>
+            {(!isOverviewFiltered || hasMissingRates) && (
+              <button type="button" onClick={onOpenExchangeRates}>Record exchange rates</button>
+            )}
           </div>
         )}
         <div
@@ -219,7 +227,7 @@ export function ReviewAttentionSection({
                 <button type="button" onClick={onOpenCategoryReview}>Review categories</button>
               </div>
             )}
-            {monthlyAttention.overTargetCategoryCount > 0 && (
+            {!isOverviewFiltered && monthlyAttention.overTargetCategoryCount > 0 && (
               <div className="monthly-attention-item">
                 <a href="#target-vs-actual">
                   Review {monthlyAttention.overTargetCategoryCount} {monthlyAttention.overTargetCategoryCount === 1
@@ -228,7 +236,9 @@ export function ReviewAttentionSection({
               </div>
             )}
             {!hasFindings && !isLoading && (
-              <p>{hasTargets
+              <p>{isOverviewFiltered
+                ? "No category reviews pending in this overview. Target checks are household-wide."
+                : hasTargets
                 ? `No category reviews or over-target categories ${periodLabel}.`
                 : isPaydayPeriod
                   ? "No category reviews pending. Target checks use calendar months."

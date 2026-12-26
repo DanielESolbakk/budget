@@ -1,6 +1,6 @@
 import React from "react";
-import { getMonthlyAttentionSummary, type DashboardViewContract } from "../../shared/dashboard.js";
-import { isYearMonth } from "../../domain/types.js";
+import { getMonthlyAttentionSummary, type DashboardOverviewScope, type DashboardViewContract } from "../../shared/dashboard.js";
+import { isYearMonth, type Account } from "../../domain/types.js";
 import {
   getAdjacentReportingPeriod,
   resolveCurrentReportingPeriod,
@@ -48,6 +48,8 @@ interface ReviewWorkspaceProps {
   ledgerReplacementRevision: number;
   monthChangeError: string | null;
   refreshError: string | null;
+  overviewScope: DashboardOverviewScope;
+  onOverviewScopeChange: (scope: DashboardOverviewScope) => void;
   savedReportingPeriodRule: ReportingPeriodRule | null;
   onMonthChange: (yearMonth: string) => void;
   onReportingModeChange: (mode: "calendar-month" | "payday-period") => void;
@@ -69,6 +71,8 @@ export function ReviewWorkspace({
   ledgerReplacementRevision,
   monthChangeError,
   refreshError,
+  overviewScope,
+  onOverviewScopeChange,
   savedReportingPeriodRule,
   onMonthChange,
   onReportingModeChange,
@@ -85,6 +89,7 @@ export function ReviewWorkspace({
   const snapshot = viewContract === null || viewContract.state === "loading"
     ? null
     : viewContract.snapshot;
+  const isOverviewFiltered = overviewScope.accountId !== undefined || overviewScope.currencyCode !== undefined;
   const isCalendarMonth = snapshot?.reportingPeriodRule.type === "calendar-month";
   const isTwoFixedDayRule = snapshot?.reportingPeriodRule.type === "two-fixed-days";
   const currentPeriod = snapshot === null ? null : resolveCurrentReportingPeriod(
@@ -185,6 +190,7 @@ export function ReviewWorkspace({
               viewContract={state.viewContract}
               refreshKey={refreshKey}
               ledgerReplacementRevision={ledgerReplacementRevision}
+              overviewScope={overviewScope}
               {...(onOpenMortgageReview === undefined ? {} : { onOpenMortgageReview })}
               onOpenTransactions={() => {
                 if (snapshot !== null) onOpenPeriodTransactions(
@@ -194,7 +200,7 @@ export function ReviewWorkspace({
               }}
               isChangingPeriod={isChangingMonth || isRefreshing}
               isReportStale={refreshError !== null}
-              periodControls={snapshot !== null && (
+              periodControls={snapshot !== null && (<>
                 <div className="reporting-period-toolbar">
                   <div className="reporting-period-readout">
                     <p className="reporting-period-range" aria-label="Active reporting range">
@@ -209,6 +215,17 @@ export function ReviewWorkspace({
                         : "Using the opened report's reporting basis instead of your saved preference"}
                     </span>}
                   </div>
+                  <OverviewFilters
+                    key={ledgerReplacementRevision}
+                    scope={overviewScope}
+                    currencies={[
+                      ...(state.dashboardData.availableCurrencyCodes ?? []),
+                      ...(snapshot.currencyReport?.nativeSubtotals.map((entry) => entry.currencyCode) ?? []),
+                    ]}
+                    refreshKey={refreshKey}
+                    disabled={isPeriodSelectionDisabled}
+                    onChange={onOverviewScopeChange}
+                  />
                   <details className="reporting-period-disclosure">
                     <summary>Change period</summary>
                     <div className="reporting-period-controls">
@@ -337,7 +354,7 @@ export function ReviewWorkspace({
                     </div>
                   </details>
                 </div>
-              )}
+              </>)}
             />
             </div>
             <ReviewAttentionSection
@@ -346,7 +363,9 @@ export function ReviewWorkspace({
               monthlyAttention={monthlyAttention}
               isPaydayPeriod={isCalendarMonth === false}
               isIncomplete={snapshot?.currencyReport?.nokSubtotalMinor === null}
-              hasTargets={isCalendarMonth && (snapshot?.targetVsActualCategoryRows.rows.some(
+              isOverviewFiltered={isOverviewFiltered}
+              hasMissingRates={(snapshot?.currencyReport?.incompleteCurrencies.length ?? 0) > 0}
+              hasTargets={!isOverviewFiltered && isCalendarMonth && (snapshot?.targetVsActualCategoryRows.rows.some(
                 (row) => row.targetMinor !== null
               ) ?? false)}
               onOpenCoverage={onOpenCoverage}
@@ -358,7 +377,12 @@ export function ReviewWorkspace({
                 <CategoryBreakdownSection viewContract={state.viewContract} />
               </div>
             )}
-            {isCalendarMonth === false ? (
+            {isOverviewFiltered ? (
+              <div className="review-primary review-target-vs-actual">
+                <h3>Household targets</h3>
+                <p role="note">Target comparisons are hidden while the overview is filtered because targets apply to the whole household.</p>
+              </div>
+            ) : isCalendarMonth === false ? (
               <div className="review-primary review-target-vs-actual">
                 <h3>Calendar-month targets</h3>
                 <p role="note">
@@ -399,7 +423,9 @@ export function ReviewWorkspace({
           >
             <summary>
               <span>Plan ahead</span>
-              <small>{isCalendarMonth === false
+              <small>{isOverviewFiltered
+                ? "Household-wide forecast, recurring commitments, spendable cash, and cashflow scenarios"
+                : isCalendarMonth === false
                 ? "Calendar-month basis: forecast, recurring commitments, spendable cash, and cashflow scenarios"
                 : "Forecast, recurring commitments, spendable cash, and cashflow scenarios"}</small>
             </summary>
@@ -421,5 +447,106 @@ export function ReviewWorkspace({
         </>
       )}
     </section>
+  );
+}
+
+function OverviewFilters({
+  scope,
+  currencies,
+  refreshKey,
+  disabled,
+  onChange,
+}: {
+  scope: DashboardOverviewScope;
+  currencies: string[];
+  refreshKey: number;
+  disabled: boolean;
+  onChange: (scope: DashboardOverviewScope) => void;
+}): React.JSX.Element {
+  const [accounts, setAccounts] = React.useState<Account[]>([]);
+  const [accountState, setAccountState] = React.useState<"loading" | "ready" | "error">("loading");
+  const [retry, setRetry] = React.useState(0);
+  const [knownCurrencies, setKnownCurrencies] = React.useState<string[]>([]);
+  const currencyKey = currencies.slice().sort().join(",");
+  React.useEffect(() => {
+    let active = true;
+    setAccountState("loading");
+    window.budgetApi.accounts.getCurrent().then((context) => {
+      if (!active) return;
+      if (context === null) throw new Error("Household accounts are unavailable.");
+      setAccounts(context.accounts);
+      setAccountState("ready");
+    }).catch(() => {
+      if (active) setAccountState("error");
+    });
+    return () => { active = false; };
+  }, [refreshKey, retry]);
+  React.useEffect(() => {
+    setKnownCurrencies((previous) => [...new Set([...previous, ...currencyKey.split(",").filter(Boolean)])]);
+  }, [currencyKey]);
+  const options = [...new Set([
+    ...knownCurrencies,
+    ...currencies,
+    ...accounts.map((account) => account.currencyCode),
+    ...(scope.currencyCode === undefined ? [] : [scope.currencyCode]),
+  ])].sort();
+  const selectedAccountUnavailable = scope.accountId !== undefined &&
+    !accounts.some((account) => account.id === scope.accountId);
+  const activeFilters = [
+    ...(scope.accountId === undefined ? [] : [
+      accounts.find((account) => account.id === scope.accountId)?.name ?? "Account unavailable",
+    ]),
+    ...(scope.currencyCode === undefined ? [] : [scope.currencyCode]),
+  ];
+
+  return (
+    <details className="reporting-basis-disclosure">
+      <summary>Filter overview{activeFilters.length > 0 && `: ${activeFilters.join(", ")}`}</summary>
+      <div className="reporting-period-controls">
+        <div className="mortgage-overview-filters" role="group" aria-label="Overview filters">
+          <label>
+            Overview account
+            <select
+              value={scope.accountId ?? ""}
+              disabled={disabled || accountState !== "ready"}
+              onChange={(event) => {
+                const accountId = event.currentTarget.value;
+                onChange({ ...(accountId === "" ? {} : { accountId }),
+                  ...(scope.currencyCode === undefined ? {} : { currencyCode: scope.currencyCode }) });
+              }}
+            >
+              <option value="">All accounts</option>
+              {selectedAccountUnavailable && <option value={scope.accountId}>Previously selected account unavailable</option>}
+              {accounts.map((account) => <option key={account.id} value={account.id}>{account.name}</option>)}
+            </select>
+          </label>
+          <label>
+            Overview currency
+            <select
+              value={scope.currencyCode ?? ""}
+              disabled={disabled}
+              onChange={(event) => {
+                const currencyCode = event.currentTarget.value;
+                onChange({ ...(scope.accountId === undefined ? {} : { accountId: scope.accountId }),
+                  ...(currencyCode === "" ? {} : { currencyCode }) });
+              }}
+            >
+              <option value="">All currencies</option>
+              {options.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+            </select>
+          </label>
+        </div>
+        {accountState === "loading" && <p role="status">Loading overview accounts...</p>}
+        {accountState === "error" && (
+          <p role="alert">Unable to load household accounts.{" "}
+            <button type="button" onClick={() => setRetry((value) => value + 1)}>Try again</button>
+          </p>
+        )}
+        {accountState === "ready" && selectedAccountUnavailable && (
+          <p role="status">The selected overview account is unavailable. Choose another account.</p>
+        )}
+        <p className="field-help">Filters affect this overview only. Ledger filters and household-wide planning remain separate. Unknown currencies and uncertain mortgage accounts remain visible.</p>
+      </div>
+    </details>
   );
 }

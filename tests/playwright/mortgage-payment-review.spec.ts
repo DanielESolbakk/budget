@@ -184,6 +184,16 @@ test("opens the selected loan review from the overview and import setup reminder
   await dashboard.filterMortgageAccount("Current");
   await expect(overviewObligation).toContainText("Payment linked");
 
+  await window.getByText("Filter overview", { exact: true }).click();
+  await window.getByLabel("Overview account").selectOption({ label: "Savings" });
+  await expect(dashboard.expenseValue).toContainText("0,00");
+  await expect(overviewObligation).toHaveCount(0);
+  await dashboard.filterMortgageAccount("Savings");
+  await dashboard.filterMortgageAccount("Current");
+  await expect(overviewObligation).toHaveCount(0);
+  await window.getByLabel("Overview account").selectOption({ label: "Current" });
+  await expect(overviewObligation).toContainText("Payment linked");
+
   const snapshotPath = join(dirname(databasePath), "mortgage-payment-review-snapshot.json");
   await appShell.openWorkspace("Data safety");
   const recovery = new RecoveryPage(window);

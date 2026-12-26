@@ -234,6 +234,10 @@
   font-weight: 600;
 }
 
+.overview-unclassified {
+  margin-bottom: 1rem;
+}
+
 .reporting-basis-disclosure[open] .reporting-period-mode {
   margin-bottom: 0.65rem;
 }
