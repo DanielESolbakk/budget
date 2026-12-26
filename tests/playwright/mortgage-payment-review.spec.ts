@@ -134,7 +134,6 @@ test("opens the selected loan review from the overview and import setup reminder
     body: await window.screenshot(),
     contentType: "image/png",
   });
-  await window.setViewportSize({ width: 1280, height: 800 });
 
   await window.reload();
   const csvPath = join(dirname(databasePath), "synthetic-unconfigured-mortgage-payment.csv");
@@ -180,6 +179,11 @@ test("opens the selected loan review from the overview and import setup reminder
   await expect(detailObligation).toContainText("Remaining 0,00 kr");
   await expect(detailObligation).toContainText("Difference 0,00 kr");
   await expect(detailObligation).toContainText("Unknown statement coverage");
+  const compactReviewWidth = await review.evaluate((region) => ({
+    scrollWidth: region.scrollWidth,
+    clientWidth: region.clientWidth,
+  }));
+  expect(compactReviewWidth.scrollWidth).toBeLessThanOrEqual(compactReviewWidth.clientWidth + 1);
 
   await appShell.openWorkspace("Review");
   await dashboard.selectMonth("2026-01");
@@ -193,17 +197,21 @@ test("opens the selected loan review from the overview and import setup reminder
   await expect(overviewObligation).toContainText("Difference 0,00 kr");
   await expect(overviewObligation).toContainText("Unknown statement coverage");
   await overviewObligation.scrollIntoViewIfNeeded();
-  await testInfo.attach("mortgage-overview-1280x800", {
-    body: await window.screenshot(),
-    contentType: "image/png",
-  });
-  await window.setViewportSize({ width: 390, height: 844 });
-  await overviewObligation.scrollIntoViewIfNeeded();
+  const compactOverviewWidth = await dashboard.monthlyTotalsSection.evaluate((section) => ({
+    scrollWidth: section.scrollWidth,
+    clientWidth: section.clientWidth,
+  }));
+  expect(compactOverviewWidth.scrollWidth).toBeLessThanOrEqual(compactOverviewWidth.clientWidth + 1);
   await testInfo.attach("mortgage-overview-390x844", {
     body: await window.screenshot(),
     contentType: "image/png",
   });
   await window.setViewportSize({ width: 1280, height: 800 });
+  await overviewObligation.scrollIntoViewIfNeeded();
+  await testInfo.attach("mortgage-overview-1280x800", {
+    body: await window.screenshot(),
+    contentType: "image/png",
+  });
   await dashboard.filterMortgageAccount("Savings");
   await expect(dashboard.monthlyTotalsSection.getByRole("status")
     .filter({ hasText: "No mortgage obligations match" })).toBeVisible();
