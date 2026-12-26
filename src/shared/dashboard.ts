@@ -42,7 +42,7 @@ import type {
   Transaction,
 } from "../domain/types.js";
 import { isYearMonth, validateMonthlyCategoryTargetInput, validateMonthlyCategoryTargetQuery } from "../domain/types.js";
-import type { MortgageCashEvent } from "./mortgageCashEvents.js";
+import { filterMortgageCashEvents, type MortgageCashEvent } from "./mortgageCashEvents.js";
 export { UNCATEGORIZED_LABEL } from "../domain/aggregation/computeCategoryBreakdown.js";
 export type {
   CashflowScenarioRequest,
@@ -190,6 +190,11 @@ export interface NokValuationReport {
   };
 }
 
+export interface DashboardOverviewScope {
+  accountId?: string;
+  currencyCode?: CurrencyCode;
+}
+
 export interface DashboardViewContractInput {
   transactions: Transaction[];
   selectedYearMonth: string;
@@ -199,6 +204,7 @@ export interface DashboardViewContractInput {
   rates?: readonly ExchangeRate[];
   monthlyCategoryTargetStore?: MonthlyCategoryTargetStore;
   mortgageCashEvents?: readonly MortgageCashEvent[];
+  scope?: DashboardOverviewScope;
   isLoading?: boolean;
 }
 
@@ -850,6 +856,7 @@ export function buildDashboardViewContract(input: DashboardViewContractInput): D
     accounts,
     rates = [],
     mortgageCashEvents = [],
+    scope,
     isLoading = false,
   } = input;
 
@@ -857,14 +864,26 @@ export function buildDashboardViewContract(input: DashboardViewContractInput): D
     return { state: "loading", selectedYearMonth };
   }
 
+  if ((scope?.accountId !== undefined || scope?.currencyCode !== undefined) && accounts === undefined) {
+    throw new Error("Account and exchange-rate context is required for a filtered overview.");
+  }
+  if (scope?.accountId !== undefined &&
+      !accounts?.some((account) => account.id === scope.accountId)) {
+    throw new Error("Overview account is not part of this household.");
+  }
+  const scopedTransactions = transactions.filter((transaction) =>
+    (scope?.accountId === undefined || transaction.accountId === scope.accountId) &&
+    (scope?.currencyCode === undefined || transaction.currencyCode === undefined ||
+      transaction.currencyCode === scope.currencyCode)
+  );
   const snapshot = queryMonthlyDashboardSnapshot(
-    transactions,
+    scopedTransactions,
     selectedYearMonth,
     monthlyCategoryTargetStore,
     accounts === undefined ? undefined : { accounts, rates },
     reportingPeriodRule,
     selectedPeriodStartDateIso,
-    mortgageCashEvents
+    filterMortgageCashEvents(mortgageCashEvents, scope ?? {})
   );
 
   if (snapshot.categoryBreakdown.entries.length === 0 &&
