@@ -45,6 +45,7 @@ Each finding must include:
 
 - Preserve local-first privacy requirements.
 - Flag missing regression tests for bug fixes.
+- Apply the [test integrity rules](../instructions/testing.instructions.md#test-integrity) to changed tests. Report the specific defect that could escape, not just the number of tests. Distinguish observed pre-fix failures from unverified claims.
 - Flag architecture boundary violations between renderer and domain/main process.
 
 ### Ask first
