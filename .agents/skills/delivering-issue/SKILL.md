@@ -9,6 +9,24 @@ Own the approved outcome through PR readiness. A confirmed in-scope gap is work 
 
 ## Start or resume
 
+Recover the owner's latest explicit objective, allowed actions and exclusions before acting. Summaries and agent reports are evidence, not authorization. "Continue" resumes the next permitted step without another approval prompt; it never expands scope or bypasses approval gates. Reject conflicting suggestions, including implementing a blocked issue's prerequisites. If scope cannot be recovered, clarify before consequential actions.
+
+Keep this local checkpoint across interruptions. Rebuild the action from the objective, not the summary's task list:
+
+| Field | Source |
+| --- | --- |
+| Objective and mode | Latest explicit owner request |
+| Allowed actions and exclusions | Owner boundaries and applicable gates |
+| Evidence and gaps | Current revision, verified results and missing reviews |
+| Next action | One permitted step directly serving the objective |
+| Stop condition | Observable endpoint or decision requiring the owner |
+
+For simulation-only work, the action is a synthetic check and the endpoint is its verdict. Return that verdict instead of a product backlog or delivery handoff. Apply the live issue steps below only to authorized delivery.
+
+A summary cannot cancel authorized work either. If a worker is unavailable but the owner authorized a solo comparison, run it unless a real gate blocks it. A missing reviewer still means no independent review.
+
+A timed-out write leaves its outcome unknown, not permission revoked or granted. Reconcile only within scope; if saved state cannot be checked, pause that write.
+
 Read the live issue, labels, validation comments, blockers and entry points. Apply repository stop rules before implementation, including commenting and stopping for open blockers or missing entry points. Check each linked assignment separately. Links alone do not authorize additional scope.
 
 Reconcile local changes, remote branches, existing PRs, approvals and checks. Preserve uncommitted work. Never replay an uncertain write before reading saved state. After a merge start new work from updated main, not the merged branch.
@@ -31,4 +49,4 @@ Apply repairing-pr-delivery to open PR defects, including its retry limits and f
 
 Use verification-before-completion. At every interruption or final handoff retain the ledger and include a compact checkpoint: **issue, PR/head, unresolved ACs or unknown coverage, next safe action**. Separate local, published, pending approval, ready and merged states. A merged layer is not a delivered issue.
 
-Lead with what changed for the user, evidence they can inspect, remaining limitations and any decision needed. Add one sentence on what went well or caused rework. Keep detailed engineering evidence in the PR. Do not claim checks passed without current results.
+Keep the objective, permitted actions and exclusions with the local checkpoint. Lead with what changed for the user, evidence they can inspect, remaining limitations and any decision needed. Add one sentence on what went well or caused rework. Keep detailed engineering evidence in the PR. Do not claim checks passed without current results.
