@@ -4,6 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
 import { queryHouseholdDashboardData, queryHouseholdDashboardView } from "../../src/app/dashboardApi.js";
+import { buildDashboardViewContract } from "../../src/shared/dashboard.js";
+import type { MortgageCashEvent } from "../../src/shared/mortgageCashEvents.js";
 import type { Transaction } from "../../src/domain/types.js";
 
 describe("scoped local dashboard", () => {
@@ -63,5 +65,64 @@ describe("scoped local dashboard", () => {
       database.close();
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+
+  it("intersects mortgage scope without broadening known, uncertain or grouped obligations", () => {
+    const householdId = "household";
+    const accounts = [
+      { id: "current", householdId, name: "Current", currencyCode: "NOK" as const },
+      { id: "savings", householdId, name: "Savings", currencyCode: "NOK" as const },
+    ];
+    const event = {
+      householdId,
+      loanId: "loan",
+      loanPartId: null,
+      loanLabel: "Synthetic mortgage",
+      periodStartIso: "2026-05-01",
+      periodEndExclusiveIso: "2026-06-01",
+      obligationId: "known-current",
+      sourceVersionId: "source",
+      sourceValidityRevision: "validity",
+      settlementRevision: "settlement",
+      precision: "month" as const,
+      currencyCode: "NOK" as const,
+      amountMinor: 110000,
+      plannedComponents: { principalMinor: 100000, interestMinor: 9000, feeMinor: 1000 },
+      cashScope: { householdId, accountIds: ["current"], status: "full" as const },
+      coverage: { status: "complete" as const, accountIds: ["current"] },
+      collectionDate: { kind: "unknown" as const },
+      sourceValidity: "active" as const,
+      settlement: {
+        status: "unmatched" as const,
+        transactionIds: [],
+        decisionIds: [],
+        reversals: [],
+        bookedAmountMinor: null,
+        remainingAmountMinor: null,
+        differenceMinor: null,
+        bookedTransactions: [],
+      },
+    };
+    const mortgageCashEvents: MortgageCashEvent[] = [
+      event,
+      { ...event, obligationId: "known-savings",
+        cashScope: { householdId, accountIds: ["savings"], status: "full" } },
+      { ...event, obligationId: "uncertain",
+        cashScope: { householdId, accountIds: [], status: "unknown" } },
+      { ...event, obligationId: "grouped",
+        cashScope: { householdId, accountIds: ["savings"], status: "full" },
+        settlement: { ...event.settlement, status: "combined-review" } },
+    ];
+
+    const view = buildDashboardViewContract({
+      transactions: [],
+      selectedYearMonth: "2026-05",
+      accounts,
+      mortgageCashEvents,
+      scope: { accountId: "current", currencyCode: "NOK" },
+    });
+    if (view.state === "loading") throw new Error("Expected synchronous dashboard data.");
+    expect(view.snapshot.mortgageCashEvents.map((entry) => entry.obligationId))
+      .toEqual(["known-current", "uncertain", "grouped"]);
   });
 });
