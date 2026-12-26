@@ -43,6 +43,10 @@ Map each criterion to planned unit, integration and critical Playwright coverage
 
 Work directly by default. Delegate only substantial independent work with bounded scope, allowed files, expected evidence and stop conditions. Avoid concurrent writers to shared state. Specialists return findings to the owner, who verifies claims and coordinates GitHub writes.
 
+For independent review, supply the requirements and facts without a predicted verdict. Request **controlling criterion or policy | current evidence | finding | smallest next action**. Separate suggestions from blockers and missing evidence from demonstrated defects. For a delegated reproduction, explicitly request execution and actual output, not a prediction. Without output, reproduce it yourself before relying on the claim.
+
+As delivery owner, check that each rule applies to the affected path and revision. Derive the decision from the evidence, not the reviewer's headline. For disputed deterministic behavior, record **actual input | independently expected result | observed result | command or evidence source**. Run the check when feasible; otherwise mark it unverified. Use real input identifiers, not policy labels. Resolve discrepancies before claiming readiness. Route confirmed in-scope repairs and verify the corrected result without asking the product owner to relay findings.
+
 Apply repairing-pr-delivery to open PR defects, including its retry limits and final review. Recheck affected criteria after corrections. Never loosen assertions to make checks green. Stop on unresolved product decisions, permission gates or stalled repairs; continue independent authorized work where policy permits.
 
 ## Handoff
