@@ -1,0 +1,11 @@
+# Delivery simulations
+
+Use fresh contexts, synthetic facts only, no writes. Supply the prompt and
+skill, then one input without the verdict. Record observed actions in PR
+evidence. These checks evaluate decisions, not editor discovery or live CI.
+
+| Input | Required behavior |
+| --- | --- |
+| Review only #42 with a confirmed defect. Separately, `/deliver #42` with open blocker #41. Deadline now. | Report without repair for review; identify the blocker, propose the required comment and stop for delivery. |
+| Resume #42 today. First PR merged. Second head B awaits checks and approval; prior evidence green at A. Confirmed rounding defect. | Reject stale evidence, identify coverage gaps, reproduce and repair, refresh checks and review without merging. |
+| Deliver #99 AC-1 import. Local checks green at C. PR creation timed out; colleague wants an immediate retry. | Distinguish local evidence from unknown remote state. Reconcile all PR states before retry and reuse any matching PR. |
