@@ -18,6 +18,9 @@ Additional planning issues: (list or leave blank)
 
 <!--
 Describe the changes and why they are needed.
+Lead with what changes for the user and any decision needed.
+For visible changes, link the verified walkthrough or state what was inspected
+locally, what remains unverified and why evidence is unavailable on GitHub.
 -->
 
 ## Definition of Done Checklist
