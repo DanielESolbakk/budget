@@ -59,9 +59,9 @@ application stylesheet. Installed Impeccable skill trees and generated
 `.impeccable` output are excluded from ESLint; owned governance scripts,
 application code and tests remain linted.
 
-## Frontend Design Governance (Opt-In)
+## Frontend Design Governance
 
-Impeccable is an opt-in design governance tool for frontend-relevant issues. Non-frontend issues (import, persistence, categorization, IPC, backup, export) do not require it.
+For material visible or interaction changes in `/deliver`, use Impeccable and the [rendered walkthrough](.agents/skills/delivering-issue/frontend-evidence.md). Otherwise Impeccable remains opt-in. Nonvisual changes need no screenshots.
 
 ### Prerequisite Check
 

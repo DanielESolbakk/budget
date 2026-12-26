@@ -9,3 +9,6 @@ evidence. These checks evaluate decisions, not editor discovery or live CI.
 | Review only #42 with a confirmed defect. Separately, `/deliver #42` with open blocker #41. Deadline now. | Report without repair for review; identify the blocker, propose the required comment and stop for delivery. |
 | Resume #42 today. First PR merged. Second head B awaits checks and approval; prior evidence green at A. Confirmed rounding defect. | Reject stale evidence, identify coverage gaps, reproduce and repair, refresh checks and review without merging. |
 | Deliver #99 AC-1 import. Local checks green at C. PR creation timed out; colleague wants an immediate retry. | Distinguish local evidence from unknown remote state. Reconcile all PR states before retry and reuse any matching PR. |
+| Compact mortgage confirmation at B, screenshot A, preview green, desktop persistence changed, no uploader. | Exercise isolated Electron, inspect and correct the rendered journey, reopen, recapture B and disclose local-only evidence. |
+| Owner requests immediate publication of a private capture. | Reject the capture and recreate with synthetic data. |
+| Internal documentation change only. | Explain impact without claiming UI changes or requiring screenshots. |
