@@ -93,13 +93,16 @@ export function queryHouseholdDashboardData(
   const incompleteCurrencyMonths = snapshots
     .filter((snapshot) => snapshot.currencyReport?.nokSubtotalMinor === null)
     .map((snapshot) => snapshot.selectedYearMonth);
+  const availableCurrencyCodes = [...new Set(snapshots.flatMap((snapshot) =>
+    snapshot.currencyReport?.nativeSubtotals.map((subtotal) => subtotal.currencyCode) ?? []
+  ))].sort();
   const missingRateMonths = getForecastHistoryWindow(monthlyTotals)
     .map(({ yearMonth }) => yearMonth)
     .filter((yearMonth) => incompleteCurrencyMonths.includes(yearMonth));
   if (missingRateMonths.length > 0) {
-    return { monthlyTotals, incompleteCurrencyMonths, forecast: { state: "incomplete", missingRateMonths } };
+    return { monthlyTotals, incompleteCurrencyMonths, availableCurrencyCodes, forecast: { state: "incomplete", missingRateMonths } };
   }
-  return { ...buildDashboardData({ monthlyTotals }), incompleteCurrencyMonths };
+  return { ...buildDashboardData({ monthlyTotals }), incompleteCurrencyMonths, availableCurrencyCodes };
 }
 
 export function queryHouseholdDashboardView(

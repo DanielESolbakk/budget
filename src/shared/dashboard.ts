@@ -41,7 +41,7 @@ import type {
   TargetVsActualCategoryRows,
   Transaction,
 } from "../domain/types.js";
-import { isYearMonth, validateMonthlyCategoryTargetInput, validateMonthlyCategoryTargetQuery } from "../domain/types.js";
+import { isCurrencyCode, isYearMonth, validateMonthlyCategoryTargetInput, validateMonthlyCategoryTargetQuery } from "../domain/types.js";
 import { filterMortgageCashEvents, type MortgageCashEvent } from "./mortgageCashEvents.js";
 export { UNCATEGORIZED_LABEL } from "../domain/aggregation/computeCategoryBreakdown.js";
 export type {
@@ -74,6 +74,7 @@ export type DashboardForecast = AvailableDashboardForecast |
 export interface DashboardData extends Omit<MonthSeries, "forecast"> {
   forecast: DashboardForecast;
   incompleteCurrencyMonths?: string[];
+  availableCurrencyCodes?: CurrencyCode[];
 }
 
 export interface MonthlyDashboardSnapshot {
@@ -193,6 +194,27 @@ export interface NokValuationReport {
 export interface DashboardOverviewScope {
   accountId?: string;
   currencyCode?: CurrencyCode;
+}
+
+export function validateDashboardOverviewScope(value: unknown): DashboardOverviewScope {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Overview scope must be an object.");
+  }
+  const record = Object.fromEntries(Object.entries(value));
+  if (Object.keys(record).some((key) => key !== "accountId" && key !== "currencyCode")) {
+    throw new Error("Overview scope contains an unsupported field.");
+  }
+  if (record["accountId"] !== undefined &&
+      (typeof record["accountId"] !== "string" || record["accountId"].trim().length === 0)) {
+    throw new Error("Overview account must be a non-empty identifier.");
+  }
+  if (record["currencyCode"] !== undefined && !isCurrencyCode(record["currencyCode"])) {
+    throw new Error("Overview currency must be a supported currency code.");
+  }
+  return {
+    ...(typeof record["accountId"] === "string" ? { accountId: record["accountId"].trim() } : {}),
+    ...(isCurrencyCode(record["currencyCode"]) ? { currencyCode: record["currencyCode"] } : {}),
+  };
 }
 
 export interface DashboardViewContractInput {

@@ -1,4 +1,4 @@
-import { buildDashboardData, type DashboardData, type DashboardViewContract } from "../src/app/dashboardApi.js";
+import { buildDashboardData, type DashboardData, type DashboardOverviewScope, type DashboardViewContract } from "../src/app/dashboardApi.js";
 import type { ReportingPeriodRule } from "../src/shared/applicationPreferences.js";
 import type {
   DashboardDataGetter,
@@ -37,7 +37,8 @@ async function getViewData(
   yearMonth: string,
   getDashboardViewData: DashboardViewDataGetter,
   reportingPeriodRule?: ReportingPeriodRule,
-  selectedPeriodStartDateIso?: string
+  selectedPeriodStartDateIso?: string,
+  scope?: DashboardOverviewScope
 ): Promise<DashboardViewContract> {
   const delayMs = getDashboardViewDelayMs(yearMonth);
   if (delayMs > 0) {
@@ -48,7 +49,7 @@ async function getViewData(
     throw new Error("Synthetic dashboard refresh failure.");
   }
 
-  return getDashboardViewData(yearMonth, reportingPeriodRule, selectedPeriodStartDateIso);
+  return getDashboardViewData(yearMonth, reportingPeriodRule, selectedPeriodStartDateIso, scope);
 }
 
 export function createTestDashboardOverrides(): DashboardTestOverrides {

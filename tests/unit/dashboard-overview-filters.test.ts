@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
+import React from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { buildDashboardViewContract } from "../../src/shared/dashboard.js";
 import type { Account, ExchangeRate, Transaction } from "../../src/domain/types.js";
-import type { MortgageCashEvent } from "../../src/shared/mortgageCashEvents.js";
+import { filterMortgageCashEvents, type MortgageCashEvent } from "../../src/shared/mortgageCashEvents.js";
+import { MonthlyTotalsSection } from "../../src/renderer/dashboard/MonthlyTotalsSection.js";
 
 const accounts: Account[] = [
   { id: "current", householdId: "household", name: "Current", currencyCode: "NOK" },
@@ -46,6 +49,7 @@ describe("monthly overview account and currency scope", () => {
     expect(view.snapshot.monthlyTotals).toEqual({
       yearMonth: "2026-05", incomeMinor: 0, expenseMinor: 1000, netMinor: -1000,
     });
+
     expect(view.snapshot.currencyReport?.transactions.map((entry) => entry.transactionId))
       .toEqual(["nok", "unknown"]);
     expect(view.snapshot.currencyReport?.unknownCurrencyTransactionCount).toBe(1);
@@ -53,6 +57,21 @@ describe("monthly overview account and currency scope", () => {
       .toEqual([{ currencyCode: "NOK", totalMinor: -1000 }]);
     expect(view.snapshot.categoryBreakdown.entries.map((entry) => entry.categoryId)).toEqual(["food"]);
     expect(transactions[2]?.currencyCode).toBeUndefined();
+  });
+
+  it("shows unknown-currency transactions separately when filtering a currency", () => {
+    const scope = { accountId: "current", currencyCode: "NOK" };
+    const view = buildDashboardViewContract({
+      transactions, selectedYearMonth: "2026-05", accounts, rates: [], scope,
+    });
+    const markup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: view, refreshKey: 0, overviewScope: scope,
+    }));
+
+    expect(markup).toContain("Unclassified currency transactions");
+    expect(markup).toContain("SYNTHETIC LEGACY");
+    expect(markup).toContain("-30.00 (currency unknown)");
+    expect(markup).not.toContain("SYNTHETIC TRAVEL");
   });
 
   it("preserves the unfiltered result for all accounts and currencies", () => {
@@ -131,6 +150,9 @@ describe("monthly overview account and currency scope", () => {
     if (view.state === "loading") throw new Error("Expected synchronous dashboard data.");
     expect(view.snapshot.mortgageCashEvents.map((entry) => entry.obligationId))
       .toEqual(["current", "uncertain", "grouped"]);
+    expect(filterMortgageCashEvents(view.snapshot.mortgageCashEvents, { accountId: "savings" })
+      .map((entry) => entry.obligationId)).toEqual(["uncertain", "grouped"]);
+    expect(filterMortgageCashEvents(view.snapshot.mortgageCashEvents, { currencyCode: "EUR" })).toEqual([]);
     expect(mortgageCashEvents).toHaveLength(5);
   });
 });

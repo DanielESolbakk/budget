@@ -3,6 +3,7 @@ import type { LedgerQueryResult } from "../shared/ledgerSummary.js";
 import type {
   DashboardData,
   DashboardForecast,
+  DashboardOverviewScope,
   DashboardViewContract,
   CashflowScenarioRequest,
   CashflowScenarioResult,
@@ -144,7 +145,8 @@ export interface DashboardApi {
   getViewData: (
     yearMonth: string,
     reportingPeriodRule?: ReportingPeriodRule,
-    selectedPeriodStartDateIso?: string
+    selectedPeriodStartDateIso?: string,
+    scope?: DashboardOverviewScope
   ) => Promise<DashboardViewContract>;
 }
 
@@ -458,13 +460,15 @@ const budgetApi: BudgetApi = {
     getViewData: (
       yearMonth: string,
       reportingPeriodRule?: ReportingPeriodRule,
-      selectedPeriodStartDateIso?: string
+      selectedPeriodStartDateIso?: string,
+      scope?: DashboardOverviewScope
     ): Promise<DashboardViewContract> =>
       ipcRenderer.invoke(
         "dashboard:getViewData",
         yearMonth,
         reportingPeriodRule,
-        selectedPeriodStartDateIso
+        selectedPeriodStartDateIso,
+        scope
       ),
   },
   reportingPreferences: {

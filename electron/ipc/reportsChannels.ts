@@ -6,6 +6,7 @@ import {
   queryAccountCoverageAssessment,
   queryNokValuationReport,
   reloadMonthlyCategoryTargets,
+  validateDashboardOverviewScope,
   type CashflowScenarioRequest,
 } from "../../src/app/dashboardApi.js";
 import { parseExchangeRateCsv } from "../../src/app/exchangeRateImport.js";
@@ -65,7 +66,8 @@ export function registerReportsChannels({
     event,
     yearMonth: unknown,
     reportingPeriodRule: unknown,
-    selectedPeriodStartDateIso: unknown
+    selectedPeriodStartDateIso: unknown,
+    scope: unknown
   ) => {
     assertTrustedRenderer(event);
     return dashboardProvider.getViewData(
@@ -75,7 +77,8 @@ export function registerReportsChannels({
         : validateReportingPeriodRule(reportingPeriodRule),
       selectedPeriodStartDateIso === undefined
         ? undefined
-        : parseNonEmptyString(selectedPeriodStartDateIso, "selectedPeriodStartDateIso")
+        : parseNonEmptyString(selectedPeriodStartDateIso, "selectedPeriodStartDateIso"),
+      scope === undefined ? undefined : validateDashboardOverviewScope(scope)
     );
   });
 

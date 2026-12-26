@@ -1,11 +1,12 @@
-import type { DashboardData, DashboardViewContract } from "../src/app/dashboardApi.js";
+import type { DashboardData, DashboardOverviewScope, DashboardViewContract } from "../src/app/dashboardApi.js";
 import type { ReportingPeriodRule } from "../src/shared/applicationPreferences.js";
 
 export type DashboardDataGetter = () => DashboardData;
 export type DashboardViewDataGetter = (
   yearMonth: string,
   reportingPeriodRule?: ReportingPeriodRule,
-  selectedPeriodStartDateIso?: string
+  selectedPeriodStartDateIso?: string,
+  scope?: DashboardOverviewScope
 ) => DashboardViewContract;
 
 export interface DashboardTestOverrides {
@@ -14,7 +15,8 @@ export interface DashboardTestOverrides {
     yearMonth: string,
     getViewData: DashboardViewDataGetter,
     reportingPeriodRule?: ReportingPeriodRule,
-    selectedPeriodStartDateIso?: string
+    selectedPeriodStartDateIso?: string,
+    scope?: DashboardOverviewScope
   ) => Promise<DashboardViewContract>;
 }
 
@@ -23,7 +25,8 @@ export interface DashboardProvider {
   getViewData: (
     yearMonth: string,
     reportingPeriodRule?: ReportingPeriodRule,
-    selectedPeriodStartDateIso?: string
+    selectedPeriodStartDateIso?: string,
+    scope?: DashboardOverviewScope
   ) => Promise<DashboardViewContract>;
 }
 
@@ -39,14 +42,15 @@ export function createDashboardProvider(options: DashboardProviderOptions): Dash
       options.testOverrides === undefined
         ? options.getData()
         : options.testOverrides.getData(options.getData),
-    getViewData: async (yearMonth, reportingPeriodRule, selectedPeriodStartDateIso) =>
+    getViewData: async (yearMonth, reportingPeriodRule, selectedPeriodStartDateIso, scope) =>
       options.testOverrides === undefined
-        ? options.getViewData(yearMonth, reportingPeriodRule, selectedPeriodStartDateIso)
+        ? options.getViewData(yearMonth, reportingPeriodRule, selectedPeriodStartDateIso, scope)
         : options.testOverrides.getViewData(
           yearMonth,
           options.getViewData,
           reportingPeriodRule,
-          selectedPeriodStartDateIso
+          selectedPeriodStartDateIso,
+          scope
         ),
   };
 }

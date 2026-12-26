@@ -290,7 +290,8 @@ function getDashboardData(): DashboardData {
 function getViewData(
   yearMonth: string,
   reportingPeriodRule?: ReportingPeriodRule,
-  selectedPeriodStartDateIso?: string
+  selectedPeriodStartDateIso?: string,
+  scope?: import("../src/shared/dashboard.js").DashboardOverviewScope
 ): DashboardViewContract {
   return queryHouseholdDashboardView(
     getMainRuntime().localLedgerDatabase,
@@ -298,7 +299,8 @@ function getViewData(
     yearMonth,
     reportingPeriodRule,
     sampleTargetStore,
-    selectedPeriodStartDateIso
+    selectedPeriodStartDateIso,
+    scope
   );
 }
 
