@@ -74,6 +74,20 @@ describe("monthly overview account and currency scope", () => {
     expect(markup).not.toContain("SYNTHETIC TRAVEL");
   });
 
+  it("describes an empty filtered result without claiming the whole month has no activity", () => {
+    const scope = { accountId: "savings", currencyCode: "EUR" };
+    const view = buildDashboardViewContract({
+      transactions, selectedYearMonth: "2026-05", accounts, rates: [], scope,
+    });
+    expect(view.state).toBe("empty");
+    const markup = renderToStaticMarkup(React.createElement(MonthlyTotalsSection, {
+      viewContract: view, refreshKey: 0, overviewScope: scope,
+    }));
+
+    expect(markup).toContain("No activity matches the overview filters for this month.");
+    expect(markup).not.toContain("No activity has been recorded for this month.");
+  });
+
   it("preserves the unfiltered result for all accounts and currencies", () => {
     const input = { transactions, selectedYearMonth: "2026-05", accounts, rates: [] };
     expect(buildDashboardViewContract({ ...input, scope: {} }))

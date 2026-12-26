@@ -72,13 +72,16 @@ export function MonthlyTotalsSection({
     : currencyReport?.transactions.filter((transaction) => transaction.nativeCurrencyCode === null) ?? [];
   const isIncomplete = currencyReport?.nokSubtotalMinor === null;
   const netLabel = isPaydayPeriod ? "Period net" : "Monthly net";
+  const isOverviewFiltered = overviewScope.accountId !== undefined || overviewScope.currencyCode !== undefined;
 
   return (
     <section aria-label={sectionLabel}>
       {heading}
       {viewContract.state === "empty" && (
         <p className="rail-status is-empty-month" role="status" aria-label="Monthly activity">
-          No activity has been recorded for {isPaydayPeriod ? "this period." : "this month."}
+          {isOverviewFiltered
+            ? `No activity matches the overview filters for this ${isPaydayPeriod ? "period" : "month"}.`
+            : `No activity has been recorded for this ${isPaydayPeriod ? "period" : "month"}.`}
           {" "}Zero recorded totals do not establish that there was no spending.
         </p>
       )}

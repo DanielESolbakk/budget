@@ -1462,6 +1462,15 @@ test("shows split mortgage debits across accounts for review without recording a
   await dashboard.monthlyTotalsSection.getByText(/^Filter mortgages/).click();
   await expect(obligation).toContainText("Split payment needs review");
   await expect(dashboard.expenseValue).toContainText("1 100,00");
+  await window.getByText("Filter overview", { exact: true }).click();
+  await window.getByLabel("Overview account").selectOption(otherAccountId);
+  await expect(dashboard.expenseValue).toContainText("10,00");
+  await expect(obligation).toContainText("Split payment needs review");
+  await window.getByLabel("Overview account").selectOption(accountId);
+  await expect(dashboard.expenseValue).toContainText("1 090,00");
+  await expect(obligation).toContainText("Split payment needs review");
+  await window.getByLabel("Overview account").selectOption("");
+  await expect(dashboard.expenseValue).toContainText("1 100,00");
   const reviewButtonBox = await obligation.getByRole("button", {
     name: "Review payments for Split review mortgage",
   }).boundingBox();

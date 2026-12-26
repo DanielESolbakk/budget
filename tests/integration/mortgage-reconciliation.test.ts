@@ -5027,7 +5027,10 @@ describe("mortgage reconciliation", () => {
       dbPath: databasePath,
       seedData: {
         household: { id: "household-a", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00.000Z" },
-        accounts: [{ id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" }],
+        accounts: [
+          { id: "account-a", householdId: "household-a", name: "Current", currencyCode: "NOK" },
+          { id: "account-b", householdId: "household-a", name: "Savings", currencyCode: "NOK" },
+        ],
         transactions: [{
           id: "combined-payment", householdId: "household-a", accountId: "account-a",
           bookedAtIso: "2026-01-29", amountMinor: -110000, currencyCode: "NOK",
@@ -5120,6 +5123,19 @@ describe("mortgage reconciliation", () => {
         { loanId: firstVersion.loanId, amountMinor: 70000, settlement: { status: "combined-review", reviewId } },
         { loanId: secondVersion.loanId, amountMinor: 40000, settlement: { status: "combined-review", reviewId } },
       ]);
+      const scoped = queryHouseholdDashboardView(
+        database, "household-a", "2026-01", undefined, undefined, undefined,
+        { accountId: "account-b", currencyCode: "NOK" },
+      );
+      if (scoped.state === "loading") throw new Error("Expected the scoped dashboard to be ready.");
+      expect(scoped.snapshot.monthlyTotals.expenseMinor).toBe(0);
+      expect(scoped.snapshot.mortgageCashEvents).toMatchObject([
+        { loanId: firstVersion.loanId, settlement: { status: "combined-review", reviewId } },
+        { loanId: secondVersion.loanId, settlement: { status: "combined-review", reviewId } },
+      ]);
+      expect(filterMortgageCashEvents(scoped.snapshot.mortgageCashEvents, { currencyCode: "EUR" })).toEqual([]);
+      expect(filterMortgageCashEvents(scoped.snapshot.mortgageCashEvents, { accountId: "account-a" }))
+        .toHaveLength(2);
       createBackupSnapshot({ ...database.loadLedgerSnapshotData(), outputPath: snapshotPath });
       database.close();
       database = createLocalLedgerDatabase({ dbPath: databasePath });

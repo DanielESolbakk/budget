@@ -57,6 +57,9 @@ test("filters the monthly overview without changing the household target", async
   await dashboard.selectMonth("2026-05");
   await expect(dashboard.expenseValue).toContainText("50,00");
   await expect(window.getByRole("region", { name: "Target vs Actual" })).toBeVisible();
+  await window.getByLabel("Overview currency").selectOption("EUR");
+  await expect(dashboard.monthlyTotalsSection.getByRole("status", { name: "Monthly activity" }))
+    .toContainText("No activity matches the overview filters for this month.");
 });
 
 test("keeps ledger filters independent and resets overview filters after restore", async ({
