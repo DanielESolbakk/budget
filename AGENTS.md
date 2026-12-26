@@ -59,9 +59,9 @@ application stylesheet. Installed Impeccable skill trees and generated
 `.impeccable` output are excluded from ESLint; owned governance scripts,
 application code and tests remain linted.
 
-## Frontend Design Governance
+## Frontend Design Governance (Opt-In) except for material UI delivery
 
-For material visible or interaction changes in `/deliver`, use Impeccable and the [rendered walkthrough](.agents/skills/delivering-issue/frontend-evidence.md). Otherwise Impeccable remains opt-in. Nonvisual changes need no screenshots.
+For material visible or interaction changes in `/deliver`, use Impeccable and the [rendered walkthrough](.agents/skills/delivering-issue/frontend-evidence.md). Otherwise Impeccable remains opt-in. Non-frontend issues require neither Impeccable nor screenshots.
 
 ### Prerequisite Check
 
