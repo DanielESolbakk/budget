@@ -7,6 +7,8 @@ Path-specific rules live in `.github/instructions/**/*.instructions.md`.
 
 ## Start Here
 
+- For explicit end-to-end delivery use `/deliver #NUMBER` or [delivering-issue](.agents/skills/delivering-issue/SKILL.md). Review-only and planning requests retain their original scope.
+
 - Keep changes small and local to the assigned issue.
 - Prefer the issue body, linked planning issue, and linked test issue as the primary task context.
 - Before writing code, enforce blocker discipline from `.github/copilot-instructions.md` (open `Blocked by` issues and missing `Implementation Entry Points` are stop conditions). Check blocker states live; a closed prerequisite does not require an issue edit before starting.

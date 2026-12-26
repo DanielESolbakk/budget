@@ -2,6 +2,8 @@
 
 ## PR Workflow
 
+For explicit issue delivery, follow [delivering-issue](../.agents/skills/delivering-issue/SKILL.md). The delivery owner verifies delegated findings, resolves authorized gaps and maintains revision-specific evidence. Delegation does not expand scope, grant write permissions or override blockers, privacy or human approval.
+
 All code changes require pull requests via GitHub MCP tools:
 - Create feature branches for all work
 - Use `mcp_github_mcp_se_create_pull_request` to submit changes
