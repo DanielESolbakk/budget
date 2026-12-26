@@ -118,6 +118,8 @@ test.describe("Keyboard accessibility smoke", () => {
     await window.keyboard.press("Tab");
     await expect(appShell.destination("Household")).toBeFocused();
     await window.keyboard.press("Tab");
+    await expect(window.getByText("Filter overview", { exact: true })).toBeFocused();
+    await window.keyboard.press("Tab");
     await expect(changePeriod).toBeFocused();
     await window.keyboard.press("Tab");
     await expect(dashboard.monthlyComparison.getByText("Comparison details", { exact: true })).toBeFocused();
