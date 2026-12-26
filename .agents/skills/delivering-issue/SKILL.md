@@ -49,6 +49,18 @@ As delivery owner, check that each rule applies to the affected path and revisio
 
 Apply repairing-pr-delivery to open PR defects, including its retry limits and final review. Recheck affected criteria after corrections. Never loosen assertions to make checks green. Stop on unresolved product decisions, permission gates or stalled repairs; continue independent authorized work where policy permits.
 
+## Issue closeout
+
+At final issue-bound review, use reviewing-pr-delivery's checkbox sync, not progress edits during repair. For visible criteria, lead with the current synthetic user journey and observed result; pair it with assertions for hidden effects such as persistence. For nonvisual criteria use direct behavioral evidence. Green CI or a screenshot alone is insufficient.
+
+Use `Closes #NUMBER` in a default-branch PR only for each authorized issue the merge fully satisfies. Use plain references for partial work or pending evidence. Never infer parent completion from children, or Test completion from a Story.
+
+On merge notification or resume, verify the merge, default-branch content and saved issue states. A closed unmerged PR is not delivery. Under issue-planning-governor, record one decision per issue: **combined proof across PRs | remaining gaps | checkbox changes | intended state | verified saved state**.
+
+- Any required outcome unproven: keep open regardless of tick count. Refresh stale evidence within scope.
+- All requirements proven and closure authorized: close if still open. Apply this independently to each authorized Test, even when the Story is partial, subject to its own dependencies.
+- Consolidate outstanding allowed checkbox edits and closure per issue, preserving unrelated content. Read back boxes and state before reporting success; flag premature closure or pending approval.
+
 ## Handoff
 
 Use verification-before-completion. At every interruption or final handoff retain the ledger and include a compact checkpoint: **issue, PR/head, unresolved ACs or unknown coverage, next safe action**. Separate local, published, pending approval, ready and merged states. A merged layer is not a delivered issue.
