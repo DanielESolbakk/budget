@@ -390,12 +390,14 @@ export function MortgagePaymentReview({
       </label>
       <p>Cash payment scope is separate from your share of the debt. Save a new choice when the payment account changes.</p>
       {scopeNeedsReview && <p role="status">The account or loan identity changed. Please confirm the payment scope again.</p>}
-      <button type="button" disabled={isWorking || accountId === ""} onClick={() => void savePaymentScope()}>
-        Save payment account and cash scope
-      </button>
-      <button type="button" disabled={isWorking || accountId === ""} onClick={() => void findProposals(0, false)}>
-        Find payment proposals
-      </button>
+      <div className="loan-mortgage-payment-actions">
+        <button type="button" disabled={isWorking || accountId === ""} onClick={() => void savePaymentScope()}>
+          Save payment account and cash scope
+        </button>
+        <button type="button" disabled={isWorking || accountId === ""} onClick={() => void findProposals(0, false)}>
+          Find payment proposals
+        </button>
+      </div>
       {status !== null && <p role="status">{status}</p>}
       {error !== null && <p role="alert">{error}</p>}
       <section aria-label="Historical loan payments">
