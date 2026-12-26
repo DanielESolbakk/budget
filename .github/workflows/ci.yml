@@ -479,17 +479,28 @@ jobs:
                 return;
               }
 
-              if (/Regression test file\(s\):\s*$/im.test(bugSection)) {
+              const answers = new Map();
+              const fields = /^(?:[-*]\s+)?(Regression test file\(s\)|What failed before this fix|Why this test prevents recurrence):/gim;
+              const parts = bugSection.replace(/<!--[\s\S]*?-->/g, "").split(fields);
+              for (let i = 1; i < parts.length; i += 2) {
+                const answer = parts[i + 1].replace(/\(leave blank if not a bug fix\)/gi, "").trim();
+                if (!/^(?:n\/?a|none|not applicable|tbd|todo|-)?[.!]?$/i.test(answer)) {
+                  answers.set(parts[i].toLowerCase(), answer);
+                }
+              }
+
+              const testFiles = answers.get("regression test file(s)") || "";
+              if (!/(?:^|[\s`[(])(?:[\w.-]+\/)*[\w.-]+\.(?:test|spec)\.[cm]?[jt]sx?\b/i.test(testFiles)) {
                 core.setFailed("Bug fix pull requests must provide regression test file paths.");
                 return;
               }
 
-              if (/What failed before this fix:\s*$/im.test(bugSection)) {
+              if (!answers.has("what failed before this fix")) {
                 core.setFailed("Bug fix pull requests must explain what failed before the fix.");
                 return;
               }
 
-              if (/Why this test prevents recurrence:\s*$/im.test(bugSection)) {
+              if (!answers.has("why this test prevents recurrence")) {
                 core.setFailed("Bug fix pull requests must explain why the regression test prevents recurrence.");
               }
             }

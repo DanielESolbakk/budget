@@ -78,6 +78,9 @@ Commands run and passing:
 
 ## Bug Fix Regression Test (required for bug fixes)
 
+<!-- For bug fixes, replace each hint. Cite a .test.ts or .spec.ts file,
+the command and observed pre-fix failure, and the unchanged check that now passes. -->
+
 Regression test file(s): (leave blank if not a bug fix)
 
 What failed before this fix: (leave blank if not a bug fix)
