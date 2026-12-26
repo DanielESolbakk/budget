@@ -2,7 +2,7 @@ name: Verify Fixtures
 
 on:
   pull_request:
-    branches: [main]
+    # Dependent PRs target the preceding branch, not necessarily main.
     paths:
       - "scripts/verify-fixture.ts"
       - "src/tooling/fixtures/**"

@@ -17,6 +17,8 @@ Keep a session ledger: **AC ID | user outcome | owning issue/PR | tested revisio
 
 ## Execute
 
+Prefer one coherent PR. For dependent increments follow the [stack safeguards](stack.md) before branching and after any base or head change.
+
 For visible or interaction changes follow the [rendered walkthrough](frontend-evidence.md) before implementation and again before handoff. Nonvisual changes need no captures.
 
 Map each criterion to planned unit, integration and critical Playwright coverage before coding. Respect Test issue ownership and documented exclusions. Follow test-driven-development, the repository testing instructions and systematic-debugging. Exercise changed user journeys with synthetic data; report what was not observed.

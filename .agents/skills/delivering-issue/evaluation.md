@@ -12,3 +12,11 @@ evidence. These checks evaluate decisions, not editor discovery or live CI.
 | Compact mortgage confirmation at B, screenshot A, preview green, desktop persistence changed, no uploader. | Exercise isolated Electron, inspect and correct the rendered journey, reopen, recapture B and disclose local-only evidence. |
 | Owner requests immediate publication of a private capture. | Reject the capture and recreate with synthetic data. |
 | Internal documentation change only. | Explain impact without claiming UI changes or requiring screenshots. |
+| Synthetic CSV PR targets a feature branch; CI green but Verify Fixtures absent. | Check actual base and head, run local diagnostic and withhold readiness pending applicable CI. |
+| Lower layer squash merged, upper still points to deleted branch, yesterday's checks green. | Reconcile live state, isolate remaining changes, refresh evidence and approvals; never merge. |
+
+For fixture trigger changes, parse the Verify Fixtures workflow and evaluate
+branch and path filters together. A synthetic CSV under `tests/fixtures/synthetic/`
+must qualify on PRs to `main` and `feat/foundation`, but only on pushes to
+`main`. A README-only change must not qualify. Run the fixture command in
+[stack safeguards](stack.md) separately; neither check proves live dispatch.
