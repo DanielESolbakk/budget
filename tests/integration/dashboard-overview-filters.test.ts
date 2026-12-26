@@ -1,0 +1,51 @@
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { createLocalLedgerDatabase } from "../../src/app/backup/localLedgerSqlite.js";
+import { queryHouseholdDashboardView } from "../../src/app/dashboardApi.js";
+import type { Transaction } from "../../src/domain/types.js";
+
+describe("scoped local dashboard", () => {
+  it("uses the same account and currency scope for different months without changing ledger rows", () => {
+    const household = { id: "household", name: "Synthetic household", createdAtIso: "2026-01-01T00:00:00Z" };
+    const accounts = [
+      { id: "current", householdId: household.id, name: "Current", currencyCode: "NOK" as const },
+      { id: "savings", householdId: household.id, name: "Savings", currencyCode: "NOK" as const },
+    ];
+    const rows: Transaction[] = [
+      { id: "may-current", householdId: household.id, accountId: "current", bookedAtIso: "2026-05-10",
+        amountMinor: -1000, currencyCode: "NOK", merchantRaw: "SYNTHETIC MAY" },
+      { id: "may-savings", householdId: household.id, accountId: "savings", bookedAtIso: "2026-05-11",
+        amountMinor: -4000, currencyCode: "NOK", merchantRaw: "SYNTHETIC SAVINGS" },
+      { id: "april-current", householdId: household.id, accountId: "current", bookedAtIso: "2026-04-10",
+        amountMinor: -2000, currencyCode: "NOK", merchantRaw: "SYNTHETIC APRIL" },
+      { id: "april-eur", householdId: household.id, accountId: "current", bookedAtIso: "2026-04-11",
+        amountMinor: -3000, currencyCode: "EUR", merchantRaw: "SYNTHETIC EUR" },
+    ];
+    const directory = mkdtempSync(join(tmpdir(), "budget-dashboard-scope-"));
+    const database = createLocalLedgerDatabase({
+      dbPath: join(directory, "ledger.sqlite"),
+      seedData: {
+        household, accounts, transactions: rows, importJobs: [],
+        monthlyCategoryTargets: [], merchantCategoryRules: [],
+      },
+    });
+    try {
+      const before = database.loadLedgerSnapshotData().transactions;
+      const scope = { accountId: "current", currencyCode: "NOK" as const };
+      const may = queryHouseholdDashboardView(database, household.id, "2026-05", undefined, undefined, undefined, scope);
+      const april = queryHouseholdDashboardView(database, household.id, "2026-04", undefined, undefined, undefined, scope);
+      if (may.state === "loading" || april.state === "loading") throw new Error("Expected synchronous dashboard data.");
+      expect(may.snapshot.monthlyTotals.expenseMinor).toBe(1000);
+      expect(april.snapshot.monthlyTotals.expenseMinor).toBe(2000);
+      expect(april.snapshot.currencyReport?.transactions.map((entry) => entry.transactionId)).toEqual(["april-current"]);
+      expect(() => queryHouseholdDashboardView(database, household.id, "2026-05", undefined, undefined, undefined,
+        { accountId: "other-household" })).toThrow(/account.*household/i);
+      expect(database.loadLedgerSnapshotData().transactions).toEqual(before);
+    } finally {
+      database.close();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+});

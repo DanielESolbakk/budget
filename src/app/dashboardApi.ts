@@ -13,6 +13,7 @@ import {
   createMonthlyCategoryTargetStore,
   queryMonthlyDashboardSnapshot,
   type DashboardData,
+  type DashboardOverviewScope,
   type DashboardViewContract,
   type MonthlyCategoryTargetStore,
   type NokValuationReport,
@@ -107,7 +108,8 @@ export function queryHouseholdDashboardView(
   selectedYearMonth: string,
   reportingPeriodRule?: ReportingPeriodRule,
   monthlyCategoryTargetStore: MonthlyCategoryTargetStore = createMonthlyCategoryTargetStore(),
-  selectedPeriodStartDateIso?: string
+  selectedPeriodStartDateIso?: string,
+  scope?: DashboardOverviewScope,
 ): DashboardViewContract {
   const rule = validateReportingPeriodRule(
     reportingPeriodRule ?? database.getReportingPeriodRule(householdId)
@@ -170,6 +172,7 @@ export function queryHouseholdDashboardView(
     rates: database.listExchangeRates(),
     monthlyCategoryTargetStore,
     mortgageCashEvents,
+    ...(scope === undefined ? {} : { scope }),
   });
 }
 
