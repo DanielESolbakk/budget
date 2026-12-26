@@ -274,10 +274,10 @@ Use this checklist when generating or auto-updating planning issues so `planning
 - Apply planning labels before lint runs (`epic`, `feature`, `user-story`, `enabler`, `test`).
 - Treat `planning-invalid` as a blocking signal; fix body/links first, then add the `validate-planning` label to re-validate.
 
-## Frontend Design Governance
+## Frontend Design Governance (Opt-In) except for material UI delivery
 
 Frontend planning issues that include renderer entry points or visible UI changes may use the Impeccable design governance skill.
-Impeccable is opt-in except for material visible or interaction changes in `/deliver`. For those, use the [rendered walkthrough](../.agents/skills/delivering-issue/frontend-evidence.md) before claiming experience readiness. Nonvisual changes need no screenshots.
+Impeccable is opt-in except for material visible or interaction changes in `/deliver`. For those, use the [rendered walkthrough](../.agents/skills/delivering-issue/frontend-evidence.md) before claiming experience readiness. Non-frontend issues require neither Impeccable nor screenshots.
 
 **Privacy constraint:** Impeccable must not be used for cloud processing, telemetry, analytics, or any network access to transaction content. Financial data stays local by default.
 
