@@ -928,6 +928,13 @@
   margin-top: 0.75rem;
 }
 
+.loan-mortgage-payment-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+
 .loan-mortgage-evidence-history {
   margin-top: 0.75rem;
 }

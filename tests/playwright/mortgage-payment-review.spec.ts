@@ -20,7 +20,7 @@ test("opens the selected loan review from the overview and import setup reminder
   databasePath,
   electronApp,
   window,
-}) => {
+}, testInfo) => {
   const accountId = await window.evaluate(async () => {
     const api = (globalThis as typeof globalThis & { budgetApi: BudgetApi }).budgetApi;
     await api.setup.create({ householdName: "Synthetic household", accountName: "Current", currencyCode: "NOK" });
@@ -119,8 +119,23 @@ test("opens the selected loan review from the overview and import setup reminder
   const review = loan.getByRole("region", { name: "Mortgage payment review", exact: true });
   await expect(review).toBeVisible();
   await expect(review.getByRole("heading", { name: "Mortgage payment review" })).toBeFocused();
-
   await window.setViewportSize({ width: 1280, height: 800 });
+  await review.scrollIntoViewIfNeeded();
+  await testInfo.attach("mortgage-payment-review-1280x800", {
+    body: await window.screenshot(),
+    contentType: "image/png",
+  });
+  await window.setViewportSize({ width: 390, height: 844 });
+  await review.getByRole("button", {
+    name: "Save payment account and cash scope",
+    exact: true,
+  }).scrollIntoViewIfNeeded();
+  await testInfo.attach("mortgage-payment-review-390x844", {
+    body: await window.screenshot(),
+    contentType: "image/png",
+  });
+  await window.setViewportSize({ width: 1280, height: 800 });
+
   await window.reload();
   const csvPath = join(dirname(databasePath), "synthetic-unconfigured-mortgage-payment.csv");
   writeFileSync(csvPath, [
@@ -177,6 +192,18 @@ test("opens the selected loan review from the overview and import setup reminder
   await expect(overviewObligation).toContainText("Remaining 0,00 kr");
   await expect(overviewObligation).toContainText("Difference 0,00 kr");
   await expect(overviewObligation).toContainText("Unknown statement coverage");
+  await overviewObligation.scrollIntoViewIfNeeded();
+  await testInfo.attach("mortgage-overview-1280x800", {
+    body: await window.screenshot(),
+    contentType: "image/png",
+  });
+  await window.setViewportSize({ width: 390, height: 844 });
+  await overviewObligation.scrollIntoViewIfNeeded();
+  await testInfo.attach("mortgage-overview-390x844", {
+    body: await window.screenshot(),
+    contentType: "image/png",
+  });
+  await window.setViewportSize({ width: 1280, height: 800 });
   await dashboard.filterMortgageAccount("Savings");
   await expect(dashboard.monthlyTotalsSection.getByRole("status")
     .filter({ hasText: "No mortgage obligations match" })).toBeVisible();
