@@ -65,6 +65,24 @@ test("filters the monthly overview without changing the household target", async
 test("keeps ledger filters independent and resets overview filters after restore", async ({
   window, dashboard, appShell, ledger, recovery, databasePath, electronApp,
 }) => {
+  const captureFinancialState = () => window.evaluate(async () => {
+    const api = (globalThis as typeof globalThis & {
+      budgetApi: {
+        ledger: { list: (query: Record<string, unknown>) => Promise<{ transactions: unknown[] }> };
+        categoryTargets: { listByMonth: (yearMonth: string) => Promise<unknown[]> };
+      };
+    }).budgetApi;
+    const [ledger, targets] = await Promise.all([
+      api.ledger.list({}),
+      api.categoryTargets.listByMonth("2026-05"),
+    ]);
+    return {
+      transactions: ledger.transactions,
+      targets,
+    };
+  });
+  const stateBeforeFilters = await captureFinancialState();
+
   await appShell.openWorkspace("Transactions");
   await ledger.openMoreFilters();
   await ledger.accountInput.selectOption("savings");
@@ -108,6 +126,7 @@ test("keeps ledger filters independent and resets overview filters after restore
   await expect(window.getByLabel("Overview account")).toHaveValue("");
   await expect(window.getByLabel("Overview currency")).toHaveValue("");
   await expect(dashboard.targetVsActualSection).toBeVisible();
+  expect(await captureFinancialState()).toEqual(stateBeforeFilters);
 });
 
 test("keeps unknown currency visible outside filtered totals at compact width", async ({ window, dashboard, electronApp }) => {

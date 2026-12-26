@@ -1866,6 +1866,23 @@ test("shows both original obligations beside an unresolved combined payment from
     await expect(mortgageObligations.getByRole("listitem").filter({ hasText: loanLabel }))
       .toContainText("Combined payment needs review");
   }
+  await window.getByText("Filter overview", { exact: true }).click();
+  await window.getByLabel("Overview account").selectOption(accountId);
+  await window.getByLabel("Overview currency").selectOption("NOK");
+  await expect(dashboard.expenseValue).toContainText("0,00");
+  for (const loanLabel of ["Combined loan one", "Combined loan two"]) {
+    await expect(mortgageObligations.getByRole("listitem").filter({ hasText: loanLabel }))
+      .toContainText("Combined payment needs review");
+  }
+  await dashboard.monthlyTotalsSection.getByText(/^Filter mortgages/).click();
+  await window.getByLabel("Mortgage account").selectOption(accountId);
+  await window.getByLabel("Mortgage currency").selectOption("NOK");
+  for (const loanLabel of ["Combined loan one", "Combined loan two"]) {
+    await expect(mortgageObligations.getByRole("listitem").filter({ hasText: loanLabel }))
+      .toContainText("Combined payment needs review");
+  }
+  await window.getByLabel("Mortgage account").selectOption({ label: "Current" });
+  await window.getByLabel("Overview account").selectOption({ label: "Current" });
 
   const snapshotPath = join(dirname(databasePath), "synthetic-combined-review.json");
   await appShell.openWorkspace("Data safety");
